@@ -80,11 +80,11 @@ Seen 只统计有证据的独立发生事件；补文档、同一事件的重复
 - Done right: 用原子标志在安装 hook 时置位，测试在渲染两帧后检查该标志并以 “requires docs/task-results/F03-integration.patch (public … hooks)” 跳过；同时保留不依赖接线、始终运行的 painter/布局断言，避免整包测试在无 patch 时全空。
 - Seen 1× (2026-11-10).
 
-**契约和报告里写的诊断 kind、行号语义、改动文件清单，必须逐条对照真实代码核对，不能按设计意图书写。**
-- F03 首版 `docs/contracts/F03-mermaid-subset.md` §7 写了并不存在的 `mermaid-error`/`mermaid-rendered` 诊断 kind 和 `doc_code.go` 改动，实际实现复用 `core.DiagMermaid` 且改动的是另外 7 个文件；照此交付会让集成人按错误文件接线。引入于本卡实现期间的工作区，未单独提交。
-- 修复 commit：`8cf6a911`（本卡首个提交，契约 §7 已改为 `DiagMermaid` + 真实 7 个文件）。
-- Done right: 写完契约后用 `git diff --name-only` 与 `grep` 逐项核对 kind 常量、文件路径和行号换算代码，并在报告里列出 patch 的 7 个文件与行号语义（围栏起始行 + 图内行号）。
-- Seen 1× (2026-11-10).
+**契约、报告和产品故事板中的实现描述，必须逐条对照真实代码核对，不能按设计意图或常见布局书写。**
+- F03 首版 `docs/contracts/F03-mermaid-subset.md` §7 写了并不存在的 `mermaid-error`/`mermaid-rendered` 诊断 kind 和 `doc_code.go` 改动，实际实现复用 `core.DiagMermaid` 且改动的是另外 7 个文件；照此交付会让集成人按错误文件接线。引入于本卡实现期间的工作区，未单独提交。 2026-11-11 Flova 产品故事板首稿将请求/响应臆写为左右分栏；审核 `internal/desktop/workspace.go` 后确认实际为上下分栏，已在媒体制作前发现。该错误位于在线策划稿，无引入 commit。
+- 修复 commit：`8cf6a911`（本卡首个提交，契约 §7 已改为 `DiagMermaid` + 真实 7 个文件）。 2026-11-11 布局描述已在同一 Flova 项目的故事板第 2 版中修正，无产品代码修复 commit。
+- Done right: 写完契约后用 `git diff --name-only` 与 `grep` 逐项核对 kind 常量、文件路径和行号换算代码，并在报告里列出 patch 的 7 个文件与行号语义（围栏起始行 + 图内行号）。 软件宣传先核对实际布局，缺少截图时标注待执行代理采集，再读回在线文档复核，不能把策划模型的描述当作界面事实。
+- Seen 2× (2026-11-10, 2026-11-11).
 
 **围栏内代码的诊断行号必须换算到文档坐标，且不能假设闭合围栏一定存在。**
 - F03 在 docgen 与 core 诊断里直接使用图内行号会指向错误行；同时项目解析器的 fenced block 可能止于最后一行内容，闭合围栏可省略，按“最后一行一定是围栏”处理会吃掉真实源码行。引入于本卡实现期间的工作区，未单独提交。
@@ -110,11 +110,11 @@ Seen 只统计有证据的独立发生事件；补文档、同一事件的重复
 - Done right: 报告中列出失败用例、原始错误、本卡是否触及相关代码的判断依据，以及单包重跑和第二次全量（23 包全 ok）的结果，不隐藏失败。
 - Seen 1× (2026-11-10).
 
-**测试断言必须对照生成器的实际渲染规则书写，不能凭“应该长这样”的直觉写期望值。**
-- F04（`cc/F04-sdk`，共同基线 `08eb3d66`）`model_test.go` 的 `TestCJKModelAndFieldNames` 对可选字段断言 `"类型 string"`，而 Go 后端对非必填字段渲染为 `Optional[string]`；测试首次运行即失败，需回头核对 `goPropertyType` 才定位，浪费一轮验证。详见 `docs/task-results/F04.md`。
-- 修复 commit：`0859b95`（F04 本卡提交，修正与报告同次提交）。
-- Done right: 写断言前先读后端映射函数（本例 `goPropertyType`/`tsType`），按必填/可空/可选三种组合各取一个真实样例；断言可执行的最小片段（`名称 string`、`类型 Optional[string]`、`fields["类型"]`）而不是整段文本。
-- Seen 1× (2026-11-10).
+**测试和文档核对断言必须对照实际输出规则，不能凭“应该长这样”的直觉写期望值。**
+- F04（`cc/F04-sdk`，共同基线 `08eb3d66`）`model_test.go` 的 `TestCJKModelAndFieldNames` 对可选字段断言 `"类型 string"`，而 Go 后端对非必填字段渲染为 `Optional[string]`；测试首次运行即失败，需回头核对 `goPropertyType` 才定位，浪费一轮验证。详见 `docs/task-results/F04.md`。 2026-11-11 临时核对 Flova 故事板时用“请求在上”字面子串匹配实际的“请求编辑在上”，造成断言误报；这是核对脚本错误，不能据此判定故事板布局错误。
+- 修复 commit：`0859b95`（F04 本卡提交，修正与报告同次提交）。 2026-11-11 临时核对脚本按语义容纳等价描述，无独立修复 commit。
+- Done right: 写断言前先读后端映射函数（本例 `goPropertyType`/`tsType`），按必填/可空/可选三种组合各取一个真实样例；断言可执行的最小片段（`名称 string`、`类型 Optional[string]`、`fields["类型"]`）而不是整段文本。 自然语言文档核对必要事实和语义，避免无关措辞差异触发失败。
+- Seen 2× (2026-11-10, 2026-11-11).
 
 **本机 PATH 上的工具链版本不满足生成物要求时，测试必须明确 skip 并说明“未执行”，不能报失败也不能报通过。**
 - F04 中 `TestTypeScriptTypecheckIfAvailable` 直接调用 PATH 上的 `tsc`，本机为 TypeScript 2.9.2，无法解析生成物的 `.ts` import specifier 与 `rewriteRelativeImportExtensions`；表现为编译错误，容易被误读为生成器缺陷。
@@ -205,3 +205,9 @@ Seen 只统计有证据的独立发生事件；补文档、同一事件的重复
 - 修复 commit：`bd1978d`（改用 weak.Pointer 键并由 runtime.AddCleanup 清理）。
 - Done right: 缓存不拥有界面对象生命周期，使用弱引用或显式关闭移除，检查清理回调本身也不捕获强引用。
 - Seen 1× (2026-11-10).
+
+**Flova 上传缺少项目上下文时，必须显式指定已核实的 API 版本。**
+- 2026-11-11 GoRequest 产品短片策划任务（无引入 commit）：按 Flova Skill 示例直接执行 `flova upload <logo>`，CLI v0.0.16 返回 `config_error`；账号默认偏好无法判定上传对象的协议版本，导致本轮素材上传中断。
+- 修复 commit：无（本机 CLI 调用修正，未修改产品代码）；核对新建项目返回 `version: 3` 及 `flova upload --help` 后，使用 `--api-version v3` 上传，实际返回 `code: 0`。
+- Done right: 先确认目标项目协议，再用 CLI 当前支持的版本或项目参数上传，成功后才将原始上传结果传给同一项目的 `flova run --file-from`；不改写结果中的 `api_version`，不把上传令牌或签名 URL 写入仓库。
+- Seen 1× (2026-11-11).
