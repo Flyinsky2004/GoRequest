@@ -1,27 +1,18 @@
 package stream
 
-import (
-	"os"
-	"testing"
-)
+import "testing"
 
-// postFixGateEnv enables conditionalized assertions for known stream.Log
-// counterexamples documented in docs/task-results/GR52-I.md. Leaving it unset
-// keeps the existing test suite green while production code remains read-only
-// in GR52-I.
-const postFixGateEnv = "GOREQUEST_STREAM_POSTFIX_INVARIANTS"
-
-func requirePostFixGate(t *testing.T, id string) {
-	t.Helper()
-	if os.Getenv(postFixGateEnv) != "1" {
-		t.Skipf("conditionalized post-fix invariant %s (known counterexample in docs/task-results/GR52-I.md); set %s=1 after production fix", id, postFixGateEnv)
-	}
-}
-
-// TestInvariantModel_I01_I02_I05c_RetentionSequenceAndPayloadBound checks the
-// proved sequential invariants (I-01, I-02, I-05c) on the current stream.Log
-// implementation for finite append prefixes well below uint64 wraparound.
-func TestInvariantModel_I01_I02_I05c_RetentionSequenceAndPayloadBound(t *testing.T) {
+// TestInvariantModel_I01_I02_RetentionAndSequenceContiguity checks the proved
+// sequential invariants (I-01, I-02) on stream.Log for finite append prefixes
+// well below uint64 wraparound.
+//
+// The current implementation initializes next=0 (0-based Seq); this test
+// captures baseSeq := log.next right after NewLog so all sequence assertions
+// remain valid under both the current 0-based start and a future 1-based I-03
+// fix, without locking in an undecided fix choice. Candidate counterexamples
+// (I-03, I-05a/b, I-06) remain documented in docs/task-results/GR52-I.md and
+// checked by scripts/check-stream-invariants.py.
+func TestInvariantModel_I01_I02_RetentionAndSequenceContiguity(t *testing.T) {
 	for _, capVal := range []int{1, 2, 3, 5} {
 		const maxPayload = 4
 		log := NewLog(Options{
@@ -30,6 +21,10 @@ func TestInvariantModel_I01_I02_I05c_RetentionSequenceAndPayloadBound(t *testing
 			MaxPayloadBytes: maxPayload,
 			Redact:          func(s string) string { return s },
 		})
+
+		log.mu.Lock()
+		baseSeq := log.next
+		log.mu.Unlock()
 
 		checkState := func(n int) {
 			t.Helper()
@@ -64,34 +59,39 @@ func TestInvariantModel_I01_I02_I05c_RetentionSequenceAndPayloadBound(t *testing
 			}
 
 			log.mu.Lock()
-			if log.next != st.Appended {
-				gotNext := log.next
-				log.mu.Unlock()
-				t.Fatalf("cap=%d n=%d: next=%d != appended=%d", capVal, n, gotNext, st.Appended)
+			gotNext := log.next
+			retained := append([]Event(nil), log.events...)
+			log.mu.Unlock()
+
+			if gotNext != baseSeq+st.Appended {
+				t.Fatalf("cap=%d n=%d: next=%d != baseSeq(%d)+appended(%d)", capVal, n, gotNext, baseSeq, st.Appended)
 			}
-			if len(log.events) != st.Retained {
-				gotLen := len(log.events)
-				log.mu.Unlock()
-				t.Fatalf("cap=%d n=%d: len(events)=%d != Retained=%d", capVal, n, gotLen, st.Retained)
+			if len(retained) != st.Retained {
+				t.Fatalf("cap=%d n=%d: len(events)=%d != Retained=%d", capVal, n, len(retained), st.Retained)
 			}
-			for i, ev := range log.events {
-				wantSeq := st.Overflowed + uint64(i)
+			for i, ev := range retained {
+				wantSeq := baseSeq + st.Overflowed + uint64(i)
 				if ev.Seq != wantSeq {
-					log.mu.Unlock()
 					t.Fatalf("cap=%d n=%d: events[%d].Seq=%d, want %d", capVal, n, i, ev.Seq, wantSeq)
 				}
-				if len(ev.Payload) > maxPayload {
-					gotPay := len(ev.Payload)
-					log.mu.Unlock()
-					t.Fatalf("cap=%d n=%d: events[%d] payload len=%d > MaxPayloadBytes=%d", capVal, n, i, gotPay, maxPayload)
+				if i > 0 && ev.Seq != retained[i-1].Seq+1 {
+					t.Fatalf("cap=%d n=%d: non-contiguous seq at %d: %d -> %d", capVal, n, i, retained[i-1].Seq, ev.Seq)
+				}
+				// SnapshotSince(ev.Seq) returns the exact strictly-greater retained suffix.
+				suffix := log.SnapshotSince(Cursor(ev.Seq))
+				wantSuffix := retained[i+1:]
+				if len(suffix) != len(wantSuffix) {
+					t.Fatalf("cap=%d n=%d: SnapshotSince(%d) len=%d, want %d", capVal, n, ev.Seq, len(suffix), len(wantSuffix))
+				}
+				for j := range suffix {
+					if suffix[j].Seq != wantSuffix[j].Seq {
+						t.Fatalf("cap=%d n=%d: SnapshotSince(%d)[%d].Seq=%d, want %d", capVal, n, ev.Seq, j, suffix[j].Seq, wantSuffix[j].Seq)
+					}
 				}
 			}
-			if st.Overflowed > 0 && lastOv != log.events[len(log.events)-1].Seq {
-				newest := log.events[len(log.events)-1].Seq
-				log.mu.Unlock()
-				t.Fatalf("cap=%d n=%d: LastOverflow=%d != newest Seq=%d", capVal, n, lastOv, newest)
+			if st.Overflowed > 0 && lastOv != retained[len(retained)-1].Seq {
+				t.Fatalf("cap=%d n=%d: LastOverflow=%d != newest Seq=%d", capVal, n, lastOv, retained[len(retained)-1].Seq)
 			}
-			log.mu.Unlock()
 		}
 
 		checkState(0)
@@ -113,84 +113,106 @@ func TestInvariantModel_I01_I02_I05c_RetentionSequenceAndPayloadBound(t *testing
 	}
 }
 
-// TestConditional_I03_FirstAppendVisibleInSnapshotAndCursorZero captures the
-// post-fix contract for I-03 (first appended event must be returned by
-// Snapshot(), SnapshotSince(0), and SanitizedSnapshot(), and Latest() must
-// distinguish empty from 1-event logs).
-func TestConditional_I03_FirstAppendVisibleInSnapshotAndCursorZero(t *testing.T) {
-	requirePostFixGate(t, "I-03")
-
-	log := NewLog(Options{StreamID: "i03", Capacity: 3})
-	log.Append(Event{Kind: KindInfo, Direction: DirNone, Summary: "first"})
-
-	if got := len(log.Snapshot()); got != 1 {
-		t.Fatalf("len(Snapshot()) = %d, want 1 (Stats.Retained = %d)", got, log.Stats().Retained)
+// TestInvariantModel_I05c_I05d_StoredPayloadBoundAndPostRedactionContract checks
+// the proved ring payload byte bound (I-05c) and the current implementation's
+// post-redaction truncation contract (I-05d, when caller passes Truncated=false).
+func TestInvariantModel_I05c_I05d_StoredPayloadBoundAndPostRedactionContract(t *testing.T) {
+	redactors := []struct {
+		name string
+		fn   func(string) string
+		// expectedPostLen returns the post-redaction length for an input event.
+		expectedPostLen func(origLen int, isText, sensitive bool) int
+	}{
+		{
+			name: "identity",
+			fn:   func(s string) string { return s },
+			expectedPostLen: func(origLen int, isText, sensitive bool) int {
+				if !sensitive || origLen == 0 {
+					return origLen
+				}
+				if !isText {
+					return len(redactedPayloadMask)
+				}
+				return origLen
+			},
+		},
+		{
+			name: "expand10",
+			fn:   func(string) string { return "0123456789" },
+			expectedPostLen: func(origLen int, isText, sensitive bool) int {
+				if !sensitive || origLen == 0 {
+					return origLen
+				}
+				if !isText {
+					return len(redactedPayloadMask)
+				}
+				return 10
+			},
+		},
+		{
+			name: "shrink1",
+			fn:   func(string) string { return "x" },
+			expectedPostLen: func(origLen int, isText, sensitive bool) int {
+				if !sensitive || origLen == 0 {
+					return origLen
+				}
+				if !isText {
+					return len(redactedPayloadMask)
+				}
+				return 1
+			},
+		},
 	}
-	if got := len(log.SnapshotSince(0)); got != 1 {
-		t.Fatalf("len(SnapshotSince(0)) = %d, want 1", got)
-	}
-	if got := len(log.SanitizedSnapshot()); got != 1 {
-		t.Fatalf("len(SanitizedSnapshot()) = %d, want 1", got)
-	}
-	if got := log.Latest(); got == 0 {
-		t.Fatalf("Latest() = 0 after 1 append; collides with empty-log sentinel")
-	}
-}
 
-// TestConditional_I05_TruncationFlagMatchesBoundAndClearsCallerFlag captures
-// the post-fix contract for I-05a (clearing caller-supplied ev.Truncated when
-// payload fits) and I-05b (consistent truncation accounting under redaction).
-func TestConditional_I05_TruncationFlagMatchesBoundAndClearsCallerFlag(t *testing.T) {
-	requirePostFixGate(t, "I-05a/I-05b")
-
-	log := NewLog(Options{Capacity: 4, MaxPayloadBytes: 4})
-	ev := log.Append(Event{
-		Kind:      KindSend,
-		Direction: DirOut,
-		Payload:   []byte("ok"),
-		IsText:    true,
-		Truncated: true, // caller-supplied stale flag
-	})
-	if ev.Truncated && log.Stats().Truncated == 0 {
-		t.Fatalf("ev.Truncated=true while Stats.Truncated=0 and PayloadLen=%d <= MaxPayloadBytes=4", ev.PayloadLen)
+	inputs := []struct {
+		payload   []byte
+		isText    bool
+		sensitive bool
+	}{
+		{payload: nil, isText: true, sensitive: true},
+		{payload: []byte("ab"), isText: true, sensitive: false},
+		{payload: []byte("ab"), isText: true, sensitive: true},
+		{payload: []byte("abcdefgh"), isText: true, sensitive: true},
+		{payload: []byte{0x01}, isText: false, sensitive: true},
+		{payload: []byte{0x01, 0x02, 0x03, 0x04, 0x05}, isText: false, sensitive: false},
 	}
 
-	logExp := NewLog(Options{
-		Capacity:        4,
-		MaxPayloadBytes: 4,
-		Redact:          func(string) string { return "[REDACTED]" },
-	})
-	ev2 := logExp.Append(Event{
-		Kind:      KindSend,
-		Direction: DirOut,
-		Payload:   []byte("ab"),
-		IsText:    true,
-		Sensitive: true,
-	})
-	if ev2.Truncated && ev2.PayloadLen <= 4 {
-		t.Fatalf("ev.Truncated=true despite original PayloadLen=%d <= MaxPayloadBytes=4", ev2.PayloadLen)
-	}
-}
-
-// TestConditional_I06_DuplicateSubscribeStopIsIdempotentPerHandle captures the
-// post-fix contract for I-06 (calling one subscription's stop() twice must not
-// remove a sibling subscription registered with the same channel).
-func TestConditional_I06_DuplicateSubscribeStopIsIdempotentPerHandle(t *testing.T) {
-	requirePostFixGate(t, "I-06")
-
-	log := NewLog(Options{Capacity: 4})
-	ch := make(chan Event, 2)
-	stop1 := log.Subscribe(ch)
-	stop2 := log.Subscribe(ch)
-	defer stop2()
-
-	stop1()
-	stop1() // second call must be a no-op for stop2's registration
-
-	log.Append(Event{Kind: KindInfo, Direction: DirNone, Summary: "after-double-stop"})
-	select {
-	case <-ch:
-	default:
-		t.Fatalf("sibling subscription on shared channel was evicted by repeat stop1() call")
+	for _, maxPayload := range []int{1, 2, 4} {
+		for _, r := range redactors {
+			log := NewLog(Options{
+				StreamID:        "inv-bound",
+				Capacity:        len(inputs),
+				MaxPayloadBytes: maxPayload,
+				Redact:          r.fn,
+			})
+			var wantTruncCount uint64
+			for _, in := range inputs {
+				ev := log.Append(Event{
+					Kind:      KindSend,
+					Direction: DirOut,
+					Payload:   in.payload,
+					IsText:    in.isText,
+					Sensitive: in.sensitive,
+				})
+				if ev.PayloadLen != len(in.payload) {
+					t.Fatalf("max=%d redact=%s: PayloadLen=%d, want %d", maxPayload, r.name, ev.PayloadLen, len(in.payload))
+				}
+				if len(ev.Payload) > maxPayload {
+					t.Fatalf("max=%d redact=%s: stored payload len=%d > MaxPayloadBytes=%d", maxPayload, r.name, len(ev.Payload), maxPayload)
+				}
+				postLen := r.expectedPostLen(len(in.payload), in.isText, in.sensitive)
+				wantTrunc := postLen > maxPayload
+				if ev.Truncated != wantTrunc {
+					t.Fatalf("max=%d redact=%s orig=%d post=%d: ev.Truncated=%v, want %v",
+						maxPayload, r.name, len(in.payload), postLen, ev.Truncated, wantTrunc)
+				}
+				if wantTrunc {
+					wantTruncCount++
+				}
+			}
+			if got := log.Stats().Truncated; got != wantTruncCount {
+				t.Fatalf("max=%d redact=%s: Stats.Truncated=%d, want %d", maxPayload, r.name, got, wantTruncCount)
+			}
+		}
 	}
 }

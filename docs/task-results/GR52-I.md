@@ -37,20 +37,24 @@
 - **Go 实际类型模型（`uint64` + 机器 `int`）**：
   - `next, appended, overflowed, truncated, sensitive, subscriberDrops, lastOverflow, Event.Seq, Cursor` 均为无符号 64 位整数 $\mathbb{Z}_{2^{64}} = \{0, 1, \dots, 2^{64}-1\}$，加法为模 $2^{64}$ 算术；
   - `Capacity`、`MaxPayloadBytes`、`len(events)`、`Stats.Retained` 为有符号 `int`（64 位平台为 `int64`）。
-  - **精确偏离点**：设累计成功进入 `Append` 临界区的次数（自然数幽灵计数）为 $n \in \mathbb{N}$：
-    - 当 $0 \le n < 2^{64}$ 时：所有 `uint64` 计数器均不回绕，与 $\mathbb{N}$ 同构（注意 `Seq` 为 0-based，第 $n$ 条事件 `Seq` $= n - 1 \le 2^{64}-2$，`next = appended = n \le 2^{64}-1$）。
+  - **精确偏离点与分计数不回绕前提**：设累计成功进入 `Append` 临界区的次数（自然数幽灵计数）为 $n \in \mathbb{N}$；设第 $j$ 次 `notify` 执行期间触发 `default:` 分支的满订阅注册条数为 $d_j \le |S_j|$（每条注册可独立使 `l.subscriberDrops++`，见 `stream.go:331-339`）：
+    - **单次 `Append` 至多 `+1` 的计数**（`next`, `appended`, `overflowed`, `truncated`, `sensitive`, `lastOverflow`）：在当前实现（零值起点 `next_0 = 0`）下，当 $0 \le n < 2^{64}$ 时，这 6 个 `uint64` 字段均不回绕，与 $\mathbb{N}$ 同构（第 $n$ 条事件 `Seq` $= n - 1 \le 2^{64}-2$，`next = appended = n \le 2^{64}-1$）。
+    - **`subscriberDrops` 单独的不回绕前提**：**$n < 2^{64}$ 本身不保证 `subscriberDrops` 不回绕**——因为一次 `notify` 遍历 `l.subscriber` 的每一条注册（含重复注册与 `nil` 通道），每次满队列都会累加 `1`。`subscriberDrops` 不回绕需要独立前提：
+      $$\sum_{j=1}^{n} d_j < 2^{64}$$
+      （特例：若全程固定为 $K$ 条注册，则需 $n \cdot K < 2^{64}$；当 $K = 1$ 时退化为 $n < 2^{64}$）。
     - 当 $n = 2^{64}$ 时：第 $2^{64}$ 条事件获得 `Seq` $= 2^{64}-1$，随后 `l.next++` 和 `l.appended++` **同时回绕到 `0`**，而 `l.overflowed` $= 2^{64} - C \ne 0$，此时 `appended == 0 < len(events)`（自然数不等式失效，但模 $2^{64}$ 守恒 `(uint64(len(events)) + overflowed) mod 2^64 == appended` 仍成立）；环中 `Seq` 仍递增 `[2^64-C, ..., 2^64-1]`。
-    - 当 $n = 2^{64} + 1$ 时：新事件获得 `ev.Seq = 0`，环尾部变为 `[..., 2^64-1, 0]`（**`Seq` 严格递增被破坏**），驱逐分支把 `l.lastOverflow` 覆写为 `0`（与 `"none yet"` 哨兵冲突），`snapshotFrom(after)` 的二分/前缀跳过条件 `events[start].Seq <= after` 对回绕后的序列失效。
-  - **可达性评估**：以单进程极限速率 $10^9$ events/s 持续写入，达到 $n = 2^{64}$ 需要约 $584.9$ 年；因此在正常单进程生命周期内 `uint64` 溢出**工程上不可达**（除非通过外部内存破坏、未来反序列化恢复 `next` 或恶意初始状态注入），但数学规格必须显式注明 $n < 2^{64}$ 假设，不能把模 $2^{64}$ 算术与 $\mathbb{N}$ 混为一谈。
+    - 当 $n = 2^{64} + 1$ 时：新事件获得 `ev.Seq = 0`，环尾部变为 `[..., 2^64-1, 0]`（**`Seq` 严格递增被破坏**），驱逐分支把 `l.lastOverflow` 覆写为 `0`（与 `"none yet"` 哨兵冲突），`snapshotFrom(after)` 的**线性前缀扫描**（`stream.go:375-378`，$O(|E|)$ 逐项跳过满足 `events[start].Seq <= after` 的元素）对回绕后的序列失效。
+  - **可达性评估**：以单进程极限速率 $10^9$ events/s 持续写入，单计数达到 $2^{64}$ 约需 $584.9$ 年（但若存在 $K$ 条满订阅，`subscriberDrops` 达到 $2^{64}$ 的理论步数按 $1/K$ 缩短）；因此在正常单进程桌面生命周期内 `uint64` 溢出**工程上不可达**（除非通过外部内存破坏、未来反序列化恢复 `next` 或恶意状态注入），但数学规格必须对“单次至多 `+1` 计数”与“按注册累加的 `subscriberDrops`”**分别**声明不回绕前提，不能把模 $2^{64}$ 算术与 $\mathbb{N}$ 混为一谈。
 
 #### 边界条件与外部假定（`stream.Log`）
 
 - **边界条件**：`opts.Capacity <= 0` → `500`；`opts.MaxPayloadBytes <= 0` → `65536`；`opts.MaxPayloadBytes < 3` 时二进制脱敏掩码 `"***"`（3 字节）在 `applyBoundLocked` 中被截成 `"*"`/`"**"` 且 `Truncated=true`；`n = 0`（空环）；`1 <= n <= C`（`Seq=0` 仍在环内，受 `I-03` 影响）；`n > C`（`Seq=0` 已被驱逐）；`Subscribe(nil)`（每次 `Append` 必走 `default` 增加 `SubscriberDrops`）；零值 `Log{}`（`EffectiveCapacity()` 仍返回 `500`，不会 panic，但 `StreamID == ""`）。
 - **外部假定（源码未强制但正确性依赖）**：
   1. **Payload 不可变性**：`Snapshot()`、`SnapshotSince()`、`Append()` 返回值与 `s.ch <- ev` 仅浅拷贝 `Event` 结构体，共享 `Payload []byte` 底层数组（`stream.go:87-88, 323, 380`）；调用方不得原地修改返回的 `Payload` 字节。
-  2. **非重入 Redact 回调**：`Append` 在**持有 `l.mu`** 时调用 `l.opts.Redact` / `l.opts.Redactor.RedactString`（`stream.go:263, 283-291`）；若回调重入 `Log` 的任意加锁方法（`Append`/`Stats`/`Snapshot`/`Subscribe`），会触发 Go `sync.Mutex` 自死锁或打破 `subMu -> mu` 锁序。
-  3. **并发安全的 Redact**：`SanitizedSnapshot()` / `SanitizedSince()` 在**不持有 `l.mu`** 时调用 `l.redactString`（`stream.go:425-444`），而 `core.Redactor` 本身无锁（`internal/core/identity_redact.go:27-71`）；若只配 `Options.Redactor` 而未配加锁的 `Options.Redact`，在并发 `RegisterSecret` 下存在数据竞争。
-  4. **锁层级关系**：在 `stream.Log` 内部仅存在 `l.subMu -> l.mu` 方向（`notify` 第 329→335 行），`l.mu` 内部永不获取 `l.subMu`；与 `websocket.Session` 组合后的锁序为 `{s.mu.mu, l.subMu} -> l.mu -> s.redMu`，无环。
+  2. **终止且非重入的 Redact 回调**：`Append` 在**持有 `l.mu`** 时调用 `l.opts.Redact` / `l.opts.Redactor.RedactString`（`stream.go:263, 283-291`）；回调必须在有限步内正常返回、不永久阻塞、不 panic，且永不重入 `Log` 的任意加锁方法（`Append`/`Stats`/`Snapshot`/`Subscribe`），否则会永久持锁或触发自死锁/打破 `subMu -> mu` 锁序。
+  3. **订阅通道生命周期**：留在 `l.subscriber` 中的通道 `s.ch` 在调用对应 `stop()` 注销前必须保持**未关闭（open）**；向已关闭通道执行 `case s.ch <- ev:`（`stream.go:333`）会在持有 `l.subMu` 时触发 Go runtime panic。
+  4. **并发安全的 Redact**：`SanitizedSnapshot()` / `SanitizedSince()` 在**不持有 `l.mu`** 时调用 `l.redactString`（`stream.go:425-444`），而 `core.Redactor` 本身无锁（`internal/core/identity_redact.go:27-71`）；若只配 `Options.Redactor` 而未配加锁的 `Options.Redact`，在并发 `RegisterSecret` 下存在数据竞争。
+  5. **锁层级关系**：在 `stream.Log` 内部仅存在 `l.subMu -> l.mu` 方向（`notify` 第 329→335 行），`l.mu` 内部永不获取 `l.subMu`；与 `websocket.Session` 组合后的锁序为 `{s.mu.mu, l.subMu} -> l.mu -> s.redMu`，无环。
 
 ---
 
@@ -86,10 +90,10 @@
 | `I-01` | `stream.Log` | 顺序模型 + 归纳证明 | **PROVED**（$\mathbb{N}$ 及 $n<2^{64}$） | 环容量上界、精确尾部保留、守恒律 `appended == retained + overflowed`（`uint64` 下模 $2^{64}$ 恒成立）。 |
 | `I-02` | `stream.Log` | 顺序模型 + 归纳证明 + `uint64` 边界 | **PROVED**（$n<2^{64}$）；**CE**（`I-02-u64` 回绕） | `next == appended`、环内 `Seq` 严格连续递增、计数支配与 `LastOverflow` 哨兵；$n = 2^{64}+1$ 回绕后破坏。 |
 | `I-03` | `stream.Log` | 顺序模型 + 源码推导 | **COUNTEREXAMPLE**（1 步） | 首条 `Append` 获 `Seq=0`，被 `Snapshot()`/`SnapshotSince(0)`/`SanitizedSnapshot()` 静默丢弃且与 `Latest()==0` 冲突。 |
-| `I-04` | `stream.Log` & `Session` | **两锁并发模型**（`l.mu`/`l.subMu` 分离） | **COUNTEREXAMPLE**（`a/b/d/e`）；**PROVED**（`c`） | 并发 `Append` 向订阅者乱序交付、`Stats()` 瞬态缺口、`Subscribe+Snapshot` 重复、`FrameHandler` 误用 `Latest()`；无重入假设下两锁无死锁且静默态守恒。 |
-| `I-05` | `stream.Log` | 顺序模型 + 证明/反例 | **COUNTEREXAMPLE**（`a/b`）；**PROVED**（`c`） | 调用方预置 `ev.Truncated=true` 不被清零；脱敏膨胀/二进制掩码触发假截断；环内存储 `len(Payload) <= MaxPayloadBytes` 恒成立（`SanitizedSnapshot` 除外）。 |
+| `I-04` | `stream.Log` & `Session` | **两锁并发模型**（`l.mu`/`l.subMu` 分离） | **COUNTEREXAMPLE**（`a/b/d/e/f`）；**PROVED**（`c`） | 并发 `Append` 向订阅者乱序交付、`Stats()` 瞬态缺口、`FrameHandler` 误用 `Latest()`、`Subscribe`→`Snapshot` 重复且在通道满+环驱逐下**不保证无损**；在开放通道与终止非重入回调前提下两锁无死锁且静默态守恒（单注册全局形式 / 多注册每注册贡献形式）。 |
+| `I-05` | `stream.Log` | 顺序模型 + 证明/反例 | **CE**（`a` 缺陷，`b` 契约分歧）；**PROVED**（`c/d`） | 调用方预置 `ev.Truncated=true` 不被清零（`a`）；区分“原始字节长度假设”（`b` 反例）与现有“后脱敏截断契约”（`d` 成立，不预设产品错误）；环内存储 `len(Payload) <= MaxPayloadBytes` 恒成立（`c`，`SanitizedSnapshot` 除外）。 |
 | `I-06` | `stream.Log` | 顺序模型（订阅表） | **COUNTEREXAMPLE**（4 步） | `Subscribe`/`stop()` 按通道值相等匹配，重复调用同一 `stop()` 会误删同通道的兄弟订阅。 |
-| `I-07` | `protocolrun` | 顺序模型 + 归纳证明 | **PROVED** | `Plan.Validate()` 接受的动作序列严格等于正则语言 $\text{Connect}\cdot(\text{Send}\mid\text{Await})^*\cdot(\text{Close})?$（长度 $1..128$），`Run()` 仅执行 fail-fast 前缀。 |
+| `I-07` | `protocolrun` | 顺序模型 + 归纳证明 | **PROVED**（限定版本/字段/非 nil `tr`） | 在 `p != nil`、`Version ∈ {0,1}` 且各步字段合法前提下，`Plan.Validate()` 严格等于 $\text{Connect}\cdot(\text{Send}\mid\text{Await})^*\cdot(\text{Close})?$（长度 $1..128$）；`Run()` 在 `cp != nil` 且 `tr != nil` 时执行长度 $\ge 1$ 的 fail-fast 前缀（`tr == nil` 时长度为 `0`）。 |
 | `I-08` | `protocolrun` | 顺序模型 + 归纳证明 | **PROVED**（仅 `CursorCurrent`） | 仅含 `CursorCurrent` 的合法计划恒满足 $0 \le \text{cursor} \le \text{pulled} = |\text{buf}| \le \text{MaxRetainMessages}$、数组下标安全、游标单调不减。 |
 | `I-09` | `protocolrun` | 顺序模型 + 源码推导 | **COUNTEREXAMPLE**（2 步计划） | `CursorStart` 的 `await` 命中 `maxMessages` 时执行无守卫 `r.cursor = cursor`（`run.go:299`），导致 **`r.cursor` 倒退**。 |
 | `I-10` | `protocolrun` | 顺序模型 + 源码推导 | **COUNTEREXAMPLE**（2 消息） | `receive()` 在检查 `MaxReceivedBytes`/`MaxRetainMessages` 前就自增 `ReceivedCount`/`BytesReceived`（`run.go:358-366`），导致账实不符且已消费消息仍触发 retained 上限。 |
@@ -145,8 +149,8 @@
 
 ### `I-02` · `stream.Log` 序列连续性、计数支配与 `LastOverflow` 哨兵（PROVED for $n<2^{64}$；CE at `uint64` wrap `I-02-u64`）
 
-- **状态空间与域**：同 `I-01`，外加 $\text{trunc}_n, \text{sens}_n, \text{lastOv}_n \in \mathbb{Z}_{2^{64}}$，限定 $0 \le n < 2^{64}$；另单独考察回绕边界 $n \in \{2^{64}, 2^{64}+1\}$。
-- **初始化（`stream.go:234-237`）**：$\text{next}_0 = \text{app}_0 = \text{ov}_0 = \text{trunc}_0 = \text{sens}_0 = \text{lastOv}_0 = 0$，$E_0 = []$。
+- **状态空间与域**：同 `I-01`，外加 $\text{trunc}_n, \text{sens}_n, \text{lastOv}_n \in \mathbb{Z}_{2^{64}}$，限定当前实现起点 $\text{baseSeq} = \text{next}_0 = 0$ 且 $0 \le n < 2^{64}$（注：若未来按 `I-03` 改为 1-based 起点 $\text{baseSeq} = 1$，则把下列公式移位为 $\text{next}_n = \text{baseSeq} + n$、$E_n[i].\text{Seq} = \text{baseSeq} + \text{ov}_n + i$，且域为 $0 \le n < 2^{64} - \text{baseSeq}$；另 `subscriberDrops` 需单独满足 §1.1 的 $\sum_{j=1}^n d_j < 2^{64}$）。另单独考察当前实现的回绕边界 $n \in \{2^{64}, 2^{64}+1\}$。
+- **初始化（当前实现 `NewLog`, `stream.go:234-237`）**：$\text{next}_0 = \text{app}_0 = \text{ov}_0 = \text{trunc}_0 = \text{sens}_0 = \text{lastOv}_0 = 0$，$E_0 = []$。
 - **原始转移规则（`stream.go:256-274, 294-324`）**：
   - 每次 `Append`：`ev.Seq = next_n`，$\text{next}_{n+1} = \text{next}_n + 1$，$\text{app}_{n+1} = \text{app}_n + 1$；`applyRedactionLocked` 使 $\text{sens}$ 增加 $\delta_s \in \{0, 1\}$；`applyBoundLocked` 使 $\text{trunc}$ 增加 $\delta_t \in \{0, 1\}$；驱逐仅在 $|E_n| = C$ 时发生，令 $\text{ov}_{n+1} = \text{ov}_n + 1$ 且 $\text{lastOv}_{n+1} = \text{ev.Seq}$。
 - **前置条件**：`NewLog` 初始化；$0 \le n < 2^{64}$。
@@ -228,12 +232,18 @@
   - 结果：观察者看到 `Appended=1`，但 `delivered(0) + SubscriberDrops(0) = 0`。
 
 #### `I-04c` · 两锁锁序无死锁与静默态投递守恒（PROVED）
-- **前提（外部假定）**：`opts.Redact` / `opts.Redactor` 永不回调 `Log` 的加锁方法；订阅者通道发送为非阻塞 `select { case s.ch <- ev: default: }`。
+- **前提（必须全部显式满足）**：
+  1. **回调终止与非重入**：`opts.Redact` / `opts.Redactor.RedactString` 在持有 `l.mu` 时于有限步内正常返回，不阻塞、不 panic，且永不回调 `Log` 的任意加锁方法；
+  2. **通道生命周期**：所有处于 `l.subscriber` 中的通道 `s.ch` 在调用其 `stop()` 注销前保持**未关闭（open）**（向已关闭通道发送会在持 `l.subMu` 时 panic）；
+  3. **非阻塞投递**：`notify` 仅通过非阻塞 `select { case s.ch <- ev: default: }` 写入订阅通道（`stream.go:332-338`）；
+  4. **守恒律作用域与不回绕前提**：
+     - **一般每注册贡献形式（任意订阅集合与动态增删）**：对每条保持打开的订阅注册 $r$，记在其保持注册期间完成 `notify` 的 `Append` 集合为 $A_r$，该注册的幽灵交付/丢弃指示为 $\text{deliv}(r, j), \text{drop}(r, j) \in \{0, 1\}$；全局 `Stats().SubscriberDrops` 与总丢弃之和相等需独立不回绕前提 $\sum_{r, j} \text{drop}(r, j) < 2^{64}$；
+     - **全局 `Stats().SubscriberDrops` 特化形式（模型 `I-04c` 检验）**：**仅当日志中恰好存在 1 条非 `nil`、未关闭订阅注册（`|l.subscriber| == 1`），且该注册在任何 `Append` 启动前已注册、全程不注销且不新增/重复其他注册（且 $k < 2^{64}$）时**，才可将每注册贡献直接等同于全局 `Stats().SubscriberDrops`。
 - **证明（锁偏序论证 + 静默态守恒）**：
-  1. 枚举 `stream.go` 全部 7 处持锁路径：`Append` 仅持 `l.mu` 后释放；`Subscribe`/`stop` 仅持 `l.subMu`；`snapshotFrom`/`Latest`/`LastOverflow`/`Stats` 仅持 `l.mu`；`notify` 持 `l.subMu` 期间在 `default:` 分支内短期获取并释放 `l.mu`。
-  2. 因此在锁集合 $\{l.\text{subMu}, l.\text{mu}\}$ 上，所有可能的同时持锁边仅为严格有向边 $l.\text{subMu} \to l.\text{mu}$（无反向边 $l.\text{mu} \to l.\text{subMu}$）。锁等待图无环（DAG），故不存在循环等待死锁。
-  3. 对任意在所有 `Append` 开始前已注册且中途未注销的单一订阅者 $s$，当所有 $k$ 个并发 `Append` 全部执行完 `notify`（到达静默态）时，每个 `Append` 在 `notify` 中对 $s$ 恰好执行一次 `select`：要么成功入队使 `delivered(s)` 加 1，要么走 `default:` 在 `l.mu` 下使 `subscriberDrops` 加 1。因此静默态必有 `delivered(s) + subscriberDrops == k == appended`（$k < 2^{64}$）。
-- **有限模型证据**：`I-04c` 在 2 并发写入者、`subCap ∈ {0,1,2}`、显式同时持双锁中间态 `HOLD_SUBMU_AND_MU` 下穷举 `127` 状态 / `152` 转移，0 死锁、0 守恒反例。
+  1. **锁无死锁**：枚举 `stream.go` 全部 7 处持锁路径：`Append` 仅持 `l.mu` 后释放；`Subscribe`/`stop` 仅持 `l.subMu`；`snapshotFrom`/`Latest`/`LastOverflow`/`Stats` 仅持 `l.mu`；`notify` 持 `l.subMu` 期间仅在 `default:` 分支内短期获取并释放 `l.mu`。在回调有限步终止、不重入且注册通道未关闭（不 panic）的前提下，锁集合 $\{l.\text{subMu}, l.\text{mu}\}$ 上所有同时持锁边仅为严格有向边 $l.\text{subMu} \to l.\text{mu}$（无反向边 $l.\text{mu} \to l.\text{subMu}$），等待图无环（DAG），且每个临界区在有限步内退出，故无死锁。
+  2. **每注册静默态守恒**：在静默态（无进行中的 `Append`/`notify`），对任意保持注册的条目 $r$ 及其经历的每次 `Append` $j \in A_r$，`notify` 对 $r$ 恰好执行一次 `select`：要么成功入队（$\text{deliv}(r, j) = 1, \text{drop}(r, j) = 0$），要么走 `default:` 在 `l.mu` 下累加 `l.subscriberDrops`（$\text{deliv}(r, j) = 0, \text{drop}(r, j) = 1$）。故恒有 $\sum_{j \in A_r} \text{deliv}(r, j) + \sum_{j \in A_r} \text{drop}(r, j) = |A_r|$，且当 $\sum_{r,j}\text{drop}(r,j) < 2^{64}$ 时 $\text{Stats}().\text{SubscriberDrops} = \sum_{r,j}\text{drop}(r,j)$。
+  3. **单注册特化推论**：当且仅存在唯一的预注册、全程不变、未关闭非 `nil` 订阅 $s$（故 $A_s$ 为全部 $k$ 次 `Append`，且无其他注册向 `l.subscriberDrops` 贡献）时，立得 `delivered(s) + Stats().SubscriberDrops == k == Stats().Appended`（$k < 2^{64}$）。
+- **有限模型证据**：`I-04c` 在 2 并发写入者、恰好 1 条预注册且全程不变的开放订阅（`subCap ∈ {0,1,2}`）、显式同时持双锁中间态 `HOLD_SUBMU_AND_MU` 下穷举 `127` 状态 / `152` 转移，0 死锁、0 守恒反例。
 
 #### `I-04d` · `FrameHandler` 读 `Events().Latest()` 的并发序号错配（COUNTEREXAMPLE）
 - **代码点**：`internal/websocket/session.go:422-447`（先 `ev := s.log.Append(KindReceive)` 再 `invokeFrameHandler`）+ `internal/protocolrun/websocket_transport.go:71-75` 与 `internal/websocket/subscription.go:371-382`（均在回调中调用 `Events().Latest()` 作为消息 `Seq`）。
@@ -242,29 +252,38 @@
   - 结果：入站 `Message.Seq` 被错误标成并发出站 `KindSend` 的序号 `3` 而非入站帧序号 `2`（导致 `StepResult.ReceivedSeq` 指向错误的事件）。
 - **后续修复选项**：在 `FrameHandler` 签名透传 `ev.Seq`（或在 `Session` 传递 `Frame{Seq, Type, Data}`），不再通过 `Events().Latest()` 反推。
 
-#### `I-04e` · `Subscribe` 后 `Snapshot` 跨两锁间隙产生重复观察（COUNTEREXAMPLE）
-- **代码点**：`internal/stream/stream.go:252-277, 346-350, 364-382`。
-- **最短反例调度（4 步，模型 `I-04e` 定位，12 状态 / 12 转移）**：
-  - `Init(events=[0],next=1) -> Appender:lock(mu)->commit(Seq=1)->unlock(mu) -> Consumer:Subscribe(ch) -> Appender:notify(Seq=1,subRegistered=True) -> Consumer:Snapshot()->[1]`。
-  - 结果：消费者同时从 `Snapshot()` 和 `ch` 收到 `Seq=1`（而反向顺序 `Snapshot()` 后 `Subscribe(ch)` 则会漏收间隙内的事件）。契约上 `Subscribe`-then-`Snapshot` 是无损补齐模式，但调用方**必须按 `Seq` 去重**。
+#### `I-04e` & `I-04f` · `Subscribe` 后 `Snapshot` 既可能重复，也不保证无损（COUNTEREXAMPLE）
+- **代码点**：`internal/stream/stream.go:252-277, 328-350, 364-382`。
+- **`I-04e`（重复观察，4 步，12 状态 / 12 转移）**：
+  - 轨迹：`Init(events=[0],next=1) -> Appender:lock(mu)->commit(Seq=1)->unlock(mu) -> Consumer:Subscribe(ch) -> Appender:notify(Seq=1,subRegistered=True) -> Consumer:Snapshot()->[1]`。
+  - 结果：消费者同时从 `Snapshot()` 和 `ch` 收到 `Seq=1`（反向顺序 `Snapshot()` 后 `Subscribe(ch)` 则会漏收间隙内事件）。
+- **`I-04f`（通道满 + 环驱逐导致永久丢失，4 步，16 状态 / 15 转移）**：
+  - 轨迹：`Init(ringCap=1,subCap=0,next=1) -> Consumer:Subscribe(ch[cap=0]) -> Appender:Append(Seq=1)[ring=[1],evicted=[],drops=1] -> Appender:Append(Seq=2)[ring=[2],evicted=[1],drops=2] -> Consumer:Snapshot()->[2]`（起点取 `next=1` 以独立于 `I-03` 的 `Seq=0` 遗漏）。
+  - 结果：即使消费者先 `Subscribe(ch)` 再 `Snapshot()`，当订阅通道满导致 `notify` 丢弃 `Seq=1`，且在 `Snapshot()` 获取 `l.mu` 前有界环又将 `Seq=1` 驱逐时，`Seq=1` 既不在 `ch` 也不在 `Snapshot()` 中，**永久不可恢复**（只能从 `Stats().SubscriberDrops` 与 `Stats().Overflowed` 观测到发生过丢失）。
+  - **结论**：`Subscribe`-then-`Snapshot` **不保证无损**；仅在同时满足（a）`Subscribe` 后 `ch` 未发生满通道丢弃、（b）`Snapshot()` 读取前目标事件未被环驱逐、且（c）处理/规避 `I-03` 的 `Seq=0` 过滤时才不会丢失，且仍需按 `Seq` 去重。
 
 ---
 
-### `I-05` · `Truncated` 标记/计数与脱敏顺序及负载字节上界
+### `I-05` · `Truncated` 标记/计数、脱敏截断契约区分与负载字节上界
 
 - **代码点**：`internal/stream/stream.go:113-116, 190-191, 260-264, 294-324, 425-444`。
-- **`I-05a`（COUNTEREXAMPLE，1 步，3 状态 / 2 转移）— 调用方预置 `ev.Truncated=true` 不被清零**：
+- **`I-05a`（COUNTEREXAMPLE — 内部一致性缺陷，1 步，3 状态 / 2 转移）— 调用方预置 `ev.Truncated=true` 不被清零**：
   - 轨迹：`Init(cap=2,maxPayload=4) -> Append(len=2,text=True,sens=False,callerTruncated=True)`。
   - 根因：`applyBoundLocked`（`stream.go:317-324`）仅在 `len(ev.Payload) > max` 时置 `ev.Truncated = true`，否则**不置 `false`**。结果环中保留事件 `ev.Truncated == true`，但 `Stats().Truncated == 0` 且 `len(ev.Payload) == ev.PayloadLen == 2 <= 4`。
-- **`I-05b`（COUNTEREXAMPLE，1 步，3 状态 / 1 转移）— 脱敏后截断与原长 `PayloadLen` 语义矛盾**：
-  - 轨迹 1（文本脱敏膨胀）：`Init(cap=2,maxPayload=4,redact=expand10) -> Append(origLen=2,isText=True,sensitive=True)` → `ev.PayloadLen = 2 <= 4`，但脱敏为 10 字节后被截断为 4 字节，`ev.Truncated = true`、`Stats().Truncated = 1`；
-  - 轨迹 2（二进制掩码 `"***"` 且 `MaxPayloadBytes < 3`）：`origLen = 1 <= 2`，`applyRedactionLocked` 将其置为 `"***"`（3 字节）并清 `Truncated = false`，随后 `applyBoundLocked` 截为 `"**"` 并置 `ev.Truncated = true`、`Stats().Truncated = 1`；
-  - 对偶情形（脱敏缩短）：原文 11 字节超过 `max=4`，脱敏缩成 `"***"`（3 字节），结果 `ev.PayloadLen = 11 > 4` 却 `ev.Truncated = false`、`Stats().Truncated = 0`。
+- **`I-05b` 与 `I-05d`（契约区分，不预设产品错误）— “原始字节长度假设” vs 现有“后脱敏截断契约”**：
+  - **现有实现契约（`I-05d` PROVED，模型 `2044` 状态 / `3376` 转移 0 反例）**：`stream.go:260-264, 315-324` 明确在 `applyRedactionLocked` **之后**调用 `applyBoundLocked`，并有意将 `ev.PayloadLen` 保留为脱敏前的原始线长。在调用方传入 `ev.Truncated == false` 前提下，实现严格满足：
+    $$\text{ev.Truncated} \iff \text{len}(\text{postRedactedPayload}) > \text{EffectiveMaxPayloadBytes}()$$
+    且 `Stats().Truncated` 精确等于上述事件条数（未回绕时）。
+  - **对“原始字节长度假设”的反例（`I-05b` COUNTEREXAMPLE，1 步，3 状态 / 1 转移）**：若调用方依据 `Stats.Truncated` 注释（*"counts events whose payload exceeded MaxPayloadBytes"*）假设 `ev.Truncated <=> (ev.PayloadLen > MaxPayloadBytes)`，则该假设与现有后脱敏契约存在分歧：
+    - 文本脱敏膨胀：`Init(cap=2,maxPayload=4,redact=expand10) -> Append(origLen=2,isText=True,sensitive=True)` → `PayloadLen = 2 <= 4`，但脱敏后长度 `10 > 4`，按现有契约截断为 `4` 字节并置 `ev.Truncated = true`、`Stats.Truncated = 1`；
+    - 二进制掩码与小上限边界：`MaxPayloadBytes < 3` 时，1 字节敏感二进制被掩码为 `"***"`（3 字节）后再截为 `"*"`/`"**"`，`ev.Truncated = true`；
+    - 脱敏缩短对偶：原文 11 字节超过 `max=4`，脱敏缩成 `"***"`（3 字节），按现有契约不截断（`ev.Truncated = false`、`Stats.Truncated = 0`）。
+  - **边界定位**：`I-05b` 不预设产品代码有错，而是标明两套可选契约的分歧点——未来若保留现有后脱敏截断契约（`I-05d`），只需在 `Event.Truncated`/`Stats.Truncated` 注释明示“按脱敏后负载判定”；若改为原始字节判定，则需调整截断逻辑。
 - **`I-05c`（PROVED，有限模型 `2044` 状态 / `3376` 转移 0 反例）— 环内存储负载字节上界**：
   - 断言：对所有由 `Append` 存入 `l.events` 的事件 $e$，恒满足 `len(e.Payload) <= l.opts.EffectiveMaxPayloadBytes()`。
   - 证明：唯一写入 `l.events` 的路径为 `Append` 第 266 行，其前必执行 `applyBoundLocked`（第 264 行），而第 323 行执行 `ev.Payload = append([]byte(nil), ev.Payload[:min(max, len(ev.Payload))]...)`，其中 `max = EffectiveMaxPayloadBytes() >= 1`，故切片长度恒为 $\min(\text{max}, \text{len}) \le \text{max}$。证毕。
   - **边界/例外**：`SanitizedSnapshot()` / `SanitizedSince()`（`stream.go:425-444`）在读出副本后执行脱敏且**未再截断**，因此当脱敏膨胀或 `MaxPayloadBytes < 3` 时，`SanitizedSnapshot()` 返回的事件负载长度可大于 `EffectiveMaxPayloadBytes()`。
-- **后续修复选项**：在 `applyBoundLocked` 入口显式置 `ev.Truncated = false`（修复 `I-05a`）；明确文档与实现是按“原始字节长度”还是“脱敏后存储字节长度”定义 `Truncated`（修复 `I-05b`）。
+- **后续可选修订**：在 `applyBoundLocked` 入口显式置 `ev.Truncated = false`（解决 `I-05a` 内部计数/标志不一致）；补充 `Event.Truncated`/`Stats.Truncated` 注释明确 `I-05d` 的后脱敏语义（澄清 `I-05b`）。
 
 ---
 
@@ -283,31 +302,31 @@
 ### `I-07` · `protocolrun` 合法计划语法与 `Run()` Fail-Fast 执行前缀（PROVED）
 
 - **状态空间与域**：
-  - 任意 `Plan` 的动作序列 $A = [a_0, a_1, \dots, a_{m-1}]$，$a_i \in \Sigma$（`ActionConnect`, `ActionSend`, `ActionAwait`, `ActionClose` 或未知值）；以及任意通过 `Compile(p, opts)` 产出的 `CompiledPlan` 在任意 `Transport` 与 `ctx` 下运行 `Run(ctx, cp, tr)`。
+  - `Plan.Validate()` 对象域：非 nil `p *Plan`，`p.Version ∈ {0, 1}`（`plan.go:209-217`：`0` 原地规范化为 `PlanVersion = 1`，其余版本号一律返回错误），且每步的动作专属字段均满足 `Step.validate` 的字段合法性约束（`Connect`：trimmed `URL != ""`；`Send`：`Text`/`BinaryHex`/`File` 恰一非空、`len(*Text) <= MaxBinaryFileBytes`、`BinaryHex` 为偶长十六进制；`Await`：`!Match.Empty()`、`Cursor ∈ {"","current","start"}`、`MaxMessages >= 0`；`Close`：`0 <= Code <= 4999`）；动作序列 $A = [a_0, \dots, a_{m-1}]$，$a_i \in \Sigma$。
+  - `Run()` 对象域：通过 `Compile(p, opts)` 得到的**非 nil** `cp *CompiledPlan`（从而 $m = |cp.\text{Steps}| \ge 1$），**非 nil `tr Transport`**，以及任意 `ctx context.Context`（注：若 `cp == nil`（`run.go:109-111`）或 `tr == nil`（`run.go:113-115`），`Run` 在进入步骤循环前直接返回 `StateFailed`、`FailedStep == -1` 且 `len(res.Steps) == 0`）。
 - **初始化与原始转移**：
-  - `Plan.Validate()`（`plan.go:224-315`）：维护布尔状态 `(seenConnect, closed)`，初值 `(false, false)`，逐项应用 `s.validate(i, seenConnect, closed)`：
+  - `Plan.Validate()`（`plan.go:208-315`）：先检查 `p != nil`、`Version ∈ {0, 1}`（`0` 置 `1`）、$1 \le m \le \text{MaxPlanSteps} = 128$（第 209-223 行）；再维护布尔状态 `(seenConnect, closed)`，初值 `(false, false)`，逐项应用 `s.validate(i, seenConnect, closed)`：
     - `(F, F) --Connect--> (T, F)`（其余动作拒绝）；
     - `(T, F) --Send|Await--> (T, F)`，`(T, F) --Close--> (T, T)`（再次 `Connect` 拒绝）；
     - `(T, T)` 对任何动作均拒绝。
-    - 长度限制：$1 \le m \le \text{MaxPlanSteps} = 128$（第 218-223 行）。
-  - `Run()`（`run.go:128-165`）：对 $i = 0, \dots, m-1$ 依次执行单步，追加 `StepResult{Index: i, Action: step.Action, ...}` 到 `res.Steps`；若 `sr.State != StatePassed`，置 `res.FailedStep = i`、`res.State = StateFailed`、`stop = true` 并立即 `break`。
+  - `Run()`（`run.go:107-165`）：通过 `plan != nil` 与 `tr != nil` 前置守卫后进入循环，对 $i = 0, \dots, m-1$ 依次执行单步，追加 `StepResult{Index: i, Action: step.Action, ...}` 到 `res.Steps`；若 `sr.State != StatePassed`，置 `res.FailedStep = i`、`res.State = StateFailed`、`stop = true` 并立即 `break`。
 - **形式化断言**：
-  1. `Plan.Validate()` 接受动作序列 $A$（假设各步字段合法）当且仅当 $1 \le |A| \le 128$ 且 $A \in \mathcal{L} = \text{Connect}\cdot(\text{Send}\mid\text{Await})^*\cdot(\text{Close})?$。
-  2. 对所有合法编译计划 $cp$（$|cp.\text{Steps}| = m \ge 1$），`Run(ctx, cp, tr)` 返回的 `res.Steps` 满足：
+  1. 在 `p != nil`、`p.Version ∈ {0, 1}` 且每步动作专属字段均合法的前提下，`Plan.Validate()` 接受动作序列 $A$ 当且仅当 $1 \le |A| \le 128$ 且 $A \in \mathcal{L} = \text{Connect}\cdot(\text{Send}\mid\text{Await})^*\cdot(\text{Close})?$。（若 `p == nil`、`p.Version ∉ {0, 1}` 或任意步骤字段非法，则无论动作序列为何均拒绝。）
+  2. 对所有**非 nil** 合法编译计划 $cp$（$|cp.\text{Steps}| = m \ge 1$）与**非 nil** `tr Transport`，`Run(ctx, cp, tr)` 返回的 `res.Steps` 满足：
      - $1 \le |\text{res.Steps}| \le m$；
      - $\forall k \in [0, |\text{res.Steps}|-1],\; \text{res.Steps}[k].\text{Index} = k \land \text{res.Steps}[k].\text{Action} = cp.\text{Steps}[k].\text{Action}$；
      - $\forall k < |\text{res.Steps}| - 1,\; \text{res.Steps}[k].\text{State} = \text{StatePassed}$；
      - 若末步失败，则 `res.FailedStep == len(res.Steps) - 1`；若末步通过，则 `len(res.Steps) == m` 且 `res.FailedStep == -1`。
 - **数学归纳证明**：
-  - **对 `Validate()`（归纳于前缀长度 $t \in [0, m]$）**：
+  - **对 `Validate()`（归纳于前缀长度 $t \in [0, m]$，在 `p != nil`、`Version ∈ {0,1}`、各步字段合法前提下）**：
     - 归纳不变量：读完前缀 $A[0:t]$ 未报错当且仅当 $(t = 0 \land \neg\text{seen} \land \neg\text{closed}) \lor (t \ge 1 \land A[0]=\text{Connect} \land [(\neg\text{closed} \land A[1:t] \in \{\text{Send},\text{Await}\}^*) \lor (\text{closed} \land A[t-1]=\text{Close} \land A[1:t-1] \in \{\text{Send},\text{Await}\}^*)])$。
     - 基础步 $t = 0$：`(false, false)` 成立。
     - 归纳步 $t \to t+1$：由上述 3 状态自动机转移表直接验证：从 `(F, F)` 仅 `Connect` 合法并转入 `(T, F)`；从 `(T, F)` 仅 `Send`/`Await` 留 `(T, F)`、`Close` 转入 `(T, T)`；从 `(T, T)` 无合法转移。结合长度界 $1 \le m \le 128$ 与循环后 `seenConnect` 必为真，精确等价于 $\mathcal{L}$。
-  - **对 `Run()`（归纳于循环步数 $k \in [1, m]$）**：
-    - 第 $i = 0$ 步必执行并追加到 `res.Steps`（因 `m >= 1`），故 $|\text{res.Steps}| \ge 1$。
+  - **对 `Run()`（归纳于循环步数 $k \in [1, m]$，在 `cp != nil` 且 `tr != nil` 前提下）**：
+    - 因 `cp != nil` 且 `tr != nil`，执行必越过 `run.go:109-115` 的早退守卫进入第 128 行循环；又 $m \ge 1$，故第 $i = 0$ 步必执行并追加到 `res.Steps`，得 $|\text{res.Steps}| \ge 1$。
     - 若前 $k$ 步均满足 `StatePassed`，则循环继续至 $i = k$（若 $k < m$），保持 `res.FailedStep == -1`；若第 $i$ 步首次 `sr.State != StatePassed`，第 157 行置 `res.FailedStep = i` 且第 163 行立即 `break`，后续步骤 $j > i$ 永不执行。若全部 $m$ 步通过，循环自然结束，`len(res.Steps) == m` 且 `res.FailedStep == -1`。证毕。
-- **代码点**：`internal/protocolrun/plan.go:208-315`；`internal/protocolrun/compile.go:78-188`；`internal/protocolrun/run.go:128-165`。
-- **有限模型证据**：`I-07` 对长度 $1..4$ 全部 $781$ 个动作序列穷举校验（`781` 状态 / `780` 转移），0 反例。
+- **代码点**：`internal/protocolrun/plan.go:208-315`；`internal/protocolrun/compile.go:78-188`；`internal/protocolrun/run.go:107-165`。
+- **有限模型证据**：`I-07` 对长度 $1..4$ 全部 $781$ 个动作序列（含 `Version ∈ {0,1,2}`、字段合法/非法及非 nil `plan`/`tr`）穷举校验（`781` 状态 / `780` 转移），0 反例。
 
 ---
 
@@ -417,7 +436,7 @@
   - `python3 scripts/check-stream-invariants.py --max-states 2` → 退出码 `1`（`HOLD` 触及状态上限即判失败，不虚报通过）
   - 内存断言验证：`HOLD` 发现反例、`COUNTEREXAMPLE` 反例消失、`HOLD` 截断三类情形 `matched_expectation` 均为 `False`（导致非零退出 `1`）。
 
-### 全量 23 项检查统计表（`max_states=50000`）
+### 全量 25 项检查统计表（`max_states=50000`）
 
 | ID | 模型 | 期望 | 实测 | 探索范围（简述） | 状态数 | 转移数 | 最短反例步数 |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: |
@@ -428,14 +447,16 @@
 | `I-03-fix` | 反事实 `stream.Log` (`next=1`) | `HOLD` | `HOLD` | `cap∈{1,2,3}, maxOps=6` | 21 | 18 | — |
 | `I-04a` | 两锁并发 `stream.Log` | `CE` | `CE` | 2 Appender, `subCap=2` | 31 | 38 | 8 |
 | `I-04b` | 两锁并发 `stream.Log` | `CE` | `CE` | 1 Appender, `subCap=0`, Obs | 7 | 6 | 3 |
-| `I-04c` | 两锁并发 `stream.Log` | `HOLD` | `HOLD` | 2 Appender, `subCap∈{0,1,2}` | 127 | 152 | — |
+| `I-04c` | 两锁并发 `stream.Log` | `HOLD` | `HOLD` | 2 Appender, 恰 1 条不变开放注册 (`subCap∈{0,1,2}`) | 127 | 152 | — |
 | `I-04d` | 并发 ReadPump + Send | `CE` | `CE` | `Append(Recv)` vs `Send` vs `Latest()` | 8 | 7 | 3 |
-| `I-04e` | 两锁并发 Append vs Sub+Snap | `CE` | `CE` | 1 Appender + `Subscribe`→`Snapshot` | 12 | 12 | 4 |
+| `I-04e` | 两锁并发 Append vs Sub+Snap | `CE` | `CE` | 1 Appender + `Subscribe`→`Snapshot`（重复） | 12 | 12 | 4 |
+| `I-04f` | 并发有界环 + 有界订阅通道 | `CE` | `CE` | `ringCap=1, subCap=0, next=1`（满通道+环驱逐丢帧） | 16 | 15 | 4 |
 | `I-05a` | 顺序 `stream.Log` | `CE` | `CE` | `callerTruncated∈{F,T}` | 3 | 2 | 1 |
-| `I-05b` | 顺序 `stream.Log` | `CE` | `CE` | 脱敏膨胀 / 二进制 `"***"` | 3 | 1 | 1 |
-| `I-05c` | 顺序 `stream.Log` | `HOLD` | `HOLD` | `maxPayload∈{1,2,4}`, 4 种脱敏 | 2044 | 3376 | — |
+| `I-05b` | 顺序 `stream.Log` | `CE` | `CE` | 原始字节假设 vs 后脱敏截断分歧 | 3 | 1 | 1 |
+| `I-05c` | 顺序 `stream.Log` | `HOLD` | `HOLD` | `maxPayload∈{1,2,4}`, 4 种脱敏（存储字节上界） | 2044 | 3376 | — |
+| `I-05d` | 顺序 `stream.Log` | `HOLD` | `HOLD` | `maxPayload∈{1,2,4}`, `callerTruncated=F`（现行后脱敏契约） | 2044 | 3376 | — |
 | `I-06` | 顺序 `Subscribe` 表 | `CE` | `CE` | 2 通道, 至多 3 句柄 × 2 次 `stop` | 34 | 39 | 4 |
-| `I-07` | 顺序 `protocolrun` Plan+Run | `HOLD` | `HOLD` | 5 动作字母表长度 `1..4` | 781 | 780 | — |
+| `I-07` | 顺序 `protocolrun` Plan+Run | `HOLD` | `HOLD` | 5 动作长度 `1..4`, `Version∈{0,1,2}`, 字段与非 nil `tr` | 781 | 780 | — |
 | `I-08` | 顺序 `protocolrun` (`Current`) | `HOLD` | `HOLD` | 长度 `1..4` 计划 × 6 收件箱 | 156 | 155 | — |
 | `I-09` | 顺序 `protocolrun` (`Start`) | `CE` | `CE` | `Current`/`Start` 组合 | 6 | 5 | 2 |
 | `I-10` | 顺序 `protocolrun` `receive()` | `CE` | `CE` | `maxRetain∈{1,4}, maxRecv∈{2,10}` | 55 | 71 | 4 |
@@ -444,11 +465,12 @@
 | `I-11c` | 顺序 `protocolrun` 终态 | `CE` | `CE` | 显式 `Close` 失败 | 11 | 10 | 1 |
 | `I-12a` | 并发 `WebSocketTransport` | `CE` | `CE` | `q_cap=1`, 溢出后超时掩盖 | 15 | 17 | 4 |
 | `I-12b` | 并发 `WebSocketTransport` | `CE` | `CE` | `q_cap=1`, 溢出后断层 `[1,3]` | 22 | 26 | 5 |
-| **合计** | **4 类模型（23 项）** | **7 HOLD / 16 CE** | **全部命中** | 均未触及 `50000` 状态上限 | **7717** | **13005** | — |
+| **合计** | **4 类模型（25 项）** | **8 HOLD / 17 CE** | **全部命中** | 均未触及 `50000` 状态上限 | **9777** | **16396** | — |
 
-- **条件化 Go 测试文件（`internal/stream/invariant_model_test.go`）**：
-  - `TestInvariantModel_I01_I02_I05c_RetentionSequenceAndPayloadBound`：对当前已证明的 `I-01`/`I-02`/`I-05c` 给出 Go 侧断言；
-  - `TestConditional_I03_*`、`TestConditional_I05_*`、`TestConditional_I06_*`：以环境变量 `GOREQUEST_STREAM_POSTFIX_INVARIANTS=1` 门控，默认 `t.Skipf` 不令既有套件常红，待后续修复落地后开启即成为回归门禁。
+- **已证明属性 Go 测试文件（`internal/stream/invariant_model_test.go`）**：
+  - 仅保留真正已证明的当前 Go 属性，**不设预先锁定未决修复方案的环境变量门控失败测试**（`I-03`/`I-05a`/`I-05b`/`I-06` 候选断言均保留在本文与 `scripts/check-stream-invariants.py` 中）：
+    1. `TestInvariantModel_I01_I02_RetentionAndSequenceContiguity`：读取 `NewLog` 后的初始起点 `baseSeq := log.next`（当前实现为 `0`），按相对 `baseSeq` 的形式验证 `I-01` 环界/守恒、`I-02` 序列连续递增、`LastOverflow` 哨兵以及任意已保留事件上的 `SnapshotSince(Cursor(ev.Seq))` 精确后缀，从而既忠实校验当前实现，又不与未来 `I-03` 采用 1-based 序号方案冲突；
+    2. `TestInvariantModel_I05c_I05d_StoredPayloadBoundAndPostRedactionContract`：验证 `I-05c` 环内存储负载字节上界与 `I-05d` 现行后脱敏截断契约（调用方 `Truncated=false` 前提）。
   - **注意**：本轮仅验证其可编译和链接（`go test -run '^$' ./...`），**未运行任何 Go 测试用例**。
 
 ---
@@ -479,7 +501,7 @@
 | 序号 | 命令 | 退出码 | 结果摘要 |
 | --- | --- | ---: | --- |
 | 1 | `python3 -c 'import ast, pathlib; ast.parse(pathlib.Path("scripts/check-stream-invariants.py").read_text()); print("AST_OK")'` | `0` | `AST_OK`（脚本语法无误） |
-| 2 | `python3 scripts/check-stream-invariants.py` | `0` | 23/23 检查全部命中声明预期（7/7 `HOLD`，16/16 `COUNTEREXAMPLE`），共探索 `7717` 状态、`13005` 转移，均未触及默认 `50000` 上限 |
+| 2 | `python3 scripts/check-stream-invariants.py` | `0` | 25/25 检查全部命中声明预期（8/8 `HOLD`，17/17 `COUNTEREXAMPLE`），共探索 `9777` 状态、`16396` 转移，均未触及默认 `50000` 上限 |
 | 3 | `python3 scripts/check-stream-invariants.py --max-states 2` | `1` | 校验 fail-closed 行为：`HOLD` 触及状态上限时按预期返回非零退出码 `1` |
 | 4 | `go build ./...` | `0` | 全仓包编译通过 |
 | 5 | `go vet ./...` | `0` | 全仓静态分析无告警 |
@@ -493,6 +515,6 @@
 
 1. **普通 Go 单元测试与竞态检测（`go test ./...`、`go test -race ./...`、`go test ./internal/doccheck`）**：未执行；原因：本轮任务 `SPEC.md` §5 明确限定构建级 YOLO 验收，禁止运行普通测试套件或 fuzz campaign。
 2. **Fuzz campaign**：未执行；原因：同上（`SPEC.md` §5 明确禁止）。
-3. **生产代码修复与端到端回归**：未执行；原因：`SPEC.md` §2 规定 `internal/stream`、`internal/protocolrun` 及全部调用方只读，所有已定位反例（`I-03`、`I-04a/b/d/e`、`I-05a/b`、`I-06`、`I-09`、`I-10`、`I-11a/b/c`、`I-12a/b` 及 `I-18` 静态线索）保留为后续独立修复任务的输入证据。
-4. **条件化 Go 测试（`GOREQUEST_STREAM_POSTFIX_INVARIANTS=1`）运行验证**：仅完成编译链接验证，未实际运行；待后续修复落地并允许运行测试后执行。
+3. **生产代码修复与端到端回归**：未执行；原因：`SPEC.md` §2 规定 `internal/stream`、`internal/protocolrun` 及全部调用方只读，所有已定位反例（`I-03`、`I-04a/b/d/e/f`、`I-05a`、`I-06`、`I-09`、`I-10`、`I-11a/b/c`、`I-12a/b`、契约分歧 `I-05b` 及 `I-18` 静态线索）保留为后续独立修复或契约澄清任务的输入证据。
+4. **`internal/stream/invariant_model_test.go` 运行验证**：仅完成编译链接验证（`go test -run '^$' ./...`），未实际运行；待允许运行测试的集成车道执行。
 5. **候选不变量 `I-13` – `I-20` 的严格证明 / 模型检查**：超出 GR52-I 首批范围，已在第 4 节列出待证明边界、最小差额与后续归属。

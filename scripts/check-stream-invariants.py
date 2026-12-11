@@ -147,6 +147,7 @@ def bfs_check(
 class SeqEvent:
     seq: int
     orig_len: int
+    post_redacted_len: int
     stored_len: int
     is_text: bool
     sensitive: bool
@@ -222,6 +223,7 @@ def seq_append(
     ev = SeqEvent(
         seq=seq,
         orig_len=payload_len,
+        post_redacted_len=cur_len,
         stored_len=stored_len,
         is_text=cur_text,
         sensitive=sensitive,
@@ -401,8 +403,8 @@ def check_i02_uint64_wrap_boundary(max_states: int) -> CheckResult:
     near_max = UINT64_MAX - 1  # 2^64 - 2
     cap = 2
     prior_events = (
-        SeqEvent(seq=near_max - 2, orig_len=1, stored_len=1, is_text=True, sensitive=False, truncated=False),
-        SeqEvent(seq=near_max - 1, orig_len=1, stored_len=1, is_text=True, sensitive=False, truncated=False),
+        SeqEvent(seq=near_max - 2, orig_len=1, post_redacted_len=1, stored_len=1, is_text=True, sensitive=False, truncated=False),
+        SeqEvent(seq=near_max - 1, orig_len=1, post_redacted_len=1, stored_len=1, is_text=True, sensitive=False, truncated=False),
     )
     init = SeqLogState(
         capacity=cap,
@@ -563,7 +565,7 @@ def check_i03_counterfactual_one_based(max_states: int) -> CheckResult:
     )
 
 
-def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, CheckResult, CheckResult]:
+def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, ...]:
     # I-05a: caller-supplied Truncated=true not cleared when payload <= max
     init_a = SeqLogState(
         capacity=2,
@@ -612,7 +614,9 @@ def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, Ch
         max_states=max_states,
     )
 
-    # I-05b: redaction expansion / binary mask "***" violates Stats.Truncated == (orig_len > max)
+    # I-05b: distinguishes the original-byte assumption (ev.Truncated == (PayloadLen > MaxPayloadBytes))
+    # from the implementation's actual post-redaction bound contract (stream.go:260-264, 315-324).
+    # Does NOT presuppose a product bug: documents the exact divergence between those two specs.
     inits_b = [
         (
             "Init(cap=2,maxPayload=4,redact=expand10)",
@@ -637,17 +641,18 @@ def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, Ch
         for ev in st.events:
             if ev.truncated != (ev.orig_len > st.max_payload):
                 return (
-                    f"ev.Truncated={ev.truncated} contradicts (PayloadLen={ev.orig_len} > MaxPayloadBytes={st.max_payload}); "
-                    f"stored_len={ev.stored_len}, Stats.Truncated={st.truncated_cnt}"
+                    f"original-byte assumption (PayloadLen={ev.orig_len} > MaxPayloadBytes={st.max_payload}) "
+                    f"diverges from actual post-redaction contract: post_redacted_len={ev.post_redacted_len}, "
+                    f"ev.Truncated={ev.truncated}, stored_len={ev.stored_len}, Stats.Truncated={st.truncated_cnt}"
                 )
         return None
 
     res_b = bfs_check(
         inv_id="I-05b",
-        title="stream.Log post-redaction truncation causes Truncated=true when original PayloadLen <= MaxPayloadBytes",
+        title="Original-byte assumption (Truncated == (PayloadLen > Max)) diverges from actual post-redaction truncation contract",
         model="Sequential stream.Log",
         expect="COUNTEREXAMPLE",
-        scope="maxPayload in {2,4}, redactor in {expand10, same (binary mask '***')}, maxOps=2",
+        scope="maxPayload in {2,4}, redactor in {expand10, same (binary mask '***')}, callerTruncated=False, maxOps=2",
         initial_states=inits_b,
         step_fn=steps_b,
         predicate_fn=pred_b,
@@ -690,7 +695,30 @@ def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, Ch
         predicate_fn=pred_c,
         max_states=max_states,
     )
-    return res_a, res_b, res_c
+
+    # I-05d: actual post-redaction truncation contract HOLDS when caller passes ev.Truncated=False
+    def pred_d(st: SeqLogState) -> Optional[str]:
+        for ev in st.events:
+            want_trunc = ev.post_redacted_len > st.max_payload
+            if ev.truncated != want_trunc:
+                return (
+                    f"post-redaction contract violated: ev.Truncated={ev.truncated} != "
+                    f"(post_redacted_len={ev.post_redacted_len} > max={st.max_payload})"
+                )
+        return None
+
+    res_d = bfs_check(
+        inv_id="I-05d",
+        title="Actual post-redaction truncation contract (ev.Truncated == (postRedactedLen > Max)) holds when callerTruncated=False",
+        model="Sequential stream.Log",
+        expect="HOLD",
+        scope="cap=2, maxPayload in {1,2,4}, redactor in {none,same,expand10,shrink1}, callerTruncated=False, maxOps=4",
+        initial_states=inits_c,
+        step_fn=steps_c,
+        predicate_fn=pred_d,
+        max_states=max_states,
+    )
+    return res_a, res_b, res_c, res_d
 
 
 # ============================================================================
@@ -1134,10 +1162,10 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
     ]
     res_c = bfs_check(
         inv_id="I-04c",
-        title="Two-lock stream.Log is deadlock-free (non-reentrant Redact) and satisfies quiescent delivery+drops==Appended",
+        title="Two-lock stream.Log deadlock-free (open ch, terminating non-reentrant Redact) & quiescent global delivery+drops==Appended (exact 1 unchanged reg)",
         model="Concurrent Two-Lock stream.Log",
         expect="HOLD",
-        scope="2 concurrent Appenders, 1 subscriber cap in {0,1,2}, log cap=2, explicit subMu->mu hold states",
+        scope="2 concurrent Appenders, exact 1 pre-registered open non-nil subscriber unchanged throughout (cap in {0,1,2}), log cap=2, terminating non-reentrant Redact",
         initial_states=inits_c,
         step_fn=lambda st: two_lock_step(st, allow_observer=False),
         predicate_fn=pred_c,
@@ -1271,7 +1299,140 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
         max_states=max_states,
     )
 
-    return res_a, res_b, res_c, res_d, res_e
+    # I-04f: Subscribe-then-Snapshot is NOT lossless under full channel + ring eviction
+    @dataclass(frozen=True)
+    class SubSnapLossState:
+        ring_cap: int
+        sub_cap: int
+        events: Tuple[int, ...]
+        evicted_seqs: Tuple[int, ...]
+        evicted_before_snap: Tuple[int, ...]
+        next_seq: int
+        max_seq: int
+        cons_pc: str  # "IDLE" | "SUBSCRIBED" | "DONE"
+        snap_seen: Tuple[int, ...]
+        ch_seen: Tuple[int, ...]
+        drops: int
+        appended_after_sub: Tuple[int, ...]
+
+    init_f = SubSnapLossState(
+        ring_cap=1,
+        sub_cap=0,
+        events=(),
+        evicted_seqs=(),
+        evicted_before_snap=(),
+        next_seq=1,  # start at Seq=1 to isolate channel-full + ring-eviction loss from I-03 (Seq=0)
+        max_seq=2,
+        cons_pc="IDLE",
+        snap_seen=(),
+        ch_seen=(),
+        drops=0,
+        appended_after_sub=(),
+    )
+
+    def steps_f(st: SubSnapLossState) -> Iterable[Tuple[str, SubSnapLossState]]:
+        if st.cons_pc == "IDLE":
+            yield (
+                "Consumer:Subscribe(ch[cap=0])",
+                SubSnapLossState(
+                    st.ring_cap,
+                    st.sub_cap,
+                    st.events,
+                    st.evicted_seqs,
+                    st.evicted_before_snap,
+                    st.next_seq,
+                    st.max_seq,
+                    "SUBSCRIBED",
+                    st.snap_seen,
+                    st.ch_seen,
+                    st.drops,
+                    st.appended_after_sub,
+                ),
+            )
+        elif st.cons_pc == "SUBSCRIBED":
+            snap = tuple(s for s in st.events if s > 0)
+            yield (
+                f"Consumer:Snapshot()->{list(snap)}",
+                SubSnapLossState(
+                    st.ring_cap,
+                    st.sub_cap,
+                    st.events,
+                    st.evicted_seqs,
+                    st.evicted_seqs,  # freeze events evicted strictly BEFORE Snapshot()
+                    st.next_seq,
+                    st.max_seq,
+                    "DONE",
+                    snap,
+                    st.ch_seen,
+                    st.drops,
+                    st.appended_after_sub,
+                ),
+            )
+        if st.next_seq <= st.max_seq:
+            seq = st.next_seq
+            combined = st.events + (seq,)
+            evicted = st.evicted_seqs
+            if len(combined) > st.ring_cap:
+                cut = len(combined) - st.ring_cap
+                evicted = evicted + combined[:cut]
+                new_events = combined[cut:]
+            else:
+                new_events = combined
+            ch_next = st.ch_seen
+            drops_next = st.drops
+            after_sub = st.appended_after_sub
+            if st.cons_pc != "IDLE":
+                after_sub = after_sub + (seq,)
+                if len(ch_next) < st.sub_cap:
+                    ch_next = ch_next + (seq,)
+                else:
+                    drops_next += 1
+            yield (
+                f"Appender:Append(Seq={seq})[ring={list(new_events)},evicted={list(evicted)},drops={drops_next}]",
+                SubSnapLossState(
+                    st.ring_cap,
+                    st.sub_cap,
+                    new_events,
+                    evicted,
+                    st.evicted_before_snap,
+                    seq + 1,
+                    st.max_seq,
+                    st.cons_pc,
+                    st.snap_seen,
+                    ch_next,
+                    drops_next,
+                    after_sub,
+                ),
+            )
+
+    def pred_f(st: SubSnapLossState) -> Optional[str]:
+        # Witness an event appended after Subscribe that was BOTH dropped on full ch
+        # AND evicted from the bounded ring strictly BEFORE Snapshot() ran.
+        if st.cons_pc == "DONE":
+            observed = set(st.snap_seen) | set(st.ch_seen)
+            evicted_and_lost = [
+                s for s in st.appended_after_sub if s in st.evicted_before_snap and s not in observed
+            ]
+            if evicted_and_lost:
+                return (
+                    f"Subscribe-then-Snapshot permanently lost Seq {evicted_and_lost}: "
+                    f"dropped on full ch (drops={st.drops}) AND evicted from ring before Snapshot()={list(st.snap_seen)}"
+                )
+        return None
+
+    res_f = bfs_check(
+        inv_id="I-04f",
+        title="Subscribe-then-Snapshot is NOT lossless when subscriber channel is full and ring evicts before Snapshot",
+        model="Concurrent stream.Log (Bounded Ring + Bounded Subscriber Channel)",
+        expect="COUNTEREXAMPLE",
+        scope="ring_cap=1, sub_cap=0, Seq in {1,2} (excluding I-03 Seq=0), Subscribe before Appends then Snapshot",
+        initial_states=[("Init(ringCap=1,subCap=0,next=1)", init_f)],
+        step_fn=steps_f,
+        predicate_fn=pred_f,
+        max_states=max_states,
+    )
+
+    return res_a, res_b, res_c, res_d, res_e, res_f
 
 
 # ============================================================================
@@ -1325,8 +1486,12 @@ class PlanRunResult:
     max_message_bytes: int
 
 
-def validate_plan_actions(actions: Tuple[str, ...]) -> bool:
-    """Mirrors Plan.Validate() action transition rules (plan.go:218-315)."""
+def validate_plan_actions(actions: Tuple[str, ...], version: int = 1, fields_valid: bool = True) -> bool:
+    """Mirrors Plan.Validate() version + action transition rules (plan.go:208-315)."""
+    if version not in (0, 1):
+        return False
+    if not fields_valid:
+        return False
     if len(actions) == 0 or len(actions) > 128:
         return False
     seen_connect = False
@@ -1519,7 +1684,8 @@ def run_protocol_plan(
 
 
 def check_i07_plan_grammar_and_prefix(max_states: int) -> CheckResult:
-    """Checks exact regular language of Plan.Validate() and fail-fast step prefix in Run()."""
+    """Checks exact regular language of Plan.Validate() (Version in {0,1}, valid per-step fields)
+    and fail-fast step prefix of len>=1 in Run() (non-nil plan & non-nil Transport; nil tr yields len==0)."""
     alphabet = ("connect", "send", "await", "close", "unknown")
 
     def matches_grammar(actions: Tuple[str, ...]) -> bool:
@@ -1539,12 +1705,19 @@ def check_i07_plan_grammar_and_prefix(max_states: int) -> CheckResult:
     def pred(actions: Tuple[str, ...]) -> Optional[str]:
         if len(actions) == 0:
             return None
-        valid = validate_plan_actions(actions)
+        # Check version gating: version 2 must always be rejected (plan.go:212-217)
+        if validate_plan_actions(actions, version=2, fields_valid=True):
+            return f"Validate accepted unsupported version=2 for {actions}"
+        # Check invalid-field gating: invalid per-step fields must always be rejected
+        if validate_plan_actions(actions, version=1, fields_valid=False):
+            return f"Validate accepted invalid fields for {actions}"
+        valid0 = validate_plan_actions(actions, version=0, fields_valid=True)
+        valid1 = validate_plan_actions(actions, version=1, fields_valid=True)
         gram = matches_grammar(actions)
-        if valid != gram:
-            return f"Validate({actions})={valid} != grammar={gram}"
-        if valid:
-            # Verify Run() produces a valid fail-fast prefix for both passing & failing awaits
+        if valid0 != gram or valid1 != gram:
+            return f"Validate({actions})=(v0:{valid0},v1:{valid1}) != grammar={gram}"
+        if valid1:
+            # Verify Run() with non-nil plan & non-nil transport produces a valid fail-fast prefix of len >= 1
             plan_steps = tuple(
                 PlanStepSpec(action=a, match_tag="ok", max_messages=1) for a in actions
             )
@@ -1567,10 +1740,10 @@ def check_i07_plan_grammar_and_prefix(max_states: int) -> CheckResult:
 
     return bfs_check(
         inv_id="I-07",
-        title="protocolrun Plan.Validate() equals Connect.(Send|Await)*.Close? and Run() executes a fail-fast prefix",
+        title="protocolrun Plan.Validate() (Version in {0,1}, valid fields) == Connect.(Send|Await)*.Close? and Run() (non-nil plan & tr) runs fail-fast prefix len>=1",
         model="Sequential protocolrun Plan + Run",
         expect="HOLD",
-        scope="all action sequences over {connect,send,await,close,unknown} of length 1..4",
+        scope="all action sequences over {connect,send,await,close,unknown} len 1..4, Version in {0,1,2}, valid/invalid fields, non-nil plan & Transport",
         initial_states=[("Init(steps=[])", ())],
         step_fn=steps,
         predicate_fn=pred,
