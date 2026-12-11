@@ -691,6 +691,18 @@ func (a *App) responseBinaryView(c *ui.Context, t *ui.Theme, tab *Tab, p uikit.P
 	})
 }
 
+func (ts *tabNetworkState) invalidateJSONTreeFlat() {
+	if ts == nil {
+		return
+	}
+	ts.flatValid = false
+	ts.flatRawQuery = ""
+	ts.flatNormQuery = ""
+	ts.flatRows = nil
+	ts.flatMatchCount = 0
+	ts.flatCapped = false
+}
+
 func (ts *tabNetworkState) resetJSONTree() {
 	if ts == nil {
 		return
@@ -702,7 +714,6 @@ func (ts *tabNetworkState) resetJSONTree() {
 	ts.hasBuiltTree = false
 	ts.builtResp = weak.Pointer[core.ExecResult]{}
 	ts.builtRespVer = 0
-	ts.treeVersion++
 	ts.jsonTreeRoot = nil
 	ts.jsonTreeTrunc = false
 	ts.jsonTreeErr = ""
@@ -711,16 +722,7 @@ func (ts *tabNetworkState) resetJSONTree() {
 	} else {
 		clear(ts.collapsedPaths)
 	}
-	ts.collapseVersion++
-	ts.flatValid = false
-	ts.flatTreeVer = 0
-	ts.flatCollapseVer = 0
-	ts.flatRawQuery = ""
-	ts.flatNormQuery = ""
-	ts.flatMaxMatches = 0
-	ts.flatRows = nil
-	ts.flatMatchCount = 0
-	ts.flatCapped = false
+	ts.invalidateJSONTreeFlat()
 }
 
 func (ts *tabNetworkState) expandAllJSONTree() {
@@ -728,8 +730,7 @@ func (ts *tabNetworkState) expandAllJSONTree() {
 		return
 	}
 	clear(ts.collapsedPaths)
-	ts.collapseVersion++
-	ts.flatValid = false
+	ts.invalidateJSONTreeFlat()
 }
 
 func (ts *tabNetworkState) collapseAllJSONTree() {
@@ -740,8 +741,7 @@ func (ts *tabNetworkState) collapseAllJSONTree() {
 		ts.collapsedPaths = make(map[string]bool)
 	}
 	if collapseAllContainers(ts.jsonTreeRoot, ts.collapsedPaths) {
-		ts.collapseVersion++
-		ts.flatValid = false
+		ts.invalidateJSONTreeFlat()
 	}
 }
 
@@ -755,15 +755,13 @@ func (ts *tabNetworkState) setJSONTreeCollapsed(path string, collapsed bool) {
 		}
 		if !ts.collapsedPaths[path] {
 			ts.collapsedPaths[path] = true
-			ts.collapseVersion++
-			ts.flatValid = false
+			ts.invalidateJSONTreeFlat()
 		}
 		return
 	}
 	if _, ok := ts.collapsedPaths[path]; ok {
 		delete(ts.collapsedPaths, path)
-		ts.collapseVersion++
-		ts.flatValid = false
+		ts.invalidateJSONTreeFlat()
 	}
 }
 
@@ -803,7 +801,6 @@ func (a *App) ensureJSONTreeFor(tab *Tab) *tabNetworkState {
 	ts.hasBuiltTree = true
 	ts.builtRespVer = tab.respVersion
 	ts.builtResp = weak.Make(tab.Resp)
-	ts.treeVersion++
 	ts.jsonTreeRoot = root
 	ts.jsonTreeTrunc = trunc
 	if err != nil {
@@ -825,19 +822,11 @@ func (a *App) flattenedJSONTreeFor(tab *Tab) (*tabNetworkState, []core.FlatJSONR
 		return ts, nil, 0, false
 	}
 	query := tab.respFindQuery
-	if ts.flatValid &&
-		ts.flatTreeVer == ts.treeVersion &&
-		ts.flatCollapseVer == ts.collapseVersion &&
-		ts.flatMaxMatches == core.MaxResponseSearchMatches &&
-		query == ts.flatRawQuery {
+	if ts.flatValid && query == ts.flatRawQuery {
 		return ts, ts.flatRows, ts.flatMatchCount, ts.flatCapped
 	}
 	normQ := strings.ToLower(strings.TrimSpace(query))
-	if ts.flatValid &&
-		ts.flatTreeVer == ts.treeVersion &&
-		ts.flatCollapseVer == ts.collapseVersion &&
-		ts.flatMaxMatches == core.MaxResponseSearchMatches &&
-		normQ == ts.flatNormQuery {
+	if ts.flatValid && normQ == ts.flatNormQuery {
 		ts.flatRawQuery = query
 		return ts, ts.flatRows, ts.flatMatchCount, ts.flatCapped
 	}
@@ -848,11 +837,8 @@ func (a *App) flattenedJSONTreeFor(tab *Tab) (*tabNetworkState, []core.FlatJSONR
 		core.MaxResponseSearchMatches,
 	)
 	ts.flatValid = true
-	ts.flatTreeVer = ts.treeVersion
-	ts.flatCollapseVer = ts.collapseVersion
 	ts.flatRawQuery = query
 	ts.flatNormQuery = normQ
-	ts.flatMaxMatches = core.MaxResponseSearchMatches
 	ts.flatRows = rows
 	ts.flatMatchCount = matchCount
 	ts.flatCapped = capped

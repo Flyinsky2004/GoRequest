@@ -412,12 +412,11 @@ func FlattenJSONTree(
 		return appendCollapsedJSONRows(rows, root, collapsed), 0, false
 	}
 
-	asciiQ := isASCIIString(q)
 	// vis maps each visible node path to its 0-based match index, or -1 when
 	// visible only as an ancestor (or a match recorded after maxMatches).
 	// Keying by n.Path preserves existing duplicate-object-key semantics.
 	vis := make(map[string]int)
-	scanJSONMatches(root, q, asciiQ, maxMatches, vis, &matchCount, &capped)
+	scanJSONMatches(root, q, maxMatches, vis, &matchCount, &capped)
 	if len(vis) == 0 {
 		return nil, 0, false
 	}
@@ -472,79 +471,7 @@ func appendCollapsedJSONRows(rows []FlatJSONRow, n *JSONTreeNode, collapsed map[
 	return rows
 }
 
-func isASCIIString(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
-}
-
-// containsLowerASCII reports whether strings.Contains(strings.ToLower(s), lowerQ)
-// is true, assuming lowerQ is non-empty, pure ASCII, and already lowercased.
-// If no ASCII match is found and s contains any non-ASCII byte, it falls back
-// to strings.ToLower so Unicode mappings such as U+212A ('K' -> 'k') remain exact.
-func containsLowerASCII(s, lowerQ string) bool {
-	qLen := len(lowerQ)
-	if len(s) < qLen {
-		return false
-	}
-	first := lowerQ[0]
-	hasNonASCII := false
-	limit := len(s) - qLen
-	for i := 0; i <= limit; i++ {
-		c := s[i]
-		if c >= 0x80 {
-			hasNonASCII = true
-			continue
-		}
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != first {
-			continue
-		}
-		matched := true
-		for j := 1; j < qLen; j++ {
-			cj := s[i+j]
-			if cj >= 0x80 {
-				hasNonASCII = true
-				matched = false
-				break
-			}
-			if cj >= 'A' && cj <= 'Z' {
-				cj += 'a' - 'A'
-			}
-			if cj != lowerQ[j] {
-				matched = false
-				break
-			}
-		}
-		if matched {
-			return true
-		}
-	}
-	if !hasNonASCII {
-		for i := limit + 1; i < len(s); i++ {
-			if s[i] >= 0x80 {
-				hasNonASCII = true
-				break
-			}
-		}
-	}
-	if hasNonASCII {
-		return strings.Contains(strings.ToLower(s), lowerQ)
-	}
-	return false
-}
-
-func matchJSONNode(n *JSONTreeNode, q string, asciiQ bool) bool {
-	if asciiQ {
-		return containsLowerASCII(n.Key, q) ||
-			containsLowerASCII(n.Value, q) ||
-			containsLowerASCII(n.Path, q)
-	}
+func matchJSONNode(n *JSONTreeNode, q string) bool {
 	return strings.Contains(strings.ToLower(n.Key), q) ||
 		strings.Contains(strings.ToLower(n.Value), q) ||
 		strings.Contains(strings.ToLower(n.Path), q)
@@ -553,7 +480,6 @@ func matchJSONNode(n *JSONTreeNode, q string, asciiQ bool) bool {
 func scanJSONMatches(
 	n *JSONTreeNode,
 	q string,
-	asciiQ bool,
 	maxMatches int,
 	vis map[string]int,
 	matchCount *int,
@@ -562,7 +488,7 @@ func scanJSONMatches(
 	if n == nil {
 		return false
 	}
-	selfMatch := matchJSONNode(n, q, asciiQ)
+	selfMatch := matchJSONNode(n, q)
 	if selfMatch {
 		if *matchCount < maxMatches {
 			vis[n.Path] = *matchCount
@@ -576,7 +502,7 @@ func scanJSONMatches(
 	}
 	anyChild := false
 	for _, c := range n.Children {
-		if scanJSONMatches(c, q, asciiQ, maxMatches, vis, matchCount, capped) {
+		if scanJSONMatches(c, q, maxMatches, vis, matchCount, capped) {
 			anyChild = true
 		}
 	}

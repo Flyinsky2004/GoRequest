@@ -445,18 +445,13 @@ type tabNetworkState struct {
 	builtRespVer    int
 	builtResp       weak.Pointer[core.ExecResult]
 	hasBuiltTree    bool
-	treeVersion     uint64
 	jsonTreeRoot    *core.JSONTreeNode
 	jsonTreeTrunc   bool
 	jsonTreeErr     string
 	collapsedPaths  map[string]bool
-	collapseVersion uint64
 	flatValid       bool
-	flatTreeVer     uint64
-	flatCollapseVer uint64
 	flatRawQuery    string
 	flatNormQuery   string
-	flatMaxMatches  int
 	flatRows        []core.FlatJSONRow
 	flatMatchCount  int
 	flatCapped      bool
