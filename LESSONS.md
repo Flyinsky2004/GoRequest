@@ -255,3 +255,9 @@
 - 修复 commit：`3bf2b39`（删除上述 5 个冗余字段，所有树替换/重置/折叠写入口统一经 `invalidateJSONTreeFlat()` 清除 `flatValid` 与 `flatRows`）。
 - Done right: 当缓存所有写入口已私有化且串行收敛于同一线程时，用单一有效标记 + 统一失效函数即可精确控制命中，编译期常量直接引用而不复制进结构体，仅在存在不可拦截的外部变更源时才引入版本号。
 - Seen 1× (2026-12-12).
+
+**有限状态模型检查命中预期反例后，必须逐条核对反例轨迹的因果顺序，防止陈旧状态字段制造伪反例。**
+- 2026-12-12 GR52-I 工作区初版 `scripts/check-stream-invariants.py`（未提交，无独立引入 commit）在建模 `WebSocketTransport` 队列溢出（`I-12`）时将 `last_recv_err = "context.DeadlineExceeded"` 持久保留在状态里且未在非 `Receive` 转移清除，导致 BFS 给出长度为 3 的伪反例（先 `Receive` 超时、后发生溢出，却触发 `overflow != "" and last_recv_err == DeadlineExceeded`）；脚本依然退出 0，若不目视核对轨迹就会交付因果倒置的反例。
+- 修复 commit：无（GR52-I 首次提交前在工作区当场修正，未进入历史提交）；改为仅在 `st.overflow != ""` 已成立后的 `Receive` 超时转移上置位 `timeout_after_overflow`，并拆分为 `I-12a`（溢出后被超时掩盖，4 步）和 `I-12b`（溢出丢帧后静默交付 `[1, 3]` 断层，5 步），同时将 `HOLD` 断言改为撞上 `max_states` 上限即失败（fail-closed）。
+- Done right: 预期 `COUNTEREXAMPLE` 的检查在脚本退出 0 后仍需逐条读取 `shortest_ce` 轨迹确认因果链与源码逐行对应；跨步骤事件断言用显式历史见证标志（仅在前提成立后的目标转移置位）而非残留临时字段，且 `HOLD` 断言在触及状态预算上限时必须返回非零。
+- Seen 1× (2026-12-12).
