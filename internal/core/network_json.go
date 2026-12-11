@@ -50,10 +50,10 @@ func (n *JSONTreeNode) IsContainer() bool {
 
 // FlatJSONRow is one visible row in a flattened JSON tree view.
 type FlatJSONRow struct {
-	Node        *JSONTreeNode
-	Expanded    bool
-	Matched     bool
-	MatchIndex  int // 0-based index among matched nodes, or -1 if not matched
+	Node       *JSONTreeNode
+	Expanded   bool
+	Matched    bool
+	MatchIndex int // 0-based index among matched nodes, or -1 if not matched
 }
 
 // ParseJSONTree parses raw JSON bytes into an order-preserving JSONTreeNode
@@ -150,7 +150,7 @@ func parseJSONToken(
 			if totalKeys == 1 {
 				node.Value = "{1 key}"
 			} else {
-				node.Value = fmt.Sprintf("{%d keys}", totalKeys)
+				node.Value = "{" + strconv.Itoa(totalKeys) + " keys}"
 			}
 			node.RawValue = formatSubtreeJSON(node)
 			return node, nil
@@ -183,7 +183,7 @@ func parseJSONToken(
 			if idx == 1 {
 				node.Value = "[1 item]"
 			} else {
-				node.Value = fmt.Sprintf("[%d items]", idx)
+				node.Value = "[" + strconv.Itoa(idx) + " items]"
 			}
 			node.RawValue = formatSubtreeJSON(node)
 			return node, nil
@@ -194,8 +194,7 @@ func parseJSONToken(
 
 	case string:
 		node.Kind = JSONNodeString
-		b, _ := json.Marshal(v)
-		node.Value = string(b)
+		node.Value = marshalJSONString(v)
 		node.RawValue = v
 		return node, nil
 
@@ -264,8 +263,7 @@ func appendJSONObjectPath(base, key string) string {
 	if isSimpleJSONIdentifier(key) {
 		return base + "." + key
 	}
-	quoted, _ := json.Marshal(key)
-	return base + "[" + string(quoted) + "]"
+	return base + "[" + marshalJSONString(key) + "]"
 }
 
 func isSimpleJSONIdentifier(s string) bool {
@@ -287,6 +285,54 @@ func isSimpleJSONIdentifier(s string) bool {
 	return true
 }
 
+// isPlainJSONASCII reports whether s can be JSON-quoted as `"`+s+`"` with
+// byte-for-byte identical output to encoding/json.Marshal (which escapes
+// control bytes, quotes, backslashes, HTML meta-characters, and non-ASCII
+// edge cases such as U+2028/U+2029).
+func isPlainJSONASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c >= 0x7f || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return false
+		}
+	}
+	return true
+}
+
+func marshalJSONString(s string) string {
+	if isPlainJSONASCII(s) {
+		var b strings.Builder
+		b.Grow(len(s) + 2)
+		b.WriteByte('"')
+		b.WriteString(s)
+		b.WriteByte('"')
+		return b.String()
+	}
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func writeJSONString(b *strings.Builder, s string) {
+	if isPlainJSONASCII(s) {
+		b.WriteByte('"')
+		b.WriteString(s)
+		b.WriteByte('"')
+		return
+	}
+	kb, _ := json.Marshal(s)
+	b.Write(kb)
+}
+
+func nodeJSONRawValue(n *JSONTreeNode) string {
+	if n == nil {
+		return "null"
+	}
+	if n.Kind == JSONNodeString {
+		return n.Value
+	}
+	return n.RawValue
+}
+
 func formatSubtreeJSON(n *JSONTreeNode) string {
 	if n == nil {
 		return "null"
@@ -296,16 +342,20 @@ func formatSubtreeJSON(n *JSONTreeNode) string {
 		if len(n.Children) == 0 {
 			return "{}"
 		}
+		size := 2 + (len(n.Children)-1)*2
+		for _, c := range n.Children {
+			size += len(c.Key) + 4 + len(nodeJSONRawValue(c))
+		}
 		var b strings.Builder
+		b.Grow(size)
 		b.WriteByte('{')
 		for i, c := range n.Children {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			kb, _ := json.Marshal(c.Key)
-			b.Write(kb)
+			writeJSONString(&b, c.Key)
 			b.WriteString(": ")
-			b.WriteString(formatSubtreeJSON(c))
+			b.WriteString(nodeJSONRawValue(c))
 		}
 		b.WriteByte('}')
 		return b.String()
@@ -313,13 +363,18 @@ func formatSubtreeJSON(n *JSONTreeNode) string {
 		if len(n.Children) == 0 {
 			return "[]"
 		}
+		size := 2 + (len(n.Children)-1)*2
+		for _, c := range n.Children {
+			size += len(nodeJSONRawValue(c))
+		}
 		var b strings.Builder
+		b.Grow(size)
 		b.WriteByte('[')
 		for i, c := range n.Children {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			b.WriteString(formatSubtreeJSON(c))
+			b.WriteString(nodeJSONRawValue(c))
 		}
 		b.WriteByte(']')
 		return b.String()
@@ -348,73 +403,225 @@ func FlattenJSONTree(
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
 
-	var matchedPaths map[string]int
-	var ancestorVisible map[string]bool
-	if q != "" {
-		matchedPaths = make(map[string]int)
-		ancestorVisible = make(map[string]bool)
-		var scan func(n *JSONTreeNode) bool
-		scan = func(n *JSONTreeNode) bool {
-			selfMatch := strings.Contains(strings.ToLower(n.Key), q) ||
-				strings.Contains(strings.ToLower(n.Value), q) ||
-				strings.Contains(strings.ToLower(n.Path), q)
-			if selfMatch {
-				if matchCount < maxMatches {
-					matchedPaths[n.Path] = matchCount
-					matchCount++
-				} else {
-					capped = true
-				}
-			}
-			anyChild := false
-			for _, c := range n.Children {
-				if scan(c) {
-					anyChild = true
-				}
-			}
-			if selfMatch || anyChild {
-				ancestorVisible[n.Path] = true
-				return true
-			}
-			return false
+	if q == "" {
+		if len(collapsed) == 0 {
+			rows = make([]FlatJSONRow, 0, countJSONNodes(root))
+			return appendAllExpandedJSONRows(rows, root), 0, false
 		}
-		scan(root)
+		rows = make([]FlatJSONRow, 0, 1+len(root.Children))
+		return appendCollapsedJSONRows(rows, root, collapsed), 0, false
 	}
 
-	var walk func(n *JSONTreeNode)
-	walk = func(n *JSONTreeNode) {
-		if q != "" && !ancestorVisible[n.Path] {
-			return
+	asciiQ := isASCIIString(q)
+	// vis maps each visible node path to its 0-based match index, or -1 when
+	// visible only as an ancestor (or a match recorded after maxMatches).
+	// Keying by n.Path preserves existing duplicate-object-key semantics.
+	vis := make(map[string]int)
+	scanJSONMatches(root, q, asciiQ, maxMatches, vis, &matchCount, &capped)
+	if len(vis) == 0 {
+		return nil, 0, false
+	}
+	rows = make([]FlatJSONRow, 0, len(vis))
+	rows = appendFilteredJSONRows(rows, root, collapsed, vis)
+	return rows, matchCount, capped
+}
+
+func countJSONNodes(n *JSONTreeNode) int {
+	if n == nil {
+		return 0
+	}
+	total := 1
+	for _, c := range n.Children {
+		total += countJSONNodes(c)
+	}
+	return total
+}
+
+func appendAllExpandedJSONRows(rows []FlatJSONRow, n *JSONTreeNode) []FlatJSONRow {
+	if n == nil {
+		return rows
+	}
+	rows = append(rows, FlatJSONRow{
+		Node:       n,
+		Expanded:   true,
+		Matched:    false,
+		MatchIndex: -1,
+	})
+	for _, c := range n.Children {
+		rows = appendAllExpandedJSONRows(rows, c)
+	}
+	return rows
+}
+
+func appendCollapsedJSONRows(rows []FlatJSONRow, n *JSONTreeNode, collapsed map[string]bool) []FlatJSONRow {
+	if n == nil {
+		return rows
+	}
+	isCollapsed := collapsed[n.Path]
+	rows = append(rows, FlatJSONRow{
+		Node:       n,
+		Expanded:   !isCollapsed,
+		Matched:    false,
+		MatchIndex: -1,
+	})
+	if !isCollapsed {
+		for _, c := range n.Children {
+			rows = appendCollapsedJSONRows(rows, c, collapsed)
 		}
-		isCollapsed := collapsed != nil && collapsed[n.Path]
-		// When filtering by query, expand ancestor containers that lead to a match.
-		if q != "" && len(n.Children) > 0 {
-			for _, c := range n.Children {
-				if ancestorVisible[c.Path] {
-					isCollapsed = false
-					break
-				}
+	}
+	return rows
+}
+
+func isASCIIString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// containsLowerASCII reports whether strings.Contains(strings.ToLower(s), lowerQ)
+// is true, assuming lowerQ is non-empty, pure ASCII, and already lowercased.
+// If no ASCII match is found and s contains any non-ASCII byte, it falls back
+// to strings.ToLower so Unicode mappings such as U+212A ('K' -> 'k') remain exact.
+func containsLowerASCII(s, lowerQ string) bool {
+	qLen := len(lowerQ)
+	if len(s) < qLen {
+		return false
+	}
+	first := lowerQ[0]
+	hasNonASCII := false
+	limit := len(s) - qLen
+	for i := 0; i <= limit; i++ {
+		c := s[i]
+		if c >= 0x80 {
+			hasNonASCII = true
+			continue
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < qLen; j++ {
+			cj := s[i+j]
+			if cj >= 0x80 {
+				hasNonASCII = true
+				matched = false
+				break
+			}
+			if cj >= 'A' && cj <= 'Z' {
+				cj += 'a' - 'A'
+			}
+			if cj != lowerQ[j] {
+				matched = false
+				break
 			}
 		}
-		mIdx, isMatch := -1, false
-		if matchedPaths != nil {
-			if idx, ok := matchedPaths[n.Path]; ok {
-				mIdx = idx
-				isMatch = true
-			}
+		if matched {
+			return true
 		}
-		rows = append(rows, FlatJSONRow{
-			Node:       n,
-			Expanded:   !isCollapsed,
-			Matched:    isMatch,
-			MatchIndex: mIdx,
-		})
-		if !isCollapsed {
-			for _, c := range n.Children {
-				walk(c)
+	}
+	if !hasNonASCII {
+		for i := limit + 1; i < len(s); i++ {
+			if s[i] >= 0x80 {
+				hasNonASCII = true
+				break
 			}
 		}
 	}
-	walk(root)
-	return rows, matchCount, capped
+	if hasNonASCII {
+		return strings.Contains(strings.ToLower(s), lowerQ)
+	}
+	return false
+}
+
+func matchJSONNode(n *JSONTreeNode, q string, asciiQ bool) bool {
+	if asciiQ {
+		return containsLowerASCII(n.Key, q) ||
+			containsLowerASCII(n.Value, q) ||
+			containsLowerASCII(n.Path, q)
+	}
+	return strings.Contains(strings.ToLower(n.Key), q) ||
+		strings.Contains(strings.ToLower(n.Value), q) ||
+		strings.Contains(strings.ToLower(n.Path), q)
+}
+
+func scanJSONMatches(
+	n *JSONTreeNode,
+	q string,
+	asciiQ bool,
+	maxMatches int,
+	vis map[string]int,
+	matchCount *int,
+	capped *bool,
+) bool {
+	if n == nil {
+		return false
+	}
+	selfMatch := matchJSONNode(n, q, asciiQ)
+	if selfMatch {
+		if *matchCount < maxMatches {
+			vis[n.Path] = *matchCount
+			*matchCount++
+		} else {
+			*capped = true
+			if _, exists := vis[n.Path]; !exists {
+				vis[n.Path] = -1
+			}
+		}
+	}
+	anyChild := false
+	for _, c := range n.Children {
+		if scanJSONMatches(c, q, asciiQ, maxMatches, vis, matchCount, capped) {
+			anyChild = true
+		}
+	}
+	if selfMatch || anyChild {
+		if _, exists := vis[n.Path]; !exists {
+			vis[n.Path] = -1
+		}
+		return true
+	}
+	return false
+}
+
+func appendFilteredJSONRows(
+	rows []FlatJSONRow,
+	n *JSONTreeNode,
+	collapsed map[string]bool,
+	vis map[string]int,
+) []FlatJSONRow {
+	if n == nil {
+		return rows
+	}
+	mIdx, ok := vis[n.Path]
+	if !ok {
+		return rows
+	}
+	isCollapsed := len(collapsed) > 0 && collapsed[n.Path]
+	// When filtering by query, expand ancestor containers that lead to a match.
+	if isCollapsed && len(n.Children) > 0 {
+		for _, c := range n.Children {
+			if _, childVis := vis[c.Path]; childVis {
+				isCollapsed = false
+				break
+			}
+		}
+	}
+	rows = append(rows, FlatJSONRow{
+		Node:       n,
+		Expanded:   !isCollapsed,
+		Matched:    mIdx >= 0,
+		MatchIndex: mIdx,
+	})
+	if !isCollapsed {
+		for _, c := range n.Children {
+			rows = appendFilteredJSONRows(rows, c, collapsed, vis)
+		}
+	}
+	return rows
 }

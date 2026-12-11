@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"weak"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -277,12 +278,14 @@ func (a *App) responseView(c *ui.Context, t *ui.Theme, tab *Tab) {
 		}
 
 		if tab.RespErr != "" {
+			clearStaleJSONTreeFor(tab)
 			a.responseError(c, t, tab, m, p)
 			a.cookieJarModal(c, t, tab)
 			a.networkSettingsModal(c, t, tab)
 			return
 		}
 		if tab.Resp == nil {
+			clearStaleJSONTreeFor(tab)
 			// One empty state only (§7/D9): icon + one line + shortcut hint.
 			ui.Column(c).Grow(1).Center().Gap(8).Children(func() {
 				ui.Icon(c, uikit.IconSend).FontSize(28).TextColor(p.Faint)
@@ -295,10 +298,13 @@ func (a *App) responseView(c *ui.Context, t *ui.Theme, tab *Tab) {
 		}
 		switch tab.RespSection {
 		case 1:
+			clearStaleJSONTreeFor(tab)
 			a.responseHeaders(c, t, tab.Resp, p)
 		case 2:
+			clearStaleJSONTreeFor(tab)
 			a.responseCookiesView(c, t, tab, p)
 		case 3:
+			clearStaleJSONTreeFor(tab)
 			a.responseNetworkView(c, t, tab, tab.Resp, p)
 		default:
 			a.responseFindBar(c, t, tab)
@@ -393,8 +399,7 @@ func (a *App) responseFindBar(c *ui.Context, t *ui.Theme, tab *Tab) {
 		var matches []int
 		var capped bool
 		if inTreeMode {
-			ts := a.ensureJSONTreeFor(tab)
-			_, matchCount, capped = core.FlattenJSONTree(ts.jsonTreeRoot, ts.collapsedPaths, tab.respFindQuery, core.MaxResponseSearchMatches)
+			_, _, matchCount, capped = a.flattenedJSONTreeFor(tab)
 		} else {
 			matches, capped = findMatchesBounded(body, tab.respFindQuery, core.MaxResponseSearchMatches)
 			matchCount = len(matches)
@@ -619,10 +624,12 @@ func (a *App) responseError(c *ui.Context, t *ui.Theme, tab *Tab, m *messages, p
 // plain-text fallback with a note, or the read-only code view.
 func (a *App) responseBodyArea(c *ui.Context, t *ui.Theme, tab *Tab, m *messages, p uikit.Palette) {
 	if tab.Resp != nil && tab.Resp.IsBinary {
+		clearStaleJSONTreeFor(tab)
 		a.responseBinaryView(c, t, tab, p)
 		return
 	}
 	if responseBodyText(tab.Resp, tab.RespRawIdx == 1) == "" {
+		clearStaleJSONTreeFor(tab)
 		if tab.Resp != nil && tab.Resp.Stream != nil && tab.Resp.Stream.Phase == core.StreamPhaseOpen {
 			// Connected but the server has not pushed an event yet: say so
 			// instead of claiming the response body is empty.
@@ -637,12 +644,15 @@ func (a *App) responseBodyArea(c *ui.Context, t *ui.Theme, tab *Tab, m *messages
 		return
 	}
 	if tab.Resp != nil && tab.Resp.BodySize > largeResponseThreshold {
+		clearStaleJSONTreeFor(tab)
 		ui.Row(c).Padding(4, 10).Children(func() {
 			ui.Text(c, m.LargeResponseNote).FontSize(11).TextColor(p.Muted)
 		})
 	} else if tab.Resp != nil && tab.RespRawIdx == 2 && responseBodyIsJSON(tab.Resp) {
 		a.responseJSONTreeView(c, t, tab, p)
 		return
+	} else {
+		clearStaleJSONTreeFor(tab)
 	}
 	editor.View(c, a.responseEditorFor(t, tab)).Grow(1).FillWidth()
 }
@@ -681,16 +691,119 @@ func (a *App) responseBinaryView(c *ui.Context, t *ui.Theme, tab *Tab, p uikit.P
 	})
 }
 
+func (ts *tabNetworkState) resetJSONTree() {
+	if ts == nil {
+		return
+	}
+	if !ts.hasBuiltTree && ts.jsonTreeRoot == nil && ts.jsonTreeErr == "" &&
+		len(ts.collapsedPaths) == 0 && !ts.flatValid && len(ts.flatRows) == 0 {
+		return
+	}
+	ts.hasBuiltTree = false
+	ts.builtResp = weak.Pointer[core.ExecResult]{}
+	ts.builtRespVer = 0
+	ts.treeVersion++
+	ts.jsonTreeRoot = nil
+	ts.jsonTreeTrunc = false
+	ts.jsonTreeErr = ""
+	if len(ts.collapsedPaths) > 64 {
+		ts.collapsedPaths = make(map[string]bool)
+	} else {
+		clear(ts.collapsedPaths)
+	}
+	ts.collapseVersion++
+	ts.flatValid = false
+	ts.flatTreeVer = 0
+	ts.flatCollapseVer = 0
+	ts.flatRawQuery = ""
+	ts.flatNormQuery = ""
+	ts.flatMaxMatches = 0
+	ts.flatRows = nil
+	ts.flatMatchCount = 0
+	ts.flatCapped = false
+}
+
+func (ts *tabNetworkState) expandAllJSONTree() {
+	if ts == nil || len(ts.collapsedPaths) == 0 {
+		return
+	}
+	clear(ts.collapsedPaths)
+	ts.collapseVersion++
+	ts.flatValid = false
+}
+
+func (ts *tabNetworkState) collapseAllJSONTree() {
+	if ts == nil || ts.jsonTreeRoot == nil {
+		return
+	}
+	if ts.collapsedPaths == nil {
+		ts.collapsedPaths = make(map[string]bool)
+	}
+	if collapseAllContainers(ts.jsonTreeRoot, ts.collapsedPaths) {
+		ts.collapseVersion++
+		ts.flatValid = false
+	}
+}
+
+func (ts *tabNetworkState) setJSONTreeCollapsed(path string, collapsed bool) {
+	if ts == nil {
+		return
+	}
+	if collapsed {
+		if ts.collapsedPaths == nil {
+			ts.collapsedPaths = make(map[string]bool)
+		}
+		if !ts.collapsedPaths[path] {
+			ts.collapsedPaths[path] = true
+			ts.collapseVersion++
+			ts.flatValid = false
+		}
+		return
+	}
+	if _, ok := ts.collapsedPaths[path]; ok {
+		delete(ts.collapsedPaths, path)
+		ts.collapseVersion++
+		ts.flatValid = false
+	}
+}
+
+// clearStaleJSONTreeFor releases cached JSON tree nodes and flattened rows when
+// a tab's response was cleared, errored, replaced, or switched to a non-tree
+// payload, without allocating a tabNetworkState entry for tabs that never built
+// a tree. Switching between Pretty/Raw/Tree on the same JSON response keeps the
+// cache warm.
+func clearStaleJSONTreeFor(tab *Tab) {
+	if tab == nil {
+		return
+	}
+	tabNetMu.Lock()
+	ts := tabNetByWeak[weak.Make(tab)]
+	tabNetMu.Unlock()
+	if ts == nil || !ts.hasBuiltTree {
+		return
+	}
+	if tab.RespErr != "" || tab.Resp == nil || tab.Resp.IsBinary || tab.Resp.Stream != nil ||
+		tab.Resp.BodySize > largeResponseThreshold || !responseBodyIsJSON(tab.Resp) ||
+		ts.builtRespVer != tab.respVersion || ts.builtResp.Value() != tab.Resp {
+		ts.resetJSONTree()
+	}
+}
+
 func (a *App) ensureJSONTreeFor(tab *Tab) *tabNetworkState {
 	ts := tabNetStateFor(tab)
 	if tab == nil || tab.Resp == nil {
+		ts.resetJSONTree()
 		return ts
 	}
-	if ts.builtRespVer == tab.respVersion && (ts.jsonTreeRoot != nil || ts.jsonTreeErr != "") {
+	if ts.hasBuiltTree && ts.builtRespVer == tab.respVersion && ts.builtResp.Value() == tab.Resp {
 		return ts
 	}
+	ts.resetJSONTree()
 	root, trunc, err := core.ParseJSONTree(tab.Resp.Body, core.MaxJSONTreeNodes)
+	ts.hasBuiltTree = true
 	ts.builtRespVer = tab.respVersion
+	ts.builtResp = weak.Make(tab.Resp)
+	ts.treeVersion++
 	ts.jsonTreeRoot = root
 	ts.jsonTreeTrunc = trunc
 	if err != nil {
@@ -698,8 +811,52 @@ func (a *App) ensureJSONTreeFor(tab *Tab) *tabNetworkState {
 	} else {
 		ts.jsonTreeErr = ""
 	}
-	ts.collapsedPaths = make(map[string]bool)
 	return ts
+}
+
+// flattenedJSONTreeFor returns the cached visible rows and search match stats
+// for tab's current JSON tree, find query, and collapse state. Both
+// responseFindBar and responseJSONTreeView share this entry point so unchanged
+// frames reuse the flattened slice with zero allocations. The returned rows
+// slice is owned by tabNetworkState and must be treated as read-only.
+func (a *App) flattenedJSONTreeFor(tab *Tab) (*tabNetworkState, []core.FlatJSONRow, int, bool) {
+	ts := a.ensureJSONTreeFor(tab)
+	if ts == nil || ts.jsonTreeRoot == nil {
+		return ts, nil, 0, false
+	}
+	query := tab.respFindQuery
+	if ts.flatValid &&
+		ts.flatTreeVer == ts.treeVersion &&
+		ts.flatCollapseVer == ts.collapseVersion &&
+		ts.flatMaxMatches == core.MaxResponseSearchMatches &&
+		query == ts.flatRawQuery {
+		return ts, ts.flatRows, ts.flatMatchCount, ts.flatCapped
+	}
+	normQ := strings.ToLower(strings.TrimSpace(query))
+	if ts.flatValid &&
+		ts.flatTreeVer == ts.treeVersion &&
+		ts.flatCollapseVer == ts.collapseVersion &&
+		ts.flatMaxMatches == core.MaxResponseSearchMatches &&
+		normQ == ts.flatNormQuery {
+		ts.flatRawQuery = query
+		return ts, ts.flatRows, ts.flatMatchCount, ts.flatCapped
+	}
+	rows, matchCount, capped := core.FlattenJSONTree(
+		ts.jsonTreeRoot,
+		ts.collapsedPaths,
+		normQ,
+		core.MaxResponseSearchMatches,
+	)
+	ts.flatValid = true
+	ts.flatTreeVer = ts.treeVersion
+	ts.flatCollapseVer = ts.collapseVersion
+	ts.flatRawQuery = query
+	ts.flatNormQuery = normQ
+	ts.flatMaxMatches = core.MaxResponseSearchMatches
+	ts.flatRows = rows
+	ts.flatMatchCount = matchCount
+	ts.flatCapped = capped
+	return ts, rows, matchCount, capped
 }
 
 // responseJSONTreeView renders the interactive collapsible JSON Tree with
@@ -707,21 +864,19 @@ func (a *App) ensureJSONTreeFor(tab *Tab) *tabNetworkState {
 // Copy Path / Copy Value actions.
 func (a *App) responseJSONTreeView(c *ui.Context, t *ui.Theme, tab *Tab, p uikit.Palette) {
 	nm := a.networkMsg()
-	ts := a.ensureJSONTreeFor(tab)
-	if ts.jsonTreeRoot == nil {
+	ts, rows, _, _ := a.flattenedJSONTreeFor(tab)
+	if ts == nil || ts.jsonTreeRoot == nil {
 		editor.View(c, a.responseEditorFor(t, tab)).Grow(1).FillWidth()
 		return
 	}
 
-	rows, _, _ := core.FlattenJSONTree(ts.jsonTreeRoot, ts.collapsedPaths, tab.respFindQuery, core.MaxResponseSearchMatches)
-
 	ui.Column(c).Grow(1).FillWidth().Children(func() {
 		ui.Row(c).FillWidth().Wrap().Gap(8).Padding(4, 10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.Hairline).Children(func() {
 			if ui.Button(c, nm.ExpandAllBtn).Cursor(ui.CursorPointer).Clicked() {
-				clear(ts.collapsedPaths)
+				ts.expandAllJSONTree()
 			}
 			if ui.Button(c, nm.CollapseAllBtn).Cursor(ui.CursorPointer).Clicked() {
-				collapseAllContainers(ts.jsonTreeRoot, ts.collapsedPaths)
+				ts.collapseAllJSONTree()
 			}
 			if ts.jsonTreeTrunc {
 				ui.Text(c, fmt.Sprintf(nm.TreeTruncatedNote, core.MaxJSONTreeNodes)).
@@ -764,7 +919,7 @@ func (a *App) responseJSONTreeView(c *ui.Context, t *ui.Theme, tab *Tab, p uikit
 									TextColor(p.Text).Rotate(rot)
 							})
 							if toggle.Clicked() {
-								ts.collapsedPaths[n.Path] = row.Expanded
+								ts.setJSONTreeCollapsed(n.Path, row.Expanded)
 							}
 						} else {
 							ui.Box(c).Width(jsonTreeToggleSize).Height(jsonTreeToggleSize)
@@ -794,16 +949,23 @@ func (a *App) responseJSONTreeView(c *ui.Context, t *ui.Theme, tab *Tab, p uikit
 	})
 }
 
-func collapseAllContainers(n *core.JSONTreeNode, collapsed map[string]bool) {
+func collapseAllContainers(n *core.JSONTreeNode, collapsed map[string]bool) bool {
 	if n == nil {
-		return
+		return false
 	}
+	changed := false
 	for _, c := range n.Children {
 		if c.IsContainer() {
-			collapsed[c.Path] = true
-			collapseAllContainers(c, collapsed)
+			if !collapsed[c.Path] {
+				collapsed[c.Path] = true
+				changed = true
+			}
+			if collapseAllContainers(c, collapsed) {
+				changed = true
+			}
 		}
 	}
+	return changed
 }
 
 func jsonKindColor(kind core.JSONNodeKind, p uikit.Palette) ui.Color {
