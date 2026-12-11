@@ -4,38 +4,50 @@
 - 分支 / worktree：`claude/gorequest-shrink-1212` / `.worktrees/gorequest-shrink-1212`
 - 日期：2026-12-12
 - 验收级别：构建级 YOLO（§5），**构建级通过，测试未跑**
+- 修订：2026-12-12 按独立验收修正 §1 的快照口径与 §8 的交付表述；代码与生产行数结论不变。
 
-## 1. 计数口径与基线
+## 1. 计数口径与快照
 
 口径：Git 跟踪的 Go 生产源码（`*.go` 且不以 `_test.go` 结尾）的物理行数；不移动文件、不压行、不改统计集合。测试、文档、生成物单独列出，只作解释，不并入生产行数。
 
+每条统计都固定快照，不混用工作区与提交：
+
+- **基线**一律直接读提交 `ffa0437` 的 Git 对象（`git ls-tree` / `git cat-file`），不受工作区、未提交文件或本报告修订影响。
+- **当前生产/测试行数**读 HEAD 树。本修正提交不改变任何 Go 文件，因此 `d97cfd8` 的生产/测试数值仍有效。
+- **全仓字节、文档行数只给基线**：本报告自身和 `result.txt` 都不计入，避免统计值随报告正文变化而失效（自引用）。
+
 ```sh
-# 生产 Go 行数（xargs 可能分批，按每批总和累加，可重跑）
-git ls-files -z -- '*.go' ':!:**/*_test.go' | xargs -0 wc -l \
-  | awk '$0 !~ / total$/ {s+=$1} END {print s}'
-# 基线 ffa0437：143234；本次改动后：143219（-15）
+# 基线文件数与字节：按路径分项；全部路径来自不可变提交对象
+git ls-tree -r -l ffa0437 | awk -F '\t' '{split($1,a," "); size=a[4]; path=$2;
+  n++; total+=size;
+  if (path ~ /\.go$/) { if (path ~ /_test\.go$/) {t_n++; t_b+=size} else {p_n++; p_b+=size} }
+  if (path ~ /^docs\/.*\.md$/) {d_n++; d_b+=size}
+  if (path ~ /\.md$/) {m_n++; m_b+=size} }
+  END {printf "tracked %d/%d prod %d/%d test %d/%d docs_md %d/%d all_md %d/%d\n",
+       n,total,p_n,p_b,t_n,t_b,d_n,d_b,m_n,m_b}'
+# 812/11280906 prod 342/4464010 test 220/2159717 docs_md 161/1554700 all_md 167/1604419
 
-# 生产 Go 文件数
-git ls-files -z -- '*.go' ':!:**/*_test.go' | tr -cd '\0' | wc -c
-# 342
-
-# 独立复核基线（直接读基线提交对象，不依赖工作区）
-git ls-tree -r --name-only ffa0437 | grep '\.go$' | grep -v '_test\.go$' \
-  | while IFS= read -r f; do git cat-file -p "ffa0437:$f"; done | wc -l
-# 143234，与基线声明一致
+# 指定提交的生产/测试物理行数（逐文件 cat-file 后求和；<ref> 取 ffa0437 或 HEAD）
+git ls-tree -r --name-only <ref> | grep '\.go$' | grep -v '_test\.go$' \
+  | while IFS= read -r f; do git cat-file -p "<ref>:$f"; done | wc -l
+git ls-tree -r --name-only <ref> | grep '_test\.go$' \
+  | while IFS= read -r f; do git cat-file -p "<ref>:$f"; done | wc -l
+# ffa0437: 143234 / 66600；HEAD: 143219 / 66684
 ```
 
-分项（同一快照，`xargs -0 wc` 按批求和）：
+| 分项 | 快照 | 文件数 | 行数 | 字节 |
+| --- | --- | ---: | ---: | ---: |
+| Go 生产源码 | `ffa0437` | 342 | 143,234 | 4,464,010 |
+| Go 生产源码 | HEAD（`d97cfd8`） | 342 | 143,219 | 4,463,795 |
+| Go 测试源码（`*_test.go`） | `ffa0437` | 220 | 66,600 | 2,159,717 |
+| Go 测试源码（`*_test.go`） | HEAD（`d97cfd8`） | 221 | 66,684 | 2,161,909 |
+| 全部跟踪文件 | `ffa0437` | 812 | - | 11,280,906 |
+| `docs/**/*.md` | `ffa0437` | 161 | 16,109 | 1,554,700 |
+| 全部跟踪 `.md` | `ffa0437` | 167 | 16,741 | 1,604,419 |
 
-| 分项 | 行数 | 文件数 | 字节 |
-| --- | ---: | ---: | ---: |
-| Go 生产源码 | 143,219 | 342 | 4,463,795 |
-| Go 测试源码（`*_test.go`） | 66,600 | 220 | 2,159,717 |
-| `docs/**/*.md` | 13,643 | - | 1,246,853 |
-| 全部跟踪 `.md` | 16,741 | - | - |
-| 全部跟踪文件 | - | 812 | 11,280,691 |
+提交后的文件总数：`git ls-tree -r --name-only HEAD | wc -l` 为 **814**，其中 `*_test.go` 为 **221**（基线 812/220 + 本卡新增等价测试 1 + 本报告 1）。该文件计数与报告正文字节无关；基线 812 与字节 11,280,906 来自提交对象，所以不随工作区或报告修订漂移。
 
-生成物说明：`git grep -l 'Code generated' -- '*.go'` 只命中 `internal/sdkgen/go_backend.go`、`ts_backend.go` 中的生成头模板字符串，本快照没有自身标记为生成物的 Go 文件，因此生产计数中生成物为 0；不把源码移进模板或生成字符串。上述命令只依赖 Git 索引/对象，随时可重跑；测试用 `*_test.go` 单独排除，文档按路径单独统计。
+生成物说明：`git grep -l 'Code generated' -- '*.go'` 只命中 `internal/sdkgen/go_backend.go`、`ts_backend.go` 中的生成头模板字符串，本快照没有自身标记为生成物的 Go 文件，因此生产计数中生成物为 0；不把源码移进模板或生成字符串。上述命令只读不可变提交/HEAD 对象，可随时重跑；测试用 `*_test.go` 单独排除，文档按 `^docs/.*\.md$` 单独统计，不并入生产行数。
 
 ## 2. 白名单改动与实际删减
 
@@ -139,5 +151,4 @@ go test -count=1 ./...   # 完整套件需另行批准
 
 - 按 §5，本轮未执行普通测试套件、未执行 fuzz campaign、未执行基准或独立证明工具；新增/现有回归均未运行，命令已列于 §3。
 - S1–S7 仅是经规模/局部重复证据筛选的候选，未实现，也未证明其可删量；不得把本报告候选当作已通过。
-- 未修改 SPEC.md、result.txt、账本、其他 worktree 或全局设置；未 push、未合并。
-- `SPEC.md` 与 `result.txt` 保持未跟踪，不进入提交。
+- 未修改 SPEC.md、账本、其他 worktree 或全局设置；`SPEC.md` 保持未跟踪。`result.txt` 按任务要求在提交完成后生成，同样保持未跟踪、不提交；二者均不计入 §1 的任何统计。未 push、未合并。
