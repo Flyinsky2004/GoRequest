@@ -106,7 +106,7 @@
 ```text
 任务：<ID + 名称>，worktree：<实际路径>，分支：<实际分支>。
 共同基线：<提交哈希>；前置依赖：<ID + 已集成哈希/冻结接口>。
-先读 AGENTS.md、docs/parallel-work-plan.md 中本卡、对应规格/决策/验收。
+先读并遵守 LESSONS.md 与 AGENTS.md、docs/parallel-work-plan.md 中本卡、对应规格/决策/验收；你犯的新错误要写回 LESSONS.md。
 只做本卡范围；遵守公共文件所有权，公共入口需提交最小接线方案由集成人合入。
 先核对实际代码与本卡缺口，已有能力不重复实现；新增格式先提供兼容与往返方案。
 纯 Go Core 承担业务，Native UI 承担交互；无产品 CLI、无 WebView 主界面。
