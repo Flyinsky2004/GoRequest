@@ -8,6 +8,7 @@ package suiteedit
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -205,7 +206,7 @@ func patchStepNode(node *yaml.Node, st *StepDraft, orig *runner.SuiteStep) error
 	if request != orig.Request {
 		setString(node, "request", request)
 	}
-	if !equalStrings(st.Needs, orig.Needs) {
+	if !slices.Equal(st.Needs, orig.Needs) {
 		if len(st.Needs) == 0 {
 			mappingRemove(node, "needs")
 		} else {
@@ -361,21 +362,5 @@ func encodeDoc(doc *yaml.Node) ([]byte, error) {
 	if err := enc.Close(); err != nil {
 		return nil, err
 	}
-	out := []byte(sb.String())
-	if len(out) == 0 || out[len(out)-1] != '\n' {
-		out = append(out, '\n')
-	}
-	return out, nil
-}
-
-func equalStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	return ensureTrailingNewline([]byte(sb.String())), nil
 }
