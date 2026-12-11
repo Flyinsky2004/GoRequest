@@ -237,3 +237,15 @@
 - 修复 commit：无产品改动。账本 §52 同时列可重跑口径和各自数字。复查时本机 Git 拒绝合写的 `-Ei`，改用 `--extended-regexp --regexp-ignore-case` 后复现 107 条。管道计数前应检查 Git 本身是否成功。
 - Done right: 要统计标题时用 `git log <base> --no-merges --format='%s' | rg -ic 'fix|bug|regress|修复'`。审计事件时同时查实际 diff、任务报告和已知教训，把合并回灌与同一修复的补充提交去重。
 - Seen 1× (2026-12-12).
+
+**优化子串搜索时不得用手写 O(n·m) 逐起点比对替代标准库线性匹配。**
+- `5b5c654`（GR52-P 首轮）在 `internal/core/network_json.go` 新增 `containsLowerASCII` 对每个候选起点逐字节循环比对；而桌面查找框没有查询长度上限，长查询与长 JSON 字段组合会退化为 O(n·m) 最坏复杂度，独立验收退回。详见 `docs/task-results/GR52-P.md`。
+- 修复 commit：`3bf2b39`（移除 `containsLowerASCII`/`isASCIIString`，恢复 `strings.Contains(strings.ToLower(...), q)` 标准库线性匹配）。
+- Done right: 无长度闸门的用户输入搜索保留标准库 `strings.Contains`（底层字节算法/Rabin-Karp 保证线性时间）；若需进一步降分配，应基于预小写化缓冲等不劣化最坏复杂度的方案，而不是手写双重循环。
+- Seen 1× (2026-12-12).
+
+**单线程收敛写入的缓存只保留必要失效标志，不堆砌与统一清除重叠的版本或常量字段。**
+- `5b5c654`（GR52-P 首轮）在 `internal/desktop/network_ui.go` 与 `response_view.go` 为已串行收敛在 UI 线程的响应树缓存同时维护 `flatValid`、两套版本号（`treeVersion`/`flatTreeVer`、`collapseVersion`/`flatCollapseVer`）以及固定常量副本 `flatMaxMatches`，增加状态面与审查负担，被独立验收指出冗余。
+- 修复 commit：`3bf2b39`（删除上述 5 个冗余字段，所有树替换/重置/折叠写入口统一经 `invalidateJSONTreeFlat()` 清除 `flatValid` 与 `flatRows`）。
+- Done right: 当缓存所有写入口已私有化且串行收敛于同一线程时，用单一有效标记 + 统一失效函数即可精确控制命中，编译期常量直接引用而不复制进结构体，仅在存在不可拦截的外部变更源时才引入版本号。
+- Seen 1× (2026-12-12).
