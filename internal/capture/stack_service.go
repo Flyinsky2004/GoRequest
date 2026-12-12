@@ -1,0 +1,252 @@
+package capture
+
+import (
+	"context"
+	"math"
+	"net/netip"
+	"sync"
+	"time"
+
+	"gvisor.dev/gvisor/pkg/buffer"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/header"
+	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+)
+
+func init() { registerStack(openStack) }
+
+const stackNIC tcpip.NICID = 1
+
+// channel may report (0, nil) when full. Propagate that loss to the
+// network layer, whose single-packet queue discipline only checks err.
+type stackLink struct{ *channel.Endpoint }
+
+func (l stackLink) WritePackets(pkts stack.PacketBufferList) (int, tcpip.Error) {
+	n, err := l.Endpoint.WritePackets(pkts)
+	if n < pkts.Len() && err == nil {
+		err = &tcpip.ErrNoBufferSpace{}
+	}
+	return n, err
+}
+
+type stackService struct {
+	session *Session
+	device  Device
+	target  tcpip.Address
+	mtu     int
+	link    stackLink
+	net     *stack.Stack
+
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
+	owner   sync.Once
+	workers sync.WaitGroup
+
+	mu      sync.Mutex
+	pending map[stack.TransportEndpointID]*Flow
+	streams map[stack.TransportEndpointID]*stackUDP
+}
+
+func openStack(ctx context.Context, s *Session, dev Device) (Service, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	mtu := dev.MTU()
+	if mtu < header.IPv4MinimumMTU || mtu > math.MaxUint16 {
+		return nil, ErrStackUnavailable
+	}
+	cfg := s.Config()
+	if cfg.Mode != ModeTUN || cfg.Validate() != nil {
+		return nil, ErrTarget
+	}
+	target := tcpip.AddrFrom4(netip.MustParseAddr(cfg.TargetIPv4).As4())
+	ctx, cancel := context.WithCancelCause(ctx)
+	c := &stackService{
+		session: s, device: dev, mtu: mtu, target: target, ctx: ctx, cancel: cancel,
+		link: stackLink{channel.New(128, uint32(mtu), "")},
+		net: stack.New(stack.Options{
+			NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
+			TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
+		}),
+		pending: make(map[stack.TransportEndpointID]*Flow),
+		streams: make(map[stack.TransportEndpointID]*stackUDP),
+	}
+	c.installTCP()
+	c.net.SetTransportProtocolHandler(udp.ProtocolNumber, c.handleUDP)
+	// Only the selected /32 is local to this private stack. Its return
+	// route goes to the in-memory channel, never to a system interface.
+	addr := tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: target.WithPrefix()}
+	send := tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: 64 << 10, Max: 256 << 10}
+	recv := tcpip.TCPReceiveBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: 64 << 10, Max: 256 << 10}
+	if c.net.SetTransportProtocolOption(tcp.ProtocolNumber, &send) != nil ||
+		c.net.SetTransportProtocolOption(tcp.ProtocolNumber, &recv) != nil ||
+		c.net.CreateNIC(stackNIC, c.link) != nil ||
+		c.net.AddProtocolAddress(stackNIC, addr, stack.AddressProperties{}) != nil {
+		c.Close()
+		return nil, ErrStackUnavailable
+	}
+	c.net.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: stackNIC}})
+	if err := ctx.Err(); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+func (c *stackService) Close() error {
+	c.cancel(context.Canceled)
+	// If Serve never started, there is nobody else to destroy the stack.
+	// Otherwise do not wait here: K still needs to interrupt device I/O.
+	c.owner.Do(c.destroy)
+	return nil
+}
+
+func (c *stackService) destroy() {
+	c.link.Close()
+	c.net.Destroy()
+}
+
+func (c *stackService) Serve(ctx context.Context) error {
+	started := false
+	c.owner.Do(func() { started = true })
+	if !started {
+		return context.Canceled
+	}
+	defer c.destroy()
+	stop := context.AfterFunc(ctx, func() { c.cancel(ctx.Err()) })
+	defer stop()
+	if err := ctx.Err(); err != nil {
+		c.cancel(err)
+	}
+	if c.ctx.Err() != nil {
+		return context.Cause(c.ctx)
+	}
+
+	// Only K can close Device. If one call fails while the other blocks,
+	// Serve must return the failure BEFORE K can wake that call. Put both
+	// pumps in K's join set (waited after Device.Close and before Done).
+	in := make(chan *stack.PacketBuffer)
+	var pumps sync.WaitGroup
+	pumps.Add(2)
+	c.session.workers.Go(func() {
+		defer pumps.Done()
+		c.readDevice(in)
+	})
+	c.session.workers.Go(func() {
+		defer pumps.Done()
+		c.writeDevice()
+	})
+	for c.ctx.Err() == nil {
+		select {
+		case pkt := <-in:
+			if c.ctx.Err() == nil {
+				c.link.InjectInbound(ipv4.ProtocolNumber, pkt)
+			}
+			pkt.DecRef()
+		case <-c.ctx.Done():
+		}
+	}
+	// Transport admission is synchronous with InjectInbound. No new
+	// workers can be added after the injection loop exits.
+	c.joinFlows()
+	if c.session.ctx.Err() != nil {
+		// Normal stop: K is already closing the device. Join here as well.
+		pumps.Wait()
+	}
+	return context.Cause(c.ctx)
+}
+
+func (c *stackService) joinFlows() {
+	done := make(chan struct{})
+	go func() {
+		c.workers.Wait()
+		close(done)
+	}()
+	// CreateEndpoint blocks in a passive handshake without a context.
+	// A request already dispatched may register just after a snapshot.
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		for _, ep := range c.net.RegisteredEndpoints() {
+			ep.Abort()
+		}
+		select {
+		case <-done:
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (c *stackService) readDevice(in chan<- *stack.PacketBuffer) {
+	b := make([]byte, c.mtu)
+	for c.ctx.Err() == nil {
+		n, err := c.device.ReadPacket(b)
+		if err != nil || n <= 0 || n > len(b) {
+			c.cancel(ErrService)
+			return
+		}
+		if !c.acceptIP(b[:n]) {
+			continue
+		}
+		// MakeWithData copies out of the reusable device buffer.
+		pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(b[:n])})
+		select {
+		case in <- pkt:
+		case <-c.ctx.Done():
+			pkt.DecRef()
+			return
+		}
+	}
+}
+
+func (c *stackService) acceptIP(b []byte) bool {
+	ip := header.IPv4(b)
+	if !ip.IsValid(len(b)) || int(ip.TotalLength()) != len(b) || !ip.IsChecksumValid() ||
+		ip.DestinationAddress() != c.target || ip.TTL() == 0 ||
+		ip.Flags() & ^uint8(header.IPv4FlagDontFragment|header.IPv4FlagMoreFragments) != 0 {
+		return false
+	}
+	src := netip.AddrFrom4(ip.SourceAddress().As4())
+	if (!src.IsGlobalUnicast() && !src.IsLinkLocalUnicast()) || src.As4()[0] == 0 || src.As4()[0] >= 240 || ip.SourceAddress() == c.target {
+		return false
+	}
+	if ip.More() || ip.FragmentOffset() != 0 {
+		// Bound reassembly before handing fragments to IPv4's capped cache.
+		size := len(b) - int(ip.HeaderLength())
+		if ip.Flags()&header.IPv4FlagDontFragment != 0 || size == 0 || ip.HeaderLength() != header.IPv4MinimumSize ||
+			(ip.More() && size%8 != 0) || int(ip.FragmentOffset())+size > math.MaxUint16-header.IPv4MinimumSize {
+			return false
+		}
+	}
+	return ip.TransportProtocol() == tcp.ProtocolNumber || ip.TransportProtocol() == udp.ProtocolNumber
+}
+
+func (c *stackService) writeDevice() {
+	for c.ctx.Err() == nil {
+		pkt := c.link.ReadContext(c.ctx)
+		if pkt == nil {
+			c.cancel(ErrService)
+			return
+		}
+		view := pkt.ToView()
+		pkt.DecRef()
+		b := view.AsSlice()
+		// Device.WritePacket must report short writes as an error. A
+		// partial packet cannot be retried as a separate IP datagram.
+		ok := len(b) <= c.mtu && header.IPv4(b).IsValid(len(b)) &&
+			int(header.IPv4(b).TotalLength()) == len(b) && header.IPv4(b).SourceAddress() == c.target
+		if ok && c.ctx.Err() == nil {
+			ok = c.device.WritePacket(b) == nil
+		}
+		view.Release()
+		if !ok {
+			c.cancel(ErrService)
+			return
+		}
+	}
+}

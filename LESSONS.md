@@ -309,3 +309,9 @@
 - 修复 commit：无独立提交，已在 GR53-P 首次提交前改为在 `err == io.EOF` 或 `expected > 0 && total >= expected` 时触发一次回调，并在 `TestProxyTimeouts` 增加定长 POST 响应头超时回归（按本轮要求只编译未运行）。
 - Done right: 包装 `http.Request.Body` 做流式计量或阶段切换时，同时按 `io.EOF` 与 `ContentLength` 到达上界判定主体读完，并用 `sync.Once` 保证回调仅执行一次；超时测试同时覆盖无体 GET 与定长 POST。
 - Seen 1× (2026-12-12).
+
+**TUN 的目标地址限制与本机源地址校验应分开处理。**
+- 2026-12-12 GR53-T 提交前静态审查发现，`internal/capture/stack_service.go` 初稿在 `acceptIP` 对源地址强制要求 `IsGlobalUnicast()`。若虚拟接口使用链路本地单播源地址，发往已选目标的包会在进入协议栈前被误丢弃。未在实机复现。
+- 修复 commit：无独立提交，在 GR53-T 首次提交前修正。源地址允许链路本地单播，目的仍须精确匹配会话的 IPv4。
+- Done right: 按通信方向分别核对源和目的，保留 K 的目标校验与栈内 /32 约束。`TestStackSourceAndTarget` 对同一链路本地地址分别用作源和非目标目的做相反断言，本轮仅编译。
+- Seen 1× (2026-12-12).
