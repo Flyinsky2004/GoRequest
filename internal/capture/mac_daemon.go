@@ -134,6 +134,10 @@ func macSignedPair(ctx context.Context, exe string, pid int) bool {
 }
 
 func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat_t, socket string) (int, macExit, error) {
+	return macAuthorizeDaemonWithSink(ctx, target, endpoint, socket, nil)
+}
+
+func macAuthorizeDaemonWithSink(ctx context.Context, target [4]byte, endpoint *unix.Stat_t, socket string, sink *diagSink) (int, macExit, error) {
 	exe, err := os.Executable()
 	helper := macHelperPath(exe)
 	if socket == maclocal.Socket {
@@ -141,20 +145,24 @@ func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat
 	}
 	if err != nil || !strings.HasPrefix(exe, "/Applications/") ||
 		!strings.HasSuffix(filepath.Dir(exe), ".app/Contents/MacOS") {
+		sink.recordOpenDetail("mac_daemon_app_path")
 		return -1, macExit{}, ErrComponent
 	}
 	for _, name := range []string{exe, helper} {
 		if real, err := filepath.EvalSymlinks(name); err != nil || real != name {
+			sink.recordOpenDetail("mac_daemon_symlink")
 			return -1, macExit{}, ErrComponent
 		}
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
+		sink.recordOpenDetail("mac_daemon_dial")
 		return -1, macExit{}, ErrComponent
 	}
 	defer conn.Close()
 	deadline, ok := ctx.Deadline()
 	if !ok || conn.SetDeadline(deadline) != nil {
+		sink.recordOpenDetail("mac_daemon_deadline")
 		return -1, macExit{}, ErrComponent
 	}
 	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Now()) })
@@ -162,6 +170,7 @@ func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat
 	stream := conn.(*net.UnixConn)
 	raw, err := stream.SyscallConn()
 	if err != nil {
+		sink.recordOpenDetail("mac_daemon_syscall_conn")
 		return -1, macExit{}, ErrComponent
 	}
 
@@ -169,15 +178,23 @@ func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat
 	n, right, err := macReadFrame(raw, hello[:])
 	if right >= 0 {
 		unix.Close(right)
+		sink.recordOpenDetail("mac_daemon_hello_rights")
 		return -1, macExit{}, ErrComponent
 	}
 	if err == ErrHelperTimeout {
+		sink.recordOpenDetail("mac_daemon_hello_timeout")
 		return -1, macExit{}, err
 	}
 	if err == nil && n == 1 && hello[0] == 70 {
+		sink.recordOpenDetail("mac_daemon_hello_denied")
 		return -1, macExit{}, ErrPermission
 	}
 	if err != nil || n != len(hello) || string(hello[:4]) != "GRD1" {
+		if err == nil && n == 0 {
+			sink.recordOpenDetail("mac_daemon_hello_eof")
+		} else {
+			sink.recordOpenDetail("mac_daemon_hello_invalid")
+		}
 		return -1, macExit{}, ErrComponent
 	}
 	peer := func() (macRootPeer, bool) {
@@ -188,20 +205,24 @@ func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat
 	}
 	root, ok := peer()
 	if !ok {
+		sink.recordOpenDetail("mac_daemon_peer_invalid")
 		return -1, macExit{}, ErrComponent
 	}
 	if socket == maclocal.Socket {
 		p, trusted := maclocal.Installed()
 		app := filepath.Dir(filepath.Dir(filepath.Dir(exe)))
 		if !trusted || p.UID != uint32(os.Getuid()) || !p.Verify(ctx, os.Getpid(), app, root.pid, helper) {
+			sink.recordOpenDetail("mac_daemon_verify_local")
 			return -1, macExit{}, ErrComponent
 		}
 	} else if !macSignedPair(ctx, exe, root.pid) {
+		sink.recordOpenDetail("mac_daemon_verify_team")
 		return -1, macExit{}, ErrComponent
 	}
 	after, err := macDaemonEndpoint(socket)
 	live, ok := peer()
 	if err != nil || after == nil || after.Dev != endpoint.Dev || after.Ino != endpoint.Ino || !ok || live != root {
+		sink.recordOpenDetail("mac_daemon_endpoint_changed")
 		return -1, macExit{}, ErrComponent
 	}
 	if err := ctx.Err(); err != nil {
@@ -209,14 +230,28 @@ func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat
 	}
 	request := macDaemonRequest(target, [16]byte(hello[4:]))
 	if n, err := stream.Write(request[:]); err != nil || n != len(request) || stream.CloseWrite() != nil {
+		sink.recordOpenDetail("mac_daemon_req_write")
 		return -1, macExit{}, ErrDeviceUnavailable
 	}
 	var reply [8]byte // one byte beyond the largest valid reply, require EOF
 	n, right, err = macReadFrame(raw, reply[:])
 	if err != nil {
+		if err == ErrHelperTimeout {
+			sink.recordOpenDetail("mac_daemon_reply_timeout")
+		} else {
+			sink.recordOpenDetail("mac_daemon_reply_read")
+		}
 		return -1, macExit{}, err
 	}
-	return macDecodeReply(reply[:n], right)
+	fd, exitInfo, err := macDecodeReply(reply[:n], right)
+	if err != nil {
+		if right < 0 && n == 1 && reply[0] >= 70 && reply[0] <= 73 {
+			sink.recordOpenDetail(macHelperExitDetail("mac_daemon_reply", int(reply[0])))
+		} else {
+			sink.recordOpenDetail("mac_daemon_reply_invalid")
+		}
+	}
+	return fd, exitInfo, err
 }
 
 func macDaemonRequest(target [4]byte, nonce [16]byte) [24]byte {

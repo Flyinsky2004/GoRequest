@@ -1,10 +1,13 @@
 package capture
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,14 +42,17 @@ type Record struct {
 	UpBytes, DownBytes int64
 	StatusCode         int
 	Error              error
+	Active             bool
 }
 
 type Snapshot struct {
-	State      State
-	Error      error
-	ListenAddr string
-	Active     int
-	Records    []Record
+	State       State
+	Error       error
+	ListenAddr  string
+	Active      int
+	ActiveFlows []Record
+	Records     []Record
+	Diagnostics Diagnostics
 }
 
 type recordLog struct {
@@ -63,15 +69,45 @@ func (l *recordLog) add(r Record) {
 
 func (s *Session) Snapshot() Snapshot {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	v := Snapshot{State: s.state, Error: s.failure, Active: s.active}
 	if s.state == Running {
 		v.ListenAddr = s.cfg.ListenAddr()
+	}
+	if len(s.activeFlows) > 0 {
+		now := time.Now()
+		type activeItem struct {
+			id  uint64
+			rec Record
+		}
+		items := make([]activeItem, 0, len(s.activeFlows))
+		for id, f := range s.activeFlows {
+			r := f.record
+			r.Active = true
+			if !r.Started.IsZero() {
+				d := now.Sub(r.Started)
+				if d < 0 {
+					d = 0
+				}
+				r.Duration = d
+			}
+			r.UpBytes = max(0, f.upBytes.Load())
+			r.DownBytes = max(0, f.downBytes.Load())
+			items = append(items, activeItem{id: id, rec: r})
+		}
+		slices.SortFunc(items, func(a, b activeItem) int {
+			return cmp.Compare(a.id, b.id)
+		})
+		v.ActiveFlows = make([]Record, len(items))
+		for i, item := range items {
+			v.ActiveFlows[i] = item.rec
+		}
 	}
 	v.Records = make([]Record, s.log.count)
 	for i := range v.Records {
 		v.Records[i] = s.log.records[(s.log.next-s.log.count+i+MaxRecords)%MaxRecords]
 	}
+	s.mu.Unlock()
+	v.Diagnostics = s.buildDiagnostics()
 	return v
 }
 
@@ -84,15 +120,32 @@ func (s *Session) Clear() {
 // Flow reserves one slot and exactly one outbound attempt until Finish.
 type Flow struct {
 	session    *Session
+	id         uint64
 	ctx        context.Context
 	cancel     context.CancelFunc
 	address    string
 	generation uint64
 	record     Record
+	upBytes    atomic.Int64
+	downBytes  atomic.Int64
 	dialMu     sync.Mutex
 	used       bool
 	closeConn  func()
 	once       sync.Once
+}
+
+// AddBytes increments live byte counters visible in Snapshot.ActiveFlows
+// before Finish is called.
+func (f *Flow) AddBytes(up, down int64) {
+	if f == nil {
+		return
+	}
+	if up > 0 {
+		f.upBytes.Add(up)
+	}
+	if down > 0 {
+		f.downBytes.Add(down)
+	}
 }
 
 func (s *Session) checkTarget(proto Protocol, address string, r *Record) error {
@@ -136,13 +189,22 @@ func (s *Session) Begin(proto Protocol, address string) (*Flow, error) {
 		r.Error = ErrBusy
 	}
 	if r.Error != nil {
+		s.flowsRejected++
 		s.log.add(r)
 		return nil, r.Error
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.active++
+	s.flowsStarted++
+	s.nextFlowID++
+	id := s.nextFlowID
+	f := &Flow{session: s, id: id, ctx: ctx, cancel: cancel, address: address, record: r, generation: s.log.generation}
+	if s.activeFlows == nil {
+		s.activeFlows = make(map[uint64]*Flow)
+	}
+	s.activeFlows[id] = f
 	s.workers.Add(1)
-	return &Flow{session: s, ctx: ctx, cancel: cancel, address: address, record: r, generation: s.log.generation}, nil
+	return f, nil
 }
 
 func (f *Flow) Finish(up, down int64, status int, err error) {
@@ -155,6 +217,7 @@ func (f *Flow) Finish(up, down int64, status int, err error) {
 		}
 		f.dialMu.Unlock()
 		r := f.record
+		r.Active = false
 		r.Duration = time.Since(r.Started)
 		r.UpBytes, r.DownBytes = max(0, up), max(0, down)
 		if status >= 100 && status <= 599 {
@@ -166,6 +229,8 @@ func (f *Flow) Finish(up, down int64, status int, err error) {
 		s := f.session
 		s.mu.Lock()
 		s.active--
+		s.flowsFinished++
+		delete(s.activeFlows, f.id)
 		if f.generation == s.log.generation {
 			s.log.add(r)
 		}

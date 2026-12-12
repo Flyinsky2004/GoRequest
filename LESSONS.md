@@ -53,10 +53,10 @@
 - Seen 2× (2026-11-10, 2026-11-10).
 
 **改公共内部函数签名时，先枚举全部调用点并确认归属，测试调用点与生产调用点一起改。**
-- F01 第二阶段给 `prepareDesktopRunner` 增加 `desktopRunnerOptions` 参数；若不先枚举，`runner_test.go`/`runner_integration_test.go` 会编译失败，或误改到其他路文件。实际三处调用点（1 生产 + 2 测试）都在本卡文件内，无需 integration patch。
-- 修复 commit：`568285c`（调用点同步更新）。
-- Done right: 改签名前 `grep -rn` 全仓枚举调用点，逐个确认文件归属；跨卡公共文件只出 `integration.patch`，不直接改；改完 `go build ./...` + `go vet ./...` + 相关包测试，并在报告中写明“仅本卡内接线，无公共 patch”。
-- Seen 1× (2026-11-10).
+- F01 第二阶段给 `prepareDesktopRunner` 增加 `desktopRunnerOptions` 参数；若不先枚举，`runner_test.go`/`runner_integration_test.go` 会编译失败，或误改到其他路文件。实际三处调用点（1 生产 + 2 测试）都在本卡文件内，无需 integration patch。 2026-12-13 GR58 给 `stackUDP.relay` 增加 `onBytes` 参数前未枚举测试调用点，导致 `internal/capture/stack_loopback_test.go:200` 编译失败。
+- 修复 commit：`568285c`（调用点同步更新）。 GR58 当场改为在 `stackUDP` 结构体上持有 `onBytes` 字段并保持 `u.relay` 原签名，未进入历史提交。
+- Done right: 改签名前 `grep -rn` 全仓枚举调用点，能用结构体字段扩展时优先保持内部方法签名不变；跨卡公共文件只出 `integration.patch`，不直接改；改完 `go build ./...` + `go vet ./...` + 相关包测试，并在报告中写明“仅本卡内接线，无公共 patch”。
+- Seen 2× (2026-11-10, 2026-12-13).
 
 **界面测试的“有像素/尺寸在范围内”断言通过，不等于画面正确；必须实际查看渲染图。**
 - F03 首次实现的原生 diagram 卡片只断言“ink 像素 > 0、宽度不超过窗口”，全部通过，但实际渲染 PNG 是全宽卡片、图形缩在左上、大片空白。仅靠计数断言无法发现，查看截图后才定位；相关证据 `docs/task-results/f03-visuals/`。引入于本卡实现期间的工作区，未单独提交，故无独立引入 commit。

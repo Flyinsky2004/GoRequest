@@ -24,9 +24,10 @@ const (
 var errStackIdle = errors.New("UDP idle")
 
 type stackUDP struct {
-	ctx    context.Context
-	cancel context.CancelCauseFunc
-	queue  chan []byte
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
+	queue   chan []byte
+	onBytes func(up, down int64)
 }
 
 // Handle complete, reassembled datagrams directly. A packet-count limit
@@ -54,7 +55,7 @@ func (c *stackService) handleUDP(id stack.TransportEndpointID, pkt *stack.Packet
 			return true
 		}
 		ctx, cancel := context.WithCancelCause(c.ctx)
-		u = &stackUDP{ctx: ctx, cancel: cancel, queue: make(chan []byte, 8)}
+		u = &stackUDP{ctx: ctx, cancel: cancel, queue: make(chan []byte, 8), onBytes: f.AddBytes}
 		c.streams[id] = u
 		c.workers.Go(func() { c.forwardUDP(id, u, f) })
 	}
@@ -115,6 +116,9 @@ func (u *stackUDP) relay(remote net.Conn, reply func([]byte) error) (up, down in
 				return
 			}
 			down += int64(n)
+			if u.onBytes != nil && n > 0 {
+				u.onBytes(0, int64(n))
+			}
 			idle.Reset(stackUDPIdle)
 		}
 	}()
@@ -131,6 +135,9 @@ func (u *stackUDP) relay(remote net.Conn, reply func([]byte) error) (up, down in
 				break
 			}
 			up += int64(n)
+			if u.onBytes != nil && n > 0 {
+				u.onBytes(int64(n), 0)
+			}
 			idle.Reset(stackUDPIdle)
 		case <-u.ctx.Done():
 		}

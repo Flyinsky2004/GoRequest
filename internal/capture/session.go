@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -79,18 +80,37 @@ var (
 )
 
 type Session struct {
-	cfg    Config
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	device Device // set before Running, never replaced
+	cfg       Config
+	ctx       context.Context
+	cancel    context.CancelFunc
+	done      chan struct{}
+	startedAt time.Time
+	device    Device // written under mu in open, never replaced
 
-	mu      sync.Mutex
-	state   State
-	failure error
-	active  int
-	workers sync.WaitGroup
-	log     recordLog
+	mu            sync.Mutex
+	state         State
+	stage         DiagStage
+	failure       error
+	openMS        int64
+	runningMS     int64
+	firstErrorMS  int64
+	stopReqMS     int64
+	doneMS        int64
+	stopTimedOut  bool
+	primaryStage  DiagStage
+	primaryErr    error
+	primaryDetail string
+	cleanupState  CleanupState
+	cleanupDetail string
+
+	active        int
+	nextFlowID    uint64
+	activeFlows   map[uint64]*Flow
+	flowsStarted  uint64
+	flowsFinished uint64
+	flowsRejected uint64
+	workers       sync.WaitGroup
+	log           recordLog
 }
 
 func (s *Session) Config() Config        { return s.cfg }
@@ -118,7 +138,21 @@ func (b backends) start(parent context.Context, cfg Config) (*Session, error) {
 		return nil, ErrDeviceUnavailable
 	}
 	ctx, cancel := context.WithCancel(parent)
-	s := &Session{cfg: cfg, ctx: ctx, cancel: cancel, done: make(chan struct{}), state: Starting}
+	s := &Session{
+		cfg:          cfg,
+		ctx:          ctx,
+		cancel:       cancel,
+		done:         make(chan struct{}),
+		startedAt:    time.Now(),
+		state:        Starting,
+		stage:        StageValidate,
+		openMS:       -1,
+		runningMS:    -1,
+		firstErrorMS: -1,
+		stopReqMS:    -1,
+		doneMS:       -1,
+		cleanupState: CleanupNotRun,
+	}
 	go s.run(b)
 	return s, nil
 }
@@ -133,24 +167,81 @@ func backendFailure(err, fallback error) error {
 	return fallback
 }
 
-func (s *Session) open(b backends) (Service, error) {
-	if s.cfg.Mode == ModeProxy {
-		return b.proxy(s.ctx, s)
+func (s *Session) setStage(stage DiagStage) {
+	s.mu.Lock()
+	s.stage = stage
+	s.mu.Unlock()
+}
+
+// recordPrimary stores the first failure of the session without allowing
+// subsequent teardown or secondary worker exits to overwrite it.
+func (s *Session) recordPrimary(stage DiagStage, err error, detail string) {
+	if err == nil {
+		return
 	}
-	dev, err := b.device(s.ctx, s.cfg)
+	token := sanitizeDiagToken(detail)
+	s.mu.Lock()
+	if s.primaryErr == nil {
+		s.primaryStage = stage
+		s.primaryErr = err
+		s.primaryDetail = token
+		if s.firstErrorMS < 0 {
+			s.firstErrorMS = elapsedMS(s.startedAt)
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) open(b backends) (Service, DiagStage, string, error) {
+	if s.cfg.Mode == ModeProxy {
+		s.setStage(StageOpenProxy)
+		svc, err := b.proxy(s.ctx, s)
+		if err != nil || svc == nil {
+			detail := "proxy_open_err"
+			if errors.Is(err, ErrPermission) {
+				detail = "proxy_bind_permission"
+			} else if err == nil {
+				detail = "proxy_nil_service"
+			}
+			return nil, StageOpenProxy, detail, err
+		}
+		return svc, StageOpenProxy, "", nil
+	}
+	s.setStage(StageOpenDevice)
+	sink := newDiagSink(s.recordPrimary)
+	dev, err := b.device(withDiagSink(s.ctx, sink), s.cfg)
+	s.mu.Lock()
 	s.device = dev // even partial opens need Close
+	s.mu.Unlock()
 	if err != nil || dev == nil {
-		return nil, backendFailure(err, ErrDeviceUnavailable)
+		detail := sink.openDetail()
+		if detail == "" {
+			detail = "device_open_err"
+		}
+		return nil, StageOpenDevice, detail, backendFailure(err, ErrDeviceUnavailable)
 	}
 	if err := s.ctx.Err(); err != nil {
-		return nil, err
+		return nil, StageOpenDevice, "", err
 	}
-	return b.stack(s.ctx, s, dev)
+	s.setStage(StageOpenStack)
+	svc, err := b.stack(s.ctx, s, dev)
+	if err != nil || svc == nil {
+		detail := "stack_open_err"
+		if err == nil {
+			detail = "stack_nil_service"
+		}
+		return nil, StageOpenStack, detail, err
+	}
+	return svc, StageOpenStack, "", nil
 }
 
 func (s *Session) run(b backends) {
 	defer close(s.done)
-	svc, err := s.open(b)
+	svc, openStage, openDetail, err := s.open(b)
+	openElapsed := elapsedMS(s.startedAt)
+	s.mu.Lock()
+	s.openMS = openElapsed
+	s.mu.Unlock()
 	var serving <-chan error
 	var failure error
 	if s.ctx.Err() == nil {
@@ -160,9 +251,13 @@ func (s *Session) run(b backends) {
 				fallback = ErrStackUnavailable
 			}
 			failure = backendFailure(err, fallback)
+			s.recordPrimary(openStage, failure, openDetail)
 		} else {
+			runElapsed := elapsedMS(s.startedAt)
 			s.mu.Lock()
 			s.state = Running
+			s.stage = StageRunning
+			s.runningMS = runElapsed
 			s.mu.Unlock()
 			result := make(chan error, 1)
 			serving = result
@@ -175,6 +270,13 @@ func (s *Session) run(b backends) {
 			serving = nil
 			if s.ctx.Err() == nil {
 				failure = backendFailure(err, ErrService)
+				serveStage := StageRunning
+				serveDetail := "serve_terminated"
+				if s.cfg.Mode == ModeProxy {
+					serveStage = StageProxyServe
+					serveDetail = "proxy_serve_err"
+				}
+				s.recordPrimary(serveStage, failure, serveDetail)
 			}
 		case <-s.ctx.Done():
 		}
@@ -182,23 +284,60 @@ func (s *Session) run(b backends) {
 
 	s.mu.Lock()
 	s.state = Stopping
+	s.stage = StageStopping
+	s.cleanupState = CleanupPending
 	s.mu.Unlock()
 	s.cancel()
+
+	s.setStage(StageCleanup)
+	cleanupFailed := false
+	cleanupDetail := ""
 	if svc != nil && svc.Close() != nil {
+		cleanupFailed = true
+		cleanupDetail = "svc_close_err"
 		failure = ErrCleanup
 	}
-	if s.device != nil && s.device.Close() != nil {
+	s.mu.Lock()
+	dev := s.device
+	s.mu.Unlock()
+	if dev != nil && dev.Close() != nil {
+		cleanupFailed = true
+		if cleanupDetail == "" {
+			cleanupDetail = "device_close_err"
+			if dd, ok := dev.(diagnosticDevice); ok {
+				if det := sanitizeDiagToken(dd.deviceDiag().CleanupDetail); det != "" && det != "none" {
+					cleanupDetail = det
+				}
+			}
+		}
 		failure = ErrCleanup
 	}
 	if serving != nil {
 		err = <-serving
 	}
 	if errors.Is(err, ErrCleanup) {
+		cleanupFailed = true
+		if cleanupDetail == "" {
+			cleanupDetail = "serve_cleanup_err"
+		}
 		failure = ErrCleanup
 	}
+	if cleanupFailed {
+		s.recordPrimary(StageCleanup, ErrCleanup, cleanupDetail)
+	}
 	s.workers.Wait()
+	doneElapsed := elapsedMS(s.startedAt)
 	s.mu.Lock()
 	s.state, s.failure = Stopped, failure
+	s.stage = StageFinished
+	s.doneMS = doneElapsed
+	if cleanupFailed {
+		s.cleanupState = CleanupFailed
+		s.cleanupDetail = sanitizeDiagToken(cleanupDetail)
+	} else {
+		s.cleanupState = CleanupOK
+		s.cleanupDetail = "none"
+	}
 	if failure != nil {
 		s.state = Failed
 	}
@@ -207,11 +346,87 @@ func (s *Session) run(b backends) {
 
 // Stop is idempotent. A timeout is not proof of cleanup; Done stays open.
 func (s *Session) Stop() error {
+	s.mu.Lock()
+	if s.stopReqMS < 0 {
+		s.stopReqMS = elapsedMS(s.startedAt)
+	}
+	s.mu.Unlock()
 	s.cancel()
 	select {
 	case <-s.done:
 		return s.failure
 	case <-time.After(5 * time.Second):
+		s.mu.Lock()
+		s.stopTimedOut = true
+		s.mu.Unlock()
 		return ErrStopTimeout
 	}
+}
+
+// Diagnostics returns a redacted, copy-safe summary of this session.
+func (s *Session) Diagnostics() Diagnostics {
+	return s.buildDiagnostics()
+}
+
+func (s *Session) buildDiagnostics() Diagnostics {
+	s.mu.Lock()
+	cfg := s.cfg
+	dev := s.device
+	d := Diagnostics{
+		OS:                 runtime.GOOS,
+		Arch:               runtime.GOARCH,
+		OSVersion:          platformOSVersion(),
+		GoVersion:          sanitizeVersionToken(runtime.Version()),
+		Mode:               cfg.Mode,
+		Scope:              diagScope(cfg),
+		Exit:               cfg.Exit,
+		TargetConfigured:   cfg.TargetIPv4 != "",
+		UpstreamConfigured: cfg.Upstream != "",
+		HelperError:        "none",
+		State:              s.state,
+		Stage:              s.stage,
+		OpenMS:             s.openMS,
+		RunningMS:          s.runningMS,
+		FirstErrorMS:       s.firstErrorMS,
+		StopReqMS:          s.stopReqMS,
+		DoneMS:             s.doneMS,
+		StopTimedOut:       s.stopTimedOut,
+		PrimaryStage:       s.primaryStage,
+		PrimaryError:       ErrorCode(s.primaryErr),
+		PrimaryDetail:      sanitizeDiagToken(s.primaryDetail),
+		TerminalError:      ErrorCode(s.failure),
+		CleanupState:       s.cleanupState,
+		CleanupDetail:      sanitizeDiagToken(s.cleanupDetail),
+		Device: DeviceDiag{
+			Kind:            "none",
+			LastHealth:      "unchecked",
+			LastErrorStage:  StageIdle,
+			LastErrorDetail: "none",
+			CleanupDetail:   "none",
+		},
+		FlowsActive:   s.active,
+		FlowsStarted:  s.flowsStarted,
+		FlowsFinished: s.flowsFinished,
+		FlowsRejected: s.flowsRejected,
+		RecordsStored: s.log.count,
+		RecordsCap:    MaxRecords,
+	}
+	if s.startedAt.IsZero() {
+		d.OpenMS = -1
+		d.RunningMS = -1
+		d.FirstErrorMS = -1
+		d.StopReqMS = -1
+		d.DoneMS = -1
+	}
+	s.mu.Unlock()
+
+	if dev != nil {
+		if dd, ok := dev.(diagnosticDevice); ok {
+			d.Device = dd.deviceDiag()
+		} else {
+			d.Device.Kind = "custom"
+			d.Device.Open = d.State == Starting || d.State == Running || d.State == Stopping
+		}
+	}
+	return d
 }

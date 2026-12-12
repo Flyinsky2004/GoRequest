@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 
@@ -33,20 +34,75 @@ type winDevice struct {
 	direct        bool
 	once          sync.Once
 	err           error
+
+	sink           *diagSink
+	open           atomic.Bool
+	packetsRead    atomic.Uint64
+	packetsWritten atomic.Uint64
+
+	diagMu        sync.Mutex
+	lastErrStage  DiagStage
+	lastErrDetail string
+	cleanupDetail string
+}
+
+func (d *winDevice) recordDiagError(stage DiagStage, err error, detail string) {
+	token := sanitizeDiagToken(detail)
+	d.diagMu.Lock()
+	if d.lastErrDetail == "" {
+		d.lastErrStage = stage
+		d.lastErrDetail = token
+	}
+	d.diagMu.Unlock()
+	if d.sink != nil {
+		d.sink.recordFault(stage, err, token)
+	}
+}
+
+func (d *winDevice) deviceDiag() DeviceDiag {
+	d.diagMu.Lock()
+	lastErrStage := d.lastErrStage
+	if lastErrStage == "" {
+		lastErrStage = StageIdle
+	}
+	lastErrDetail := d.lastErrDetail
+	if lastErrDetail == "" {
+		lastErrDetail = "none"
+	}
+	cleanupDetail := d.cleanupDetail
+	if cleanupDetail == "" {
+		cleanupDetail = "none"
+	}
+	d.diagMu.Unlock()
+	return DeviceDiag{
+		Kind:            "wintun",
+		MTU:             winMTU,
+		Open:            d.open.Load(),
+		LastHealth:      "unchecked",
+		PacketsRead:     d.packetsRead.Load(),
+		PacketsWritten:  d.packetsWritten.Load(),
+		LastErrorStage:  lastErrStage,
+		LastErrorDetail: lastErrDetail,
+		CleanupDetail:   cleanupDetail,
+	}
 }
 
 func openWinDevice(ctx context.Context, cfg Config) (Device, error) {
+	sink := diagSinkFromContext(ctx)
 	if cfg.Mode != ModeTUN || cfg.Validate() != nil {
+		sink.recordOpenDetail("win_open_validate")
 		return nil, ErrTarget
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if windows.GetCurrentProcessToken().IsElevated() {
+		sink.recordOpenDetail("win_open_already_elevated")
 		return nil, ErrPermission
 	}
 	b, err := winVerifyBundle(winDesktop)
 	if err != nil {
+		sink.recordOpenDetail("win_open_bundle")
 		return nil, err
 	}
 	target := netip.MustParseAddr(cfg.TargetIPv4).As4()
@@ -54,6 +110,7 @@ func openWinDevice(ctx context.Context, cfg Config) (Device, error) {
 	if err != nil || ctx.Err() != nil {
 		b.close()
 		if err != nil {
+			sink.recordOpenDetail("win_open_route")
 			return nil, err
 		}
 		return nil, ctx.Err()
@@ -61,6 +118,7 @@ func openWinDevice(ctx context.Context, cfg Config) (Device, error) {
 	p, err := winListen()
 	if err != nil {
 		b.close()
+		sink.recordOpenDetail("win_open_pipe")
 		return nil, err
 	}
 	// ShellExecuteEx may outlive cancellation while the secure desktop owns
@@ -90,14 +148,17 @@ func openWinDevice(ctx context.Context, cfg Config) (Device, error) {
 		defer b.close()
 		if result.err != nil {
 			p.close()
+			sink.recordOpenDetail("win_open_elevate")
 			return nil, result.err
 		}
 		p.peer = result.h
 	}
 	stop := context.AfterFunc(ctx, p.interrupt)
 	defer stop()
-	d := &winDevice{pipe: p, target: target, original: exit, direct: cfg.Exit == Direct}
+	d := &winDevice{pipe: p, target: target, original: exit, direct: cfg.Exit == Direct, sink: sink}
+	d.open.Store(true)
 	if err := d.handshake(cfg); err != nil {
+		sink.recordOpenDetail("win_open_handshake")
 		if closeErr := d.Close(); closeErr != nil {
 			return nil, closeErr
 		}
@@ -188,18 +249,38 @@ func (d *winDevice) ReadPacket(b []byte) (int, error) {
 		return 0, io.ErrShortBuffer
 	}
 	n, err := d.pipe.message(winRead, b[:winMTU], windows.INFINITE)
-	if err != nil || !winPacket(b[:n], d.local, d.target) {
+	if err != nil {
+		if d.open.Load() {
+			d.recordDiagError(StageDeviceRead, ErrService, "win_read_pipe")
+		}
 		return 0, ErrService
 	}
+	if !winPacket(b[:n], d.local, d.target) {
+		if d.open.Load() {
+			d.recordDiagError(StageDeviceRead, ErrService, "win_read_invalid_packet")
+		}
+		return 0, ErrService
+	}
+	d.packetsRead.Add(1)
 	return n, nil
 }
 
 func (d *winDevice) WritePacket(b []byte) error {
 	if !winPacket(b, d.target, d.local) {
+		if d.open.Load() {
+			d.recordDiagError(StageDeviceWrite, ErrService, "win_write_target")
+		}
 		return ErrTarget
 	}
 	_, err := d.pipe.message(winWrite, b, windows.INFINITE)
-	return err
+	if err != nil {
+		if d.open.Load() {
+			d.recordDiagError(StageDeviceWrite, ErrService, "win_write_pipe")
+		}
+		return err
+	}
+	d.packetsWritten.Add(1)
+	return nil
 }
 
 func (d *winDevice) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -242,6 +323,7 @@ func (d *winDevice) DialContext(ctx context.Context, network, addr string) (net.
 
 func (d *winDevice) Close() error {
 	d.once.Do(func() {
+		d.open.Store(false)
 		p := d.pipe
 		p.close()
 		defer windows.CloseHandle(p.peer)
@@ -251,8 +333,16 @@ func (d *winDevice) Close() error {
 		state, err := windows.WaitForSingleObject(p.peer, windows.INFINITE)
 		if err != nil || state != windows.WAIT_OBJECT_0 || windows.GetExitCodeProcess(p.peer, &code) != nil {
 			d.err = ErrCleanup
+			d.diagMu.Lock()
+			d.cleanupDetail = "win_helper_wait_err"
+			d.diagMu.Unlock()
 		} else {
 			d.err = winResult(code)
+			if d.err != nil {
+				d.diagMu.Lock()
+				d.cleanupDetail = "win_helper_exit_" + ErrorCode(d.err)
+				d.diagMu.Unlock()
+			}
 		}
 	})
 	return d.err

@@ -2,6 +2,8 @@ package capture
 
 import (
 	"context"
+	"errors"
+	"io"
 	"math"
 	"net/netip"
 	"sync"
@@ -187,6 +189,22 @@ func (c *stackService) readDevice(in chan<- *stack.PacketBuffer) {
 	for c.ctx.Err() == nil {
 		n, err := c.device.ReadPacket(b)
 		if err != nil || n <= 0 || n > len(b) {
+			if c.ctx.Err() == nil && c.session != nil && (c.session.ctx == nil || c.session.ctx.Err() == nil) {
+				detail := "stack_read_err"
+				switch {
+				case err == nil && n <= 0:
+					detail = "stack_read_short"
+				case err == nil && n > len(b):
+					detail = "stack_read_oversize"
+				case errors.Is(err, io.EOF):
+					detail = "stack_read_eof"
+				case errors.Is(err, io.ErrShortBuffer):
+					detail = "stack_read_short_buffer"
+				case errors.Is(err, ErrDeviceUnavailable):
+					detail = "stack_read_device_unavailable"
+				}
+				c.session.recordPrimary(StageStackRead, ErrService, detail)
+			}
 			c.cancel(ErrService)
 			return
 		}
@@ -230,6 +248,9 @@ func (c *stackService) writeDevice() {
 	for c.ctx.Err() == nil {
 		pkt := c.link.ReadContext(c.ctx)
 		if pkt == nil {
+			if c.ctx.Err() == nil && c.session != nil && (c.session.ctx == nil || c.session.ctx.Err() == nil) {
+				c.session.recordPrimary(StageStackLink, ErrService, "stack_link_closed")
+			}
 			c.cancel(ErrService)
 			return
 		}
@@ -238,13 +259,34 @@ func (c *stackService) writeDevice() {
 		b := view.AsSlice()
 		// Device.WritePacket must report short writes as an error. A
 		// partial packet cannot be retried as a separate IP datagram.
-		ok := len(b) <= c.mtu && header.IPv4(b).IsValid(len(b)) &&
-			int(header.IPv4(b).TotalLength()) == len(b) && header.IPv4(b).SourceAddress() == c.target
-		if ok && c.ctx.Err() == nil {
-			ok = c.device.WritePacket(b) == nil
+		var detail string
+		switch {
+		case len(b) > c.mtu:
+			detail = "stack_write_mtu"
+		case !header.IPv4(b).IsValid(len(b)) || int(header.IPv4(b).TotalLength()) != len(b):
+			detail = "stack_write_invalid_ipv4"
+		case header.IPv4(b).SourceAddress() != c.target:
+			detail = "stack_write_scope"
+		}
+		if detail == "" && c.ctx.Err() == nil {
+			if werr := c.device.WritePacket(b); werr != nil {
+				switch {
+				case errors.Is(werr, ErrTarget):
+					detail = "stack_write_target"
+				case errors.Is(werr, io.ErrShortWrite):
+					detail = "stack_write_short"
+				case errors.Is(werr, ErrDeviceUnavailable):
+					detail = "stack_write_device_unavailable"
+				default:
+					detail = "stack_write_err"
+				}
+			}
 		}
 		view.Release()
-		if !ok {
+		if detail != "" {
+			if c.ctx.Err() == nil && c.session != nil && (c.session.ctx == nil || c.session.ctx.Err() == nil) {
+				c.session.recordPrimary(StageStackWrite, ErrService, detail)
+			}
 			c.cancel(ErrService)
 			return
 		}

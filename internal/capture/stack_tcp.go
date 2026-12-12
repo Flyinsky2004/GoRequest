@@ -88,5 +88,5 @@ func (c *stackService) forwardTCP(req *tcp.ForwarderRequest) {
 		return
 	}
 	// Relay owns both ends, including CloseWrite on EOF and cancellation.
-	up, down, err = Relay(c.ctx, gonet.NewTCPConn(&q, ep), remote, nil)
+	up, down, err = relayProgress(c.ctx, gonet.NewTCPConn(&q, ep), remote, nil, f.AddBytes)
 }

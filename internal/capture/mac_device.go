@@ -5,10 +5,13 @@ package capture
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -28,20 +31,111 @@ type macDevice struct {
 	tun, egress    net.Interface
 	target, source [4]byte
 	direct         bool
+
+	sink *diagSink
+
+	open            atomic.Bool
+	healthChecks    atomic.Uint64
+	healthRetries   atomic.Uint64
+	packetsRead     atomic.Uint64
+	packetsNonIPv4  atomic.Uint64
+	packetsFiltered atomic.Uint64
+	packetsWritten  atomic.Uint64
+	writeDropNoBufs atomic.Uint64
+
+	diagMu        sync.Mutex
+	lastHealth    string
+	lastErrStage  DiagStage
+	lastErrDetail string
+	cleanupDetail string
+
+	// Test-only hooks; nil / zero in production.
+	healthFn   func() (string, bool)
+	retryDelay time.Duration
+}
+
+func (d *macDevice) setHealth(detail string) {
+	token := sanitizeDiagToken(detail)
+	d.diagMu.Lock()
+	d.lastHealth = token
+	d.diagMu.Unlock()
+}
+
+func (d *macDevice) recordDiagError(stage DiagStage, err error, detail string) {
+	token := sanitizeDiagToken(detail)
+	d.diagMu.Lock()
+	if d.lastErrDetail == "" {
+		d.lastErrStage = stage
+		d.lastErrDetail = token
+	}
+	d.diagMu.Unlock()
+	if d.sink != nil {
+		d.sink.recordFault(stage, err, token)
+	}
+}
+
+func (d *macDevice) setCleanupDetail(detail string) {
+	token := sanitizeDiagToken(detail)
+	d.diagMu.Lock()
+	if d.cleanupDetail == "" {
+		d.cleanupDetail = token
+	}
+	d.diagMu.Unlock()
+}
+
+func (d *macDevice) deviceDiag() DeviceDiag {
+	d.diagMu.Lock()
+	lastHealth := d.lastHealth
+	if lastHealth == "" {
+		lastHealth = "unchecked"
+	}
+	lastErrStage := d.lastErrStage
+	if lastErrStage == "" {
+		lastErrStage = StageIdle
+	}
+	lastErrDetail := d.lastErrDetail
+	if lastErrDetail == "" {
+		lastErrDetail = "none"
+	}
+	cleanupDetail := d.cleanupDetail
+	if cleanupDetail == "" {
+		cleanupDetail = "none"
+	}
+	d.diagMu.Unlock()
+
+	return DeviceDiag{
+		Kind:             "utun",
+		MTU:              d.tun.MTU,
+		Open:             d.open.Load(),
+		HealthChecks:     d.healthChecks.Load(),
+		HealthRetries:    d.healthRetries.Load(),
+		LastHealth:       lastHealth,
+		PacketsRead:      d.packetsRead.Load(),
+		PacketsNonIPv4:   d.packetsNonIPv4.Load(),
+		PacketsFiltered:  d.packetsFiltered.Load(),
+		PacketsWritten:   d.packetsWritten.Load(),
+		WriteDropsNoBufs: d.writeDropNoBufs.Load(),
+		LastErrorStage:   lastErrStage,
+		LastErrorDetail:  lastErrDetail,
+		CleanupDetail:    cleanupDetail,
+	}
 }
 
 func openMacDevice(ctx context.Context, cfg Config) (Device, error) {
+	sink := diagSinkFromContext(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if cfg.Mode != ModeTUN {
+		sink.recordOpenDetail("mac_open_mode")
 		return nil, ErrMode
 	}
 	if err := cfg.Validate(); err != nil {
+		sink.recordOpenDetail("mac_open_validate")
 		return nil, err
 	}
 	target := netip.MustParseAddr(cfg.TargetIPv4).As4()
-	fd, original, err := macAuthorize(ctx, target)
+	fd, original, err := macAuthorizeWithSink(ctx, target, sink)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +143,15 @@ func openMacDevice(ctx context.Context, cfg Config) (Device, error) {
 	// by the received kernel socket, never a pathname or helper-supplied name.
 	name, err := unix.GetsockoptString(fd, 2, 2)
 	f := os.NewFile(uintptr(fd), "utun")
-	if err != nil || !strings.HasPrefix(name, "utun") || f.SetDeadline(time.Time{}) != nil {
+	if err != nil || !strings.HasPrefix(name, "utun") {
+		sink.recordOpenDetail("mac_open_ifname")
+		if f.Close() != nil {
+			return nil, ErrCleanup
+		}
+		return nil, ErrComponent
+	}
+	if f.SetDeadline(time.Time{}) != nil {
+		sink.recordOpenDetail("mac_open_poller")
 		if f.Close() != nil {
 			return nil, ErrCleanup
 		}
@@ -57,20 +159,31 @@ func openMacDevice(ctx context.Context, cfg Config) (Device, error) {
 	}
 	tun, err := net.InterfaceByName(name)
 	if err != nil {
+		sink.recordOpenDetail("mac_open_iface")
 		if f.Close() != nil {
 			return nil, ErrCleanup
 		}
 		return nil, ErrDeviceUnavailable
 	}
-	d := &macDevice{file: f, tun: *tun, target: target, direct: cfg.Exit == Direct, done: make(chan struct{})}
+	d := &macDevice{
+		file:   f,
+		tun:    *tun,
+		target: target,
+		direct: cfg.Exit == Direct,
+		done:   make(chan struct{}),
+		sink:   sink,
+	}
+	d.open.Store(true)
 	d.source = original.source
 	out, err := net.InterfaceByIndex(original.index)
 	if err != nil || original.index == tun.Index || !strings.HasPrefix(out.Name, "en") ||
 		tun.Flags&net.FlagPointToPoint == 0 || tun.MTU < 68 || tun.MTU > 65535 {
+		sink.recordOpenDetail("mac_open_egress")
 		return nil, d.release(ErrConflict)
 	}
 	d.egress = *out
-	if !d.healthy() {
+	if detail := d.checkHealth(ctx); detail != "ok" {
+		sink.recordOpenDetail("mac_open_healthy_" + detail)
 		return nil, d.release(ErrConflict)
 	}
 	if err := ctx.Err(); err != nil {
@@ -81,10 +194,37 @@ func openMacDevice(ctx context.Context, cfg Config) (Device, error) {
 	return d, nil
 }
 
-func macLinkUp(saved net.Interface) bool {
+func macTransientSysctlErr(err error) bool {
+	return errors.Is(err, unix.ENOMEM) || errors.Is(err, unix.ENOBUFS)
+}
+
+func macCheckLink(saved net.Interface, isTun bool) (string, bool) {
+	prefix := "egress_"
+	if isTun {
+		prefix = "tun_"
+	}
 	live, err := net.InterfaceByIndex(saved.Index)
-	return err == nil && live.Name == saved.Name && bytes.Equal(live.HardwareAddr, saved.HardwareAddr) &&
-		live.Flags&(net.FlagUp|net.FlagRunning) == net.FlagUp|net.FlagRunning && live.MTU == saved.MTU
+	if err != nil {
+		if macTransientSysctlErr(err) {
+			return "iflist_err", true
+		}
+		return prefix + "missing", false
+	}
+	if live.Name != saved.Name || !bytes.Equal(live.HardwareAddr, saved.HardwareAddr) {
+		return prefix + "changed", false
+	}
+	if live.Flags&(net.FlagUp|net.FlagRunning) != net.FlagUp|net.FlagRunning {
+		return prefix + "down", false
+	}
+	if live.MTU != saved.MTU {
+		return prefix + "mtu", false
+	}
+	return "ok", false
+}
+
+func macLinkUp(saved net.Interface) bool {
+	detail, _ := macCheckLink(saved, false)
+	return detail == "ok"
 }
 
 // Check only the unscoped peer route of this interface. A replacement by
@@ -110,21 +250,81 @@ func (d *macDevice) peerRoute() (bool, error) {
 	return false, nil
 }
 
-func (d *macDevice) healthy() bool {
-	if !macLinkUp(d.tun) || !macLinkUp(d.egress) {
-		return false
+func (d *macDevice) checkHealthOnce() (string, bool) {
+	if detail, transient := macCheckLink(d.tun, true); detail != "ok" {
+		return detail, transient
+	}
+	if detail, transient := macCheckLink(d.egress, false); detail != "ok" {
+		return detail, transient
 	}
 	addrs, err := d.egress.Addrs()
 	if err != nil {
-		return false
+		if macTransientSysctlErr(err) {
+			return "iflist_err", true
+		}
+		return "egress_addrs_err", true
 	}
+	hasSource := false
 	for _, addr := range addrs {
 		if ip, ok := addr.(*net.IPNet); ok && ip.IP.Equal(net.IP(d.source[:])) {
-			present, err := d.peerRoute()
-			return err == nil && present
+			hasSource = true
+			break
 		}
 	}
-	return false
+	if !hasSource {
+		return "source_missing", false
+	}
+	present, err := d.peerRoute()
+	if err != nil {
+		return "route_rib_err", true
+	}
+	if !present {
+		return "route_missing", false
+	}
+	return "ok", false
+}
+
+// checkHealth verifies tunnel, egress, local IP, and peer route health.
+// Transient sysctl/RIB buffer errors (e.g., ENOMEM/ENOBUFS during network
+// churn) are retried briefly before declaring the device unhealthy.
+func (d *macDevice) checkHealth(ctx context.Context) string {
+	d.healthChecks.Add(1)
+	probe := d.checkHealthOnce
+	if d.healthFn != nil {
+		probe = d.healthFn
+	}
+	delay := d.retryDelay
+	if delay <= 0 {
+		delay = 30 * time.Millisecond
+	}
+	const maxAttempts = 3
+	var detail string
+	var transient bool
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		detail, transient = probe()
+		if detail == "ok" || !transient || attempt == maxAttempts-1 {
+			break
+		}
+		d.healthRetries.Add(1)
+		if ctx != nil {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				d.setHealth(detail)
+				return detail
+			case <-timer.C:
+			}
+		} else {
+			time.Sleep(delay)
+		}
+	}
+	d.setHealth(detail)
+	return detail
+}
+
+func (d *macDevice) healthy() bool {
+	return d.checkHealth(d.ctx) == "ok"
 }
 
 func (d *macDevice) monitor() {
@@ -135,8 +335,12 @@ func (d *macDevice) monitor() {
 		select {
 		case <-d.ctx.Done():
 		case <-tick.C:
-			if d.healthy() {
+			detail := d.checkHealth(d.ctx)
+			if detail == "ok" {
 				continue
+			}
+			if d.ctx.Err() == nil {
+				d.recordDiagError(StageDeviceMonitor, ErrService, "mac_monitor_"+detail)
 			}
 			d.cancel()
 		}
@@ -148,15 +352,25 @@ func (d *macDevice) monitor() {
 }
 
 func (d *macDevice) release(cause error) error {
+	d.open.Store(false)
 	if d.file.Close() != nil {
+		d.setCleanupDetail("mac_close_file_err")
 		return ErrCleanup
 	}
 	// Detach may be asynchronous. Observe only, never delete by prefix.
+	var lastErr error
 	for deadline := time.Now().Add(time.Second); ; {
-		if present, err := d.peerRoute(); err == nil && !present {
+		present, err := d.peerRoute()
+		if err == nil && !present {
 			return cause
 		}
+		lastErr = err
 		if time.Now().After(deadline) {
+			if lastErr != nil {
+				d.setCleanupDetail("mac_route_check_err")
+			} else {
+				d.setCleanupDetail("mac_route_detach_timeout")
+			}
 			return ErrCleanup
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -174,7 +388,13 @@ func (d *macDevice) DialContext(parent context.Context, network, address string)
 	if !d.direct || !ok || host != netip.AddrFrom4(d.target).String() || (network != "tcp4" && network != "udp4") {
 		return nil, ErrTarget
 	}
-	if d.ctx.Err() != nil || !d.healthy() {
+	if d.ctx.Err() != nil {
+		return nil, ErrDial
+	}
+	if detail := d.checkHealth(d.ctx); detail != "ok" {
+		if d.ctx.Err() == nil {
+			d.recordDiagError(StageDeviceDial, ErrService, "mac_dial_"+detail)
+		}
 		d.cancel()
 		return nil, ErrDial
 	}

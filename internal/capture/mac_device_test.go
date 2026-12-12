@@ -125,4 +125,87 @@ func TestMacPacketBoundary(t *testing.T) {
 			t.Fatal("accepted malformed packet")
 		}
 	}
+	diag := d.deviceDiag()
+	if diag.PacketsRead != 1 || diag.PacketsNonIPv4 != 1 || diag.PacketsWritten != 1 {
+		t.Fatalf("unexpected mac packet counters: %+v", diag)
+	}
+}
+
+func TestMacHealthRetryAndMonitorPrimaryCause(t *testing.T) {
+	t.Run("transient-rib-error-recovers-on-retry", func(t *testing.T) {
+		calls := 0
+		d := &macDevice{
+			ctx:        t.Context(),
+			retryDelay: time.Millisecond,
+			healthFn: func() (string, bool) {
+				calls++
+				if calls < 3 {
+					return "route_rib_err", true
+				}
+				return "ok", false
+			},
+		}
+		if got := d.checkHealth(t.Context()); got != "ok" {
+			t.Fatalf("checkHealth = %q, want ok after transient retries", got)
+		}
+		diag := d.deviceDiag()
+		if diag.HealthChecks != 1 || diag.HealthRetries != 2 || diag.LastHealth != "ok" {
+			t.Fatalf("unexpected health counters: %+v", diag)
+		}
+	})
+
+	t.Run("persistent-monitor-failure-records-first-cause", func(t *testing.T) {
+		var gotStage DiagStage
+		var gotErr error
+		var gotDetail string
+		sink := newDiagSink(func(stage DiagStage, err error, detail string) {
+			if gotDetail == "" {
+				gotStage, gotErr, gotDetail = stage, err, detail
+			}
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		d := &macDevice{
+			ctx:        ctx,
+			cancel:     cancel,
+			sink:       sink,
+			retryDelay: time.Millisecond,
+			healthFn: func() (string, bool) {
+				return "route_missing", false
+			},
+		}
+		if detail := d.checkHealth(ctx); detail != "route_missing" {
+			t.Fatalf("detail = %q, want route_missing", detail)
+		}
+		d.recordDiagError(StageDeviceMonitor, ErrService, "mac_monitor_"+d.deviceDiag().LastHealth)
+		// Subsequent read/close errors must not overwrite the recorded first cause.
+		d.recordDiagError(StageDeviceRead, ErrService, "mac_read_closed")
+		if gotStage != StageDeviceMonitor || gotErr != ErrService || gotDetail != "mac_monitor_route_missing" {
+			t.Fatalf("primary cause = (%s, %v, %s), want (device_monitor, ErrService, mac_monitor_route_missing)", gotStage, gotErr, gotDetail)
+		}
+		diag := d.deviceDiag()
+		if diag.LastErrorStage != StageDeviceMonitor || diag.LastErrorDetail != "mac_monitor_route_missing" || diag.HealthRetries != 0 {
+			t.Fatalf("unexpected device diag: %+v", diag)
+		}
+	})
+
+	t.Run("errno-classification-table", func(t *testing.T) {
+		for err, want := range map[error]string{
+			unix.EBADF:        "mac_read_ebadf",
+			unix.EIO:          "mac_read_eio",
+			unix.ENXIO:        "mac_read_enxio",
+			unix.ENETDOWN:     "mac_read_enetdown",
+			unix.EHOSTUNREACH: "mac_read_ehostunreach",
+			unix.ENOTCONN:     "mac_read_enotconn",
+			unix.EPIPE:        "mac_read_epipe",
+			unix.EINVAL:       "mac_read_einval",
+			unix.ENOBUFS:      "mac_read_enobufs",
+			unix.EMSGSIZE:     "mac_read_emsgsize",
+			unix.EACCES:       "mac_read_errno_other",
+		} {
+			if got := macErrnoDetail("mac_read", err); got != want {
+				t.Errorf("macErrnoDetail(%v) = %q, want %q", err, got, want)
+			}
+		}
+	})
 }

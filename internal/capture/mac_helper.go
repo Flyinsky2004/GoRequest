@@ -73,13 +73,19 @@ type macExit struct {
 }
 
 func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
+	return macAuthorizeWithSink(ctx, target, nil)
+}
+
+func macAuthorizeWithSink(ctx context.Context, target [4]byte, sink *diagSink) (int, macExit, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if os.Getuid() == 0 || os.Geteuid() != os.Getuid() {
+		sink.recordOpenDetail("mac_auth_root_user")
 		return -1, macExit{}, ErrPermission
 	}
 	exe, err := os.Executable()
 	if err != nil {
+		sink.recordOpenDetail("mac_auth_exe_path")
 		return -1, macExit{}, ErrComponent
 	}
 	socket := macDaemonSocket
@@ -87,21 +93,24 @@ func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
 	if pair, ok := maclocal.Identify(ctx, app, macHelperPath(exe)); ok {
 		installed, trusted := maclocal.Installed()
 		if !trusted || pair != installed {
+			sink.recordOpenDetail("mac_auth_local_uninstalled")
 			return -1, macExit{}, ErrPermission
 		}
 		socket = maclocal.Socket
 	}
 	endpoint, err := macDaemonEndpoint(socket)
 	if err != nil {
+		sink.recordOpenDetail("mac_daemon_endpoint_err")
 		return -1, macExit{}, err
 	}
 	if endpoint != nil {
-		fd, route, err := macAuthorizeDaemon(ctx, target, endpoint, socket)
+		fd, route, err := macAuthorizeDaemonWithSink(ctx, target, endpoint, socket, sink)
 		if ctx.Err() != nil {
 			if fd >= 0 {
 				unix.Close(fd)
 			}
 			if ctx.Err() == context.DeadlineExceeded {
+				sink.recordOpenDetail("mac_daemon_timeout")
 				return -1, macExit{}, ErrHelperTimeout
 			}
 			return -1, macExit{}, ctx.Err()
@@ -110,10 +119,12 @@ func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
 	}
 	// Only a missing endpoint permits the pre-provisioned sudo path.
 	if socket == maclocal.Socket {
+		sink.recordOpenDetail("mac_local_socket_missing")
 		return -1, macExit{}, ErrPermission
 	}
 	path := macHelperPath(exe)
 	if !macProtected(path) {
+		sink.recordOpenDetail("mac_sudo_not_protected")
 		return -1, macExit{}, ErrComponent
 	}
 	arch := "arm64"
@@ -122,11 +133,13 @@ func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
 	}
 	const req = `=anchor apple generic and identifier "local.gorequest.desktop.tun-mac"`
 	if macCommand(ctx, "/usr/bin/codesign", "--verify", "--strict", "--architecture", arch, "-R", req, path).Run() != nil {
+		sink.recordOpenDetail("mac_sudo_codesign")
 		return -1, macExit{}, ErrComponent
 	}
 
 	pair, err := macSocketPair()
 	if err != nil {
+		sink.recordOpenDetail("mac_sudo_socketpair")
 		return -1, macExit{}, ErrDeviceUnavailable
 	}
 	defer unix.Close(pair[0])
@@ -134,6 +147,7 @@ func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
 	defer child.Close()
 	request := append([]byte("GRM1"), target[:]...)
 	if n, err := unix.Write(pair[0], request); err != nil || n != len(request) || unix.Shutdown(pair[0], unix.SHUT_WR) != nil {
+		sink.recordOpenDetail("mac_sudo_req_write")
 		return -1, macExit{}, ErrDeviceUnavailable
 	}
 	// Only Start(ModeTUN) reaches this point. Request a fresh, noninteractive
@@ -144,14 +158,37 @@ func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
+			sink.recordOpenDetail(macHelperExitDetail("mac_sudo", exit.ExitCode()))
 			return -1, macExit{}, macHelperError(exit.ExitCode())
 		}
+		sink.recordOpenDetail("mac_sudo_exec_err")
 		return -1, macExit{}, ErrComponent
 	}
 	if ctx.Err() != nil {
 		return -1, macExit{}, ctx.Err()
 	}
-	return macReceive(pair[0])
+	fd, exitInfo, err := macReceive(pair[0])
+	if err != nil {
+		sink.recordOpenDetail("mac_sudo_reply_err")
+	}
+	return fd, exitInfo, err
+}
+
+func macHelperExitDetail(prefix string, code int) string {
+	switch code {
+	case 1:
+		return prefix + "_code_1"
+	case 70:
+		return prefix + "_code_70"
+	case 71:
+		return prefix + "_code_71"
+	case 72:
+		return prefix + "_code_72"
+	case 73:
+		return prefix + "_code_73"
+	default:
+		return prefix + "_code_other"
+	}
 }
 
 func macHelperError(code int) error {

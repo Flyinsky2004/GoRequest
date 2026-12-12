@@ -17,14 +17,42 @@ func closeWrite(conn net.Conn) error {
 	return nil
 }
 
+type relayProgressReader struct {
+	r       io.Reader
+	upload  bool
+	onBytes func(up, down int64)
+}
+
+func (p *relayProgressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 && p.onBytes != nil {
+		if p.upload {
+			p.onBytes(int64(n), 0)
+		} else {
+			p.onBytes(0, int64(n))
+		}
+	}
+	return n, err
+}
+
 // Relay owns both connections. clientReader is the reader returned by
 // Hijack, or nil for raw TCP. Allow a half-closed peer to receive its reply.
 func Relay(ctx context.Context, client, upstream net.Conn, clientReader *bufio.Reader) (up, down int64, err error) {
+	return relayProgress(ctx, client, upstream, clientReader, nil)
+}
+
+func relayProgress(ctx context.Context, client, upstream net.Conn, clientReader *bufio.Reader, onBytes func(up, down int64)) (up, down int64, err error) {
 	defer client.Close()
 	defer upstream.Close()
 	var src io.Reader = client
 	if clientReader != nil {
 		src = clientReader
+	}
+	var upSrc io.Reader = src
+	var downSrc io.Reader = upstream
+	if onBytes != nil {
+		upSrc = &relayProgressReader{r: src, upload: true, onBytes: onBytes}
+		downSrc = &relayProgressReader{r: upstream, upload: false, onBytes: onBytes}
 	}
 	type result struct {
 		upload bool
@@ -45,8 +73,8 @@ func Relay(ctx context.Context, client, upstream net.Conn, clientReader *bufio.R
 		}
 		results <- result{upload, n, err}
 	}
-	go pump(upstream, src, true)
-	go pump(client, upstream, false)
+	go pump(upstream, upSrc, true)
+	go pump(client, downSrc, false)
 	done := ctx.Done()
 	var drain <-chan time.Time
 	for remaining := 2; remaining > 0; {
