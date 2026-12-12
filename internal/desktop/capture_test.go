@@ -969,20 +969,60 @@ func TestGR58CaptureCopyDiagnosticsRetentionAndFeedback(t *testing.T) {
 			assertContains(text, "session.state=failed", "cause.primary_error=unknown")
 			assertSanitized(text)
 
-			// A new synchronous validation failure replaces the retained record.
+			// A new synchronous validation failure replaces the retained
+			// record. The configured flags stay truthful booleans while the
+			// target/upstream text never enters the report.
 			w.do(func() {
-				ctrl.listenPortText = "0"
+				a.GR53CaptureSetMode(capture.ModeTUN)
+				a.GR53CaptureSetScope(capture.ScopeSingleIPv4)
+				a.GR53CaptureSetExit(capture.HTTPProxy)
+				ctrl.targetIPv4Text = targetCanary
+				ctrl.upstreamText = targetCanary + ":3128"
 				a.GR53CaptureStart()
 			})
 			text, ok = copyNow()
 			if !ok {
 				t.Fatal("validation-failure diagnostics were not copied")
 			}
-			assertContains(text, "session.state=failed", "cause.primary_stage=validate", "cause.primary_error=listen")
+			assertContains(text, "session.state=failed", "cause.primary_stage=validate",
+				"cause.primary_error=loop", "config.target_configured=true",
+				"config.upstream_configured=true")
 			if strings.Contains(text, "cause.primary_error=unknown") {
 				t.Fatalf("stale session record survived a new validation failure:\n%s", text)
 			}
 			assertSanitized(text)
+
+			// Stopping closes the poll channel. A stop timeout must still be
+			// visible in the copied record while the session is alive.
+			var timeoutStub *gr53CaptureTestStubSession
+			ctrl.startFn = func(parent context.Context, cfg capture.Config) (gr53CaptureSession, error) {
+				timeoutStub = newGR53CaptureTestStubSession(parent, cfg, capture.Snapshot{State: capture.Running})
+				timeoutStub.stopFn = func(*gr53CaptureTestStubSession) error {
+					return capture.ErrStopTimeout
+				}
+				return timeoutStub, nil
+			}
+			w.do(func() {
+				a.GR53CaptureSetExit(capture.Direct)
+				a.GR53CaptureStart()
+			})
+			if ctrl.session != timeoutStub {
+				t.Fatal("stop-timeout session did not start")
+			}
+			w.do(func() { a.GR53CaptureStop() })
+			gr53CaptureWaitCond(t, w, "stop timeout diagnostics", func() bool {
+				return ctrl.session != nil && ctrl.stopTimedOut
+			})
+			text, ok = copyNow()
+			if !ok {
+				t.Fatal("stop-timeout diagnostics were not copied")
+			}
+			assertContains(text, "session.state=stopping", "cleanup.state=pending", "timing.stop_timed_out=true")
+			assertSanitized(text)
+			timeoutStub.finish(capture.Stopped, nil)
+			gr53CaptureWaitCond(t, w, "stop-timeout session done", func() bool {
+				return ctrl.session == nil
+			})
 
 			// The header button itself copies and shows success feedback.
 			tt.Frame()
@@ -1089,6 +1129,9 @@ func TestGR58CaptureActiveFlowsAndAllPublicScope(t *testing.T) {
 	}
 	if !tt.HasText(m.ActiveTag) || !tt.HasText(activeNew.Target) {
 		t.Fatal("active-only session did not render its live flow")
+	}
+	if tt.HasText(m.ResultOK) {
+		t.Fatal("in-flight flow must not show a premature success outcome")
 	}
 
 	w.do(func() { a.GR53CaptureStop() })

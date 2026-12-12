@@ -242,7 +242,7 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 		"TUN routes one IPv4 address. UDP requires Direct. Only the signed Helper manages the device and route.",
 		"TUN routes one IPv4 address. UDP requires Direct. On Windows, starting TUN requires signed components and may prompt for UAC approval.",
 	),
-	ScopeTUNAllPublicNotice:      "All-public IPv4 capture splits non-conflicting public prefixes for this Mac's public IPv4 traffic and keeps the original default route. Loopback, LAN, gateway, and upstream traffic stay outside the capture. IPv4 only; IPv6 is not captured.",
+	ScopeTUNAllPublicNotice:      "All-public IPv4 capture splits non-conflicting public prefixes for this host's public IPv4 traffic and keeps the original default route. Loopback, LAN, gateway, and upstream traffic stay outside the capture. IPv4 only; IPv6 is not captured.",
 	ScopeAllPublicUDPProxyNotice: "With HTTP Proxy or SOCKS5 egress, system DNS resolvers bypass the TUN routes automatically; non-DNS UDP traffic is still explicitly blocked and logged.",
 	ScopeHTTPSNotice:             "HTTPS CONNECT tunnels record metadata only — no HTTPS decryption, no root certificate, and no request or response body.",
 	ScopeUpstreamNotice:          "When HTTP Proxy or SOCKS5 egress is selected, upstream failures return an error and never fall back to Direct.",

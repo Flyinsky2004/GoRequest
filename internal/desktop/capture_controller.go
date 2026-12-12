@@ -422,7 +422,7 @@ func (a *App) GR53CaptureStart() {
 		c.startErr = err
 		// A new synchronous validation failure replaces the retained record;
 		// only sanitized booleans/tokens from the draft enter Diagnostics.
-		c.recordDiag(capture.NewDiagnostics(c.diagDraftConfig(), capture.Failed, capture.StageValidate, err, "validate"))
+		c.recordDiag(c.diagDraftRecord(capture.Failed, capture.StageValidate, err, "validate"))
 		return
 	}
 
@@ -656,6 +656,20 @@ func (c *gr53CaptureController) diagDraftConfig() capture.Config {
 	return cfg
 }
 
+// diagDraftRecord builds a redacted diagnostics record from the current draft
+// selection. Configured flags are pure booleans derived from the visible
+// fields; the address, port, and upstream text never enter the record.
+func (c *gr53CaptureController) diagDraftRecord(state capture.State, stage capture.DiagStage, err error, detail string) capture.Diagnostics {
+	cfg := c.diagDraftConfig()
+	d := capture.NewDiagnostics(cfg, state, stage, err, detail)
+	d.TargetConfigured = cfg.Mode == capture.ModeTUN &&
+		cfg.EffectiveScope() == capture.ScopeSingleIPv4 &&
+		strings.TrimSpace(c.displayTargetIPv4()) != ""
+	d.UpstreamConfigured = c.selectedExit() != capture.Direct &&
+		strings.TrimSpace(c.displayUpstream()) != ""
+	return d
+}
+
 // diagnosticsReport renders the retained session record with the current
 // Helper status refreshed, or an idle draft record before the first session.
 // It never contains raw IPs, ports, hostnames, paths, payloads, or err.Error().
@@ -673,15 +687,18 @@ func (c *gr53CaptureController) diagnosticsReport() string {
 				d.FlowsActive = len(c.snapshot.ActiveFlows)
 			}
 			d.RecordsStored = len(c.snapshot.Records)
+			// Stop closes the polling channel before teardown completes, so
+			// the retained record must reflect the pending cleanup and a stop
+			// timeout without waiting for another snapshot.
+			if c.stopping && d.CleanupState == capture.CleanupNotRun {
+				d.CleanupState = capture.CleanupPending
+			}
+			if c.stopTimedOut {
+				d.StopTimedOut = true
+			}
 		}
 	} else {
-		cfg := c.diagDraftConfig()
-		d = capture.NewDiagnostics(cfg, "", capture.StageIdle, nil, "")
-		d.TargetConfigured = cfg.Mode == capture.ModeTUN &&
-			cfg.EffectiveScope() == capture.ScopeSingleIPv4 &&
-			strings.TrimSpace(c.displayTargetIPv4()) != ""
-		d.UpstreamConfigured = c.selectedExit() != capture.Direct &&
-			strings.TrimSpace(c.displayUpstream()) != ""
+		d = c.diagDraftRecord("", capture.StageIdle, nil, "")
 	}
 	d.HelperState = c.helper.state
 	d.HelperError = capture.ErrorCode(c.helper.err)

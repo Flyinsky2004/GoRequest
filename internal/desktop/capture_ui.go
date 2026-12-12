@@ -339,6 +339,11 @@ func gr53RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMe
 	}
 	exitText := m.ExitTagPrefix + gr53CaptureExitLabel(m, rec.Exit)
 	resultText, resultColor := gr53CaptureRecordOutcome(m, p, rec)
+	if active && rec.Error == nil && rec.StatusCode == 0 {
+		// An in-flight connection has no outcome yet; the Active tag already
+		// describes it, so never paint a premature "OK"/"成功" result.
+		resultText = ""
+	}
 	durText := formatDuration(rec.Duration)
 	bytesText := fmt.Sprintf("%s %s  %s %s", m.UpPrefix, formatByteSize(rec.UpBytes), m.DownPrefix, formatByteSize(rec.DownBytes))
 
@@ -356,13 +361,15 @@ func gr53RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMe
 			}
 			ui.Text(c, targetText).Font("monospace").FontSize(12).FontWeight(600).TextColor(p.Text).
 				SingleLine().Grow(1).Shrink(1).MinWidth(0).Ellipsis("…").Tooltip(targetText)
-			if !narrow {
+			if !narrow && resultText != "" {
 				ui.Text(c, resultText).Font("monospace").FontSize(11).FontWeight(700).TextColor(resultColor).SingleLine().Shrink(0)
 			}
 		})
 		if narrow {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, resultText).Font("monospace").FontSize(11).FontWeight(700).TextColor(resultColor).SingleLine().Shrink(0)
+				if resultText != "" {
+					ui.Text(c, resultText).Font("monospace").FontSize(11).FontWeight(700).TextColor(resultColor).SingleLine().Shrink(0)
+				}
 				ui.Text(c, exitText).FontSize(11).TextColor(p.Muted).SingleLine().Shrink(0)
 				ui.Box(c).Grow(1)
 				ui.Text(c, durText).Font("monospace").FontSize(11).TextColor(p.Muted).SingleLine().Shrink(0)
