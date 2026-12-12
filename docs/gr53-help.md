@@ -1,7 +1,7 @@
 # 抓包帮助（草案） / Capture Help (Draft)
 
-> 状态：设计目标与使用说明草案，依据当前已提交的抓包契约和本轮 Helper 目标流程核对修订，仍属待验收文档；macOS 13+ 的 Helper 安装与系统批准流程尚未实机验证，不表示功能已发布、已实测或已通过验收。
-> Status: draft design intent and usage notes, checked against the committed capture contracts and the helper target flow described here; still pending acceptance. The macOS 13+ helper install and approval flow has not been verified on device, and this is not a shipped, measured, or accepted feature.
+> 状态：设计目标与使用说明草案，依据 `ba9b2c6` 已提交的抓包契约核对修订，仍属待验收文档。macOS 13+ 的 Helper 安装与系统批准流程尚未实机验证。TUN「全部公网 IPv4」范围、活动流实时展示与「复制诊断信息」为 GR58 新增能力，验收状态见[抓包跨平台验收矩阵](gr53-acceptance.md)，不表示已实测或已通过验收。
+> Status: draft design intent and usage notes, checked against the capture contracts committed at `ba9b2c6`; still pending acceptance. The macOS 13+ helper install and approval flow has not been verified on device. The All Public IPv4 TUN scope, live active-flow display, and Copy Diagnostics are GR58 additions; their acceptance status is tracked in the [capture acceptance matrix](gr53-acceptance.md) and does not imply they were measured or accepted.
 
 本页说明 GoRequest 项目窗口中的抓包入口。菜单、字段和按钮名称以实际版本为准；未确认的控件只描述操作意图。抓包前请按顺序阅读。
 This page describes the capture entry in a GoRequest project window. Menu, field, and button names follow the actual build; unconfirmed controls are described by intent only. Read the sections in order before capturing.
@@ -10,7 +10,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 
 1. 在主界面左上角切换到「抓包」页（与「请求」并列）；项目菜单中的抓包入口仍然保留。抓包会话不随切页停止，切回「请求」时仍能看到运行提示。
 2. 显式选择一种接入方式和一种出口，再开始；应用校验并冻结配置，更换出口前必须先停止。
-3. 两类接入方式：本机显式 HTTP 代理；仅针对一个用户指定 IPv4 主机的 TUN 会话。三类出口：直连、HTTP 上游代理、SOCKS5。
+3. 两类接入方式：本机显式 HTTP 代理；TUN 会话（仅 IPv4），范围可选「单个 IPv4」（默认）或「全部公网 IPv4」。三类出口：直连、HTTP 上游代理、SOCKS5。
 4. 桌面应用以普通用户权限运行；TUN 授权由固定平台组件完成，不要把整个桌面应用提升为管理员：
    - macOS 13+ 请先把完整 App 放进 `/Applications` 并重新打开。进入 TUN 页面只检查状态。点击「安装 Helper」后，Apple 团队签名版按提示在「登录项与扩展」中批准。临时签名版会在系统安装器中打开本机生成的未签名安装包，仅在信任来源时向系统授权。关闭安装器后点击「刷新状态」。
    - macOS 12：仅支持原有的管理员预部署方式，没有安装按钮。
@@ -21,51 +21,67 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 ## 二、两类接入方式
 
 - 本机显式 HTTP 代理：只监听 127.0.0.1 的 1–65535 端口，客户端须显式指向该地址；应用不修改系统代理。
+- 本机代理模式默认看不到其他应用的流量：应用既不接管系统代理，也不安装全局拦截，只有显式把代理配置为 127.0.0.1:<端口> 的客户端才会进入列表；需要观察本机多个应用发往公网的 IPv4 请求时，改用 TUN 的「全部公网 IPv4」范围。
 - 支持普通 HTTP 与 HTTP CONNECT；监听地址和端口只在本次会话有效，停止后释放。
-- 单目标 TUN 会话：只接入一个用户指定的 IPv4 单播主机，拒绝回环、链路本地、0/8、240/4 及本机地址；开始前显示范围。
+- TUN「单个 IPv4」（默认）：只接入一个用户指定的 IPv4 单播主机，拒绝回环、链路本地、0/8、240/4 及本机地址；开始前显示范围。
+- TUN「全部公网 IPv4」（显式可选）：通过一组无冲突的公网 IPv4 前缀，把本机发往公网的单播 IPv4 流量引导进 TUN，同时保留系统原 0.0.0.0/0 默认路由；回环、局域网、CGNAT、链路本地、组播/保留地址、局域网网关与上游代理地址不进入捕获，macOS 还会排除本机接口所在的公网子网。该范围只覆盖 IPv4，不含 IPv6，也不按应用分流；已有 /1 VPN 分流路由或前缀安装/校验冲突时会拒绝启动并保留原配置。
 - macOS 13+ 的正式签名路径要求桌面和 Helper 属于同一 Apple 团队。临时签名路径要求两者启用强化运行时，通过系统安装器将代码哈希和当前用户绑定到独立服务。macOS 12 沿用管理员预部署的固定 Helper。Windows 桌面与 Helper 须使用同一受信叶证书，wintun.dll 须为同架构官方签名文件并经 UAC 同意。
-- 目标须已有经原网络接口（macOS 为 enN）的可用路由；已有主机路由或网关冲突时拒绝启动并保留原配置；现有 Wintun 冲突按实现检测并可能拒绝，均不覆盖或接管用户配置。抓包自身与出口流量不进入会话。
+- 目标须已有经原网络接口（macOS 为 enN）的可用路由；「单个 IPv4」对已有主机路由或网关冲突拒绝启动；「全部公网 IPv4」还要求存在经物理网卡的原始默认路由且没有冲突的 /1 分流路由。现有 Wintun 冲突按实现检测并可能拒绝，均不覆盖或接管用户配置。抓包自身与出口流量不进入会话。
 
 ## 三、三类出口
 
-- 直连：本机网络直接连接目标，不经上游；TUN 的 UDP 只在直连下支持。
+- 直连：本机网络直接连接目标，不经上游；TUN 的 UDP 只在直连下支持，包括「全部公网 IPv4」范围。
 - HTTP 上游与 SOCKS5 上游均为无认证 host:port；HTTP 上游承载普通 HTTP 与 CONNECT，SOCKS5 承载 TCP，均不承载 UDP。
+- 全部公网 IPv4 + HTTP/SOCKS5 代理出口：应用把本机系统配置的公网 IPv4 DNS 解析器（最多 4 个）排除在 TUN 前缀之外，系统 IPv4 DNS 解析仍按原网络接口转发，避免 UDP/53 在 TUN 内被阻断导致域名解析失效；进入 TUN 的其他 UDP（包括发往绕过名单以外地址的 DNS）不转发，按固定 UDP 阻断类别记录。
 - 选定出口不可达或被拒绝时请求失败并记录固定错误类别；不会静默改走直连或其他出口。
 
 ## 四、作用域与系统状态
 
-- 抓包只影响所选接入方式与出口；系统代理、DNS 与默认路由保持用户原样。
+- 抓包只影响所选接入方式、范围与出口；系统代理、DNS 配置与默认路由保持用户原样。
 - Helper 安装与批准只影响 TUN 服务是否可用，不修改系统代理、DNS 或默认路由；拒绝或撤销批准不会提升应用权限。
-- TUN 只接入指定主机；停止或关闭窗口时只释放本次创建的设备与路由，清理失败会显示固定错误并提示核查，不宣称已恢复。
-- 目标已有主机路由、网关或地址冲突时中止；现有 Wintun 冲突按实现检测并可能拒绝；macOS 目标不经 enN 时也会拒绝。均不覆盖或接管用户配置。
+- TUN 范围由所选范围决定：「单个 IPv4」只接入指定主机；「全部公网 IPv4」接入公网单播 IPv4，并排除回环、链路本地、局域网、CGNAT、组播/保留地址、局域网网关、上游与系统 DNS 绕过地址（macOS 另排除本机接口所在的公网子网）。
+- 「全部公网 IPv4」使用更具体的公网前缀分流，不替换也不删除系统 0.0.0.0/0 默认路由；停止时只释放本次创建的 utun/Wintun 设备、临时地址与前缀路由，清理失败会显示固定错误并提示核查，不宣称已恢复。
+- 目标已有主机路由、网关或地址冲突时中止；已有 /1 VPN 分流路由或前缀校验冲突同样拒绝；现有 Wintun 冲突按实现检测并可能拒绝；macOS 目标不经 enN 时也会拒绝。均不覆盖或接管用户配置。
 
 ## 五、显式配置与冻结
 
-- 接入方式与出口在开始前冻结，运行中不热切换；更换出口先停止旧会话。
-- 出口上游地址必须与监听地址不同；代理模式下也不得指向监听端口上的域名或环回别名；TUN 上游须为与目标不同的 IPv4 字面量。
+- 接入方式、TUN 范围与出口在开始前冻结，运行中不热切换；更换前先停止旧会话。
+- 切换 TUN 范围不隐式启动会话：选「全部公网 IPv4」时不使用目标输入；选「单个 IPv4」时目标仍须通过原有校验。
+- 出口上游地址必须与监听地址不同；代理模式下也不得指向监听端口上的域名或环回别名；TUN 上游须为 IPv4 字面量并始终排除在 TUN 范围之外，「单个 IPv4」范围下还须与目标不同。
 - 上游只接受 host:port，不接受 URL、用户信息、区域标识或尾点；首版不提供上游认证。
 
 ## 六、记录、隐私与状态
 
-- 列表记录已结束的流（含被拒绝的尝试），按完成顺序保留最近 512 条；活动流数量单独统计，每会话最多 128 条活动流，超限记为繁忙。
-- 目标只记录 host:port（最多 128 个 ASCII 字节），不保存 URL、路径、查询值、请求头、正文或凭证；记录仅在内存中有界保留。
+- 记录区上部实时显示活动流：在途连接带「进行中」状态，实时刷新已持续时长与双向字节，按最新在前排列；结束后归入已结束记录，按完成顺序保留最近 512 条（含被拒绝的尝试）。每会话最多 128 条活动流，超限记为繁忙。
+- 过滤框同时作用于活动流与已结束记录；存在活动流但尚无已结束记录时，不显示「暂无抓包记录」空态。
+- 目标只记录 host:port（最多 128 个 ASCII 字节），不保存 URL、路径、查询值、请求头、正文或凭证；活动流与已结束记录都只在内存中有界保留。
 - HTTP 记录附带响应状态码；CONNECT 只记录隧道结果（成功或固定错误类别），没有业务状态码；TUN TCP/UDP 记录结果与双向字节，也没有业务状态码。
 - HTTPS 只保留隧道元数据，不安装根证书、不解密正文；业务结果需在目标侧核对。
-- 错误使用固定的本地化类别（权限、冲突、组件、服务、清理、超时等），不展示底层进程或系统错误文本；清空记录后不保留可恢复副本。
+- 错误使用固定的本地化类别（权限、冲突、组件、服务、清理、超时等），不展示底层进程或系统错误文本；清空记录后不保留可恢复副本；停止或关闭窗口后不保留活动流。
 
-## 七、停止与恢复原状
+## 七、诊断信息
+
+- 抓包页提供「复制诊断信息」：无论会话未启动、运行中、已停止还是失败，都可一键复制最近一次会话的固定脱敏诊断；失败、停止、清空记录或切换模式/出口后不会抹除该诊断，直到下一次实际启动会话或新的同步校验失败。
+- 诊断文本是固定的 key=value 列表，包括：平台、架构、系统版本与 Go 版本；模式/范围/出口；目标与上游是否已配置（仅布尔值）；Helper 状态与固定错误码；会话状态与阶段；打开、运行、首次错误、停止请求与结束的相对耗时，以及停止是否超时；首因阶段、错误码与细分码；独立清理状态与细分码；设备类型、MTU、打开状态、健康检查/重试、最近健康、最近错误阶段、包计数（读取、非 IPv4、过滤、写入、缓冲不足丢弃）；活动/开始/结束/拒绝的流计数与记录数/上限。
+- 文本只含固定枚举或脱敏 token，不含真实地址、端口、主机名、路径、凭据、流量正文或原始系统错误；复制成功与失败都有明确提示，失败时不伪报成功。
+- macOS 临时签名版本升级 Helper 协议（例如启用「全部公网 IPv4」）后，须用新构建重新安装并在系统设置重新批准 Helper；继续使用旧 Helper 会显示固定的组件/协议类别错误。
+
+## 八、停止与恢复原状
 
 - 停止或关闭窗口时先取消会话；停止最多等待 5 秒，超时表示仍在清理，需继续观察，清理失败会提示核查路由且不宣称恢复。
 - 可在系统设置的「登录项与扩展」中撤销 Helper 批准；撤销后 TUN 不可用，本机代理不受影响。应用不代替用户修改系统设置。
-- 正常停止只释放本次创建的设备与路由，系统代理、DNS 与默认路由保持启动前状态。
-- 异常退出依赖平台设备生命周期回收 utun/Wintun 设备及其路由；应用不提供重新打开即恢复的入口或恢复操作，下次启动重新校验冲突。
+- 正常停止只释放本次创建的设备与路由；「全部公网 IPv4」不替换系统默认路由，停止后无需手工恢复；系统代理、DNS 配置与默认路由保持启动前状态。
+- 异常退出依赖平台设备生命周期回收 utun/Wintun 设备及其路由（包括「全部公网 IPv4」的前缀路由）；应用不提供重新打开即恢复的入口或恢复操作，下次启动重新校验冲突。
+- 失败或异常终止后，先复制诊断信息保留首因，再核对系统路由与设备状态；诊断不含真实地址与流量内容。
 - 本文不提供修改系统默认路由、系统代理或绕过签名校验的命令，也不指导配置免密提权。
 
-## 八、常见故障
+## 九、常见故障
 
 | 现象 | 含义与处理 |
 | --- | --- |
-| 客户端列表为空 | 客户端未指向 127.0.0.1 监听地址，或流尚未结束；配置代理后再试 |
+| 客户端列表为空 | 先区分范围：本机代理只接收显式指向 127.0.0.1 监听地址的客户端，不接管其他应用；TUN「单个 IPv4」只接入指定主机；「全部公网 IPv4」需本机确有发往公网 IPv4 的流量。在途连接显示为活动流，结束后才进入已结束记录 |
+| 抓包服务异常终止 | 会话显示失败或异常终止时，点击「复制诊断信息」保留首因阶段/错误码、清理状态与设备/包计数，再核对范围、路由与 Helper 状态；重启会话才更新诊断 |
+| 升级后 TUN 立即失败（macOS 临时签名） | 新构建的 Helper 协议（如「全部公网 IPv4」）与已安装旧 Helper 不一致时显示固定组件/协议类别错误；用新构建重新安装并在系统设置重新批准 |
 | 监听失败 | 127.0.0.1 端口被占用或无效；会话不启动，不自动结束其他进程 |
 | 权限拒绝或被撤销 | macOS 系统未批准或批准已撤销，或 Windows UAC 被取消；TUN 不可用，代理仍可用 |
 | Helper 显示未安装 | 在 TUN 区点击「安装 Helper」并发起系统批准后重试；未安装前 TUN 不可用，代理仍可用 |
@@ -77,14 +93,14 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 | Helper 显示旧系统 | macOS 12 只支持管理员预部署；未部署时 TUN 不可用，代理仍可用 |
 | Helper 显示不可用 | 探测失败，或当前平台没有该安装步骤（如 Windows 使用 UAC 原流程）；代理仍可用 |
 | 组件缺失或不兼容 | 签名团队、helper 路径、叶证书、Wintun 架构或签名校验失败；不要绕过校验 |
-| 路由或 Wintun 冲突 | macOS 目标不经 enN、已有主机路由或网关冲突时拒绝；存在 Wintun 冲突时可能拒绝；均保留原配置 |
+| 路由或 Wintun 冲突 | macOS 目标不经 enN、已有主机路由、网关或 /1 VPN 分流路由冲突时拒绝；存在 Wintun 冲突时可能拒绝；均保留原配置 |
 | 上游不可达或被拒绝 | 请求失败并记录错误类别，不会改走直连或其他出口 |
-| UDP 被阻断 | 代理出口的首版限制；改用 TUN 直连或接受标记 |
+| UDP 被阻断 | HTTP/SOCKS5 出口不承载 TUN 内 UDP；「全部公网 IPv4」下系统 DNS 解析器已从 TUN 绕出，其余 UDP 以固定阻断类别记录；需要 UDP 时改用直连 |
 | CONNECT 成功但业务失败 | 记录只有隧道结果；业务状态在目标侧核对 |
 
-## 九、能力边界
+## 十、能力边界
 
-- 首版不提供：全局接管、按应用分流、IPv6 TUN、HTTPS 解密、SOCKS5 UDP、上游认证。
+- 首版不提供：全局接管、按应用分流、IPv6 TUN、HTTPS 解密、SOCKS5 UDP、上游认证；「全部公网 IPv4」只覆盖 IPv4，不是全局接管，也不按应用分流。
 - 系统安装器可能请求管理员授权。GoRequest 不接收密码。临时签名无法证明发布者身份，来源不明时请取消安装。
 - 平台、架构与打包范围以 [README](../README.md) 和 [发布工作流](../.github/workflows/release.yml) 为准。
 
@@ -92,7 +108,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 
 # Capture Help (Draft)
 
-Status: draft design intent and usage notes, checked against the committed capture contracts and the helper target flow described here; still pending acceptance. The macOS 13+ helper install and approval flow has not been verified on device, and this is not a shipped, measured, or accepted feature.
+Status: draft design intent and usage notes, checked against the capture contracts committed at `ba9b2c6`; still pending acceptance. The macOS 13+ helper install and approval flow has not been verified on device. The All Public IPv4 TUN scope, live active-flow display, and Copy Diagnostics are GR58 additions; their acceptance status is tracked in the [capture acceptance matrix](gr53-acceptance.md) and does not imply they were measured or accepted.
 
 This page describes the capture entry in a GoRequest project window. Menu, field, and button names follow the actual build; unconfirmed controls are described by intent only. Read the sections in order before capturing.
 
@@ -100,7 +116,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 
 1. Switch to the Capture tab at the top left of the main window (next to Requests); the capture entry in the project menu remains. A capture session does not stop when switching tabs, and the running indicator is still visible back on Requests.
 2. Choose one access mode and one exit explicitly, then start; the app validates and freezes the configuration, and stopping before changing the exit is required.
-3. Two access modes: a local explicit HTTP proxy, or a TUN session limited to one IPv4 host chosen by the user. Three exits: direct, HTTP upstream proxy, and SOCKS5.
+3. Two access modes: a local explicit HTTP proxy, or a TUN session (IPv4 only) whose scope is either Single IPv4 (the default) or All Public IPv4. Three exits: direct, HTTP upstream proxy, and SOCKS5.
 4. The desktop app runs with normal user privileges; TUN authorization uses the fixed platform component, never elevate the whole desktop app:
    - On macOS 13+, reopen the complete app from `/Applications`. Opening TUN only checks status. Click Install Helper. For an Apple team build, follow the prompts in Login Items & Extensions. For a local build, macOS Installer opens a locally generated unsigned package. Approve it only if you trust its source. Close Installer and click Refresh Status.
    - macOS 12: only the existing administrator pre-deployment is supported; there is no install button.
@@ -111,51 +127,67 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 ## 2. Two access modes
 
 - Local explicit HTTP proxy: listens only on 127.0.0.1, ports 1–65535; clients must point at that address; the app does not change system proxy settings.
+- Proxy mode shows no other apps' traffic by default: the app neither takes over the system proxy nor installs a global interceptor, so only clients explicitly configured for 127.0.0.1:<port> appear. To observe public IPv4 requests from multiple local apps, use the TUN All Public IPv4 scope.
 - Plain HTTP and HTTP CONNECT are supported; the listen address and port apply to this session only and are released on stop.
-- Single-target TUN: one IPv4 unicast host chosen by the user; loopback, link-local, 0/8, 240/4 and local addresses are rejected; the scope is shown before start.
+- TUN Single IPv4 (default): one IPv4 unicast host chosen by the user; loopback, link-local, 0/8, 240/4 and local addresses are rejected; the scope is shown before start.
+- TUN All Public IPv4 (explicit opt-in): disjoint public IPv4 prefixes steer the host's public unicast IPv4 traffic into the TUN session while the system 0.0.0.0/0 default route is preserved. Loopback, LAN, CGNAT, link-local, multicast/reserved addresses, the LAN gateway, and upstream proxy addresses stay out of capture; macOS also excludes local public subnets on host interfaces. This scope covers IPv4 only: no IPv6 and no per-app split. An existing /1 VPN split route, or a prefix install or verification conflict, causes refusal and keeps the user's configuration.
 - On macOS 13+, team-signed builds require a shared Apple team. Local builds require hardened runtime for both components. Installer binds their code hashes and the requesting user to a separate service. macOS 12 requires administrator pre-deployment. On Windows the desktop and helper must share one trusted leaf certificate, and wintun.dll must be the official signed DLL for the same architecture with UAC consent.
-- The target must already have a route through the original network interface (enN on macOS); existing host-route or gateway conflicts cause refusal and keep the user's configuration; an existing Wintun conflict is detected by the implementation and may also refuse. User configuration is never overwritten or taken over. Capture's own traffic and exit traffic stay out of the session.
+- The target must already have a route through the original network interface (enN on macOS); Single IPv4 refuses host-route or gateway conflicts, and All Public IPv4 additionally requires an original default route through a physical interface with no conflicting /1 split route. An existing Wintun conflict is detected by the implementation and may also refuse. User configuration is never overwritten or taken over. Capture's own traffic and exit traffic stay out of the session.
 
 ## 3. Three exits
 
-- Direct: connect from the local network without an upstream; TUN UDP is supported only with this exit.
+- Direct: connect from the local network without an upstream; TUN UDP is supported only with this exit, including under All Public IPv4.
 - Both HTTP and SOCKS5 upstreams are unauthenticated host:port; HTTP upstream carries plain HTTP and CONNECT, SOCKS5 carries TCP, and neither carries UDP.
+- All Public IPv4 with HTTP/SOCKS5: the app excludes the host's configured public IPv4 system DNS resolvers (up to four) from the TUN prefixes, so system IPv4 DNS resolution keeps using the original interface instead of being broken by UDP/53 blocking inside the TUN. Other UDP entering the TUN (including DNS to addresses outside the bypass list) is not forwarded and is recorded as the fixed UDP-blocked category.
 - If the selected exit is unreachable or refuses, the request fails with a fixed error category; it never silently switches to direct or another exit.
 
 ## 4. Scope and system state
 
-- Capture affects only the selected access mode and exit; system proxy, DNS, and the default route stay as the user set them.
+- Capture affects only the selected access mode, scope, and exit; system proxy, DNS configuration, and the default route stay as the user set them.
 - Helper installation and approval affect only whether the TUN service is usable; they do not change system proxy, DNS, or the default route, and refusing or revoking approval never elevates the app.
-- TUN captures only the specified host; stop or window close releases only devices and routes created by this session. Cleanup failure shows a fixed error and asks for a route check without claiming restoration.
-- Existing host-route, gateway, or address conflicts cause an abort; an existing Wintun conflict is detected by the implementation and may also refuse; on macOS a target not routed through enN is refused as well. User configuration is never overwritten or taken over.
+- The TUN scope follows the selection: Single IPv4 captures only the specified host; All Public IPv4 captures public unicast IPv4 while excluding loopback, link-local, LAN, CGNAT, multicast/reserved addresses, the LAN gateway, upstream, and system-DNS bypass addresses (macOS also excludes local public subnets on host interfaces).
+- All Public IPv4 uses more-specific public prefixes; it never replaces or deletes the system 0.0.0.0/0 default route. Stop releases only the utun/Wintun device, temporary addresses, and prefix routes created by this session; cleanup failure shows a fixed error and asks for a route check without claiming restoration.
+- Existing host-route, gateway, or address conflicts cause an abort; an existing /1 VPN split route or prefix verification conflict is refused as well; an existing Wintun conflict is detected by the implementation and may also refuse; on macOS a target not routed through enN is refused as well. User configuration is never overwritten or taken over.
 
 ## 5. Explicit configuration and freezing
 
-- The access mode and exit are frozen before start and do not change while running; stop the old session before changing an exit.
-- The upstream address must differ from the listen address; in proxy mode it must not resolve to the listen port through a domain or loopback alias; TUN upstream must be an IPv4 literal different from the target.
+- The access mode, TUN scope, and exit are frozen before start and do not change while running; stop the old session before changing any of them.
+- Switching the TUN scope never starts a session implicitly: All Public IPv4 does not use the target input, while Single IPv4 still validates the target.
+- The upstream address must differ from the listen address; in proxy mode it must not resolve to the listen port through a domain or loopback alias; TUN upstream must be an IPv4 literal and is always excluded from the TUN scope, and under Single IPv4 it must also differ from the target.
 - Upstreams accept only host:port, never URLs, userinfo, zone identifiers, or trailing dots; the first release provides no upstream authentication.
 
 ## 6. Records, privacy, and status
 
-- The list records ended flows and refused attempts, keeping the latest 512 in completion order; the active flow count is tracked separately, with at most 128 active flows per session and excess requests marked busy.
-- Targets are recorded only as host:port (up to 128 ASCII bytes); URLs, paths, query values, headers, bodies, and credentials are not saved; records stay bounded in memory.
+- The results area shows active flows first: in-flight connections carry an Active status and refresh their live duration and both byte counts, newest first. On finish they join the ended records, which keep the latest 512 in completion order (including refused attempts). At most 128 active flows per session; excess requests are marked busy.
+- The filter applies to both active flows and ended records; with active flows but no ended records, the "no records" empty state is not shown.
+- Targets are recorded only as host:port (up to 128 ASCII bytes); URLs, paths, query values, headers, bodies, and credentials are not saved; both active and ended data stay bounded in memory.
 - HTTP records include the response status code; CONNECT records only the tunnel result (success or a fixed error category) and carries no business status code; TUN TCP/UDP records carry the result and byte counts, also with no business status code.
 - HTTPS keeps tunnel metadata only: no root CA is installed and bodies are not decrypted; check business results on the target side.
-- Errors use fixed localized categories (permission, conflict, component, service, cleanup, timeout, and so on) and never expose raw process or system text; clearing leaves no recoverable copy.
+- Errors use fixed localized categories (permission, conflict, component, service, cleanup, timeout, and so on) and never expose raw process or system text; clearing leaves no recoverable copy, and active flows are not retained after stop or window close.
 
-## 7. Stopping and restoring
+## 7. Diagnostics
+
+- The Capture page provides Copy Diagnostics: whether the session is not started, running, stopped, or failed, one action copies the last session's fixed redacted diagnostics. Failure, stop, clearing records, or switching mode/exit does not erase that report; only the next actual session start or a new synchronous validation failure replaces it.
+- The text is a fixed key=value list: platform, architecture, OS version, and Go version; mode/scope/exit; whether target and upstream are configured (booleans only); helper state and fixed error code; session state and stage; relative timings for open, running, first error, stop request, and done, plus whether stop timed out; primary stage, error code, and detail; independent cleanup state and detail; device kind, MTU, open state, health checks/retries, last health, last error stage, packet counters (read, non-IPv4, filtered, written, no-buffer drops); flow counts (active, started, finished, rejected) and record count/cap.
+- The text contains fixed enum tokens or sanitized tokens only: no real addresses, ports, hostnames, paths, credentials, traffic payloads, or raw system errors. Success and failure both produce explicit feedback; failure is never reported as success.
+- For temporary-signature macOS builds, upgrading the helper protocol (for example enabling All Public IPv4) requires reinstalling and re-approving the Helper with the new build; an older installed Helper produces a fixed component/protocol category error.
+
+## 8. Stopping and restoring
 
 - Stop or window close cancels the session first; Stop waits up to 5 seconds, and a timeout means cleanup is still pending, so keep observing. Cleanup failure asks for a route check and does not claim restoration.
 - Helper approval can be revoked in System Settings > Login Items & Extensions; after revocation TUN is unavailable and the local proxy is unaffected. The app does not change system settings on the user's behalf.
-- A normal stop releases only devices and routes created by this session; system proxy, DNS, and the default route stay at their pre-start state.
-- An abnormal exit relies on the platform device lifecycle to reclaim the utun/Wintun device and its routes; the app provides no reopen-based recovery entry or restore action, and the next start revalidates conflicts.
+- A normal stop releases only devices and routes created by this session; All Public IPv4 never replaces the system default route, so no manual restore is needed; system proxy, DNS configuration, and the default route stay at their pre-start state.
+- An abnormal exit relies on the platform device lifecycle to reclaim the utun/Wintun device and its routes (including All Public IPv4 prefix routes); the app provides no reopen-based recovery entry or restore action, and the next start revalidates conflicts.
+- After a failure or abnormal termination, copy the diagnostics first to keep the primary cause, then check routes and device status; the report contains no real addresses or traffic content.
 - This page gives no commands to change the system default route or proxy or to bypass signature verification, and gives no instructions for configuring passwordless privilege escalation.
 
-## 8. Common failures
+## 9. Common failures
 
 | Symptom | Meaning and handling |
 | --- | --- |
-| Empty client list | The client does not point at the 127.0.0.1 listen address, or the flow has not ended; configure the proxy and retry |
+| Empty client list | First check the scope: the local proxy accepts only clients explicitly pointed at the 127.0.0.1 listen address and never takes over other apps; TUN Single IPv4 captures only the specified host; All Public IPv4 needs real public IPv4 traffic from the host. In-flight connections show as active flows and enter ended records only after they finish |
+| Capture service terminated unexpectedly | When the session shows failed or terminated, click Copy Diagnostics to keep the primary stage/error, cleanup state, and device/packet counters, then check the scope, routes, and helper status; restarting the session replaces the report |
+| TUN fails right after an upgrade (macOS local build) | A new build's helper protocol (for example All Public IPv4) does not match an older installed Helper and shows a fixed component/protocol category error; reinstall with the new build and re-approve the Helper in System Settings |
 | Listen failure | The 127.0.0.1 port is occupied or invalid; the session does not start and never kills other processes |
 | Permission denied or revoked | macOS approval is missing or was revoked, or Windows UAC was cancelled; TUN is unavailable and the proxy stays usable |
 | Helper shows not installed | Click Install Helper in the TUN area and complete system approval, then retry; TUN stays unavailable until installed and the proxy stays usable |
@@ -167,13 +199,13 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 | Helper shows legacy | macOS 12 supports administrator pre-deployment only; TUN is unavailable until deployed and the proxy stays usable |
 | Helper shows unavailable | Detection failed, or this platform has no install step (Windows keeps its UAC flow); the proxy stays usable |
 | Missing or incompatible component | Team, helper path, leaf certificate, Wintun architecture, or signature verification failed; do not bypass verification |
-| Route or Wintun conflict | The macOS target not using enN, a host route or gateway conflict is refused; a Wintun conflict may also be refused; the original configuration is kept |
+| Route or Wintun conflict | The macOS target not using enN, a host route, gateway, or /1 VPN split-route conflict is refused; a Wintun conflict may also be refused; the original configuration is kept |
 | Upstream unreachable or refusing | The request fails with an error category and never falls back to direct or another exit |
-| UDP blocked | First-release limit of proxy exits; use TUN with direct or accept the mark |
+| UDP blocked | HTTP/SOCKS5 exits do not carry UDP inside TUN; under All Public IPv4 the system DNS resolvers are bypassed out of TUN and other UDP is recorded as the fixed blocked category; use Direct when UDP is required |
 | CONNECT succeeded, business failed | The record holds only the tunnel result; check business status on the target side |
 
-## 9. Limits
+## 10. Limits
 
-- Not in the first release: global takeover, per-app split, IPv6 TUN, HTTPS decryption, SOCKS5 UDP, and upstream authentication.
+- Not in the first release: global takeover, per-app split, IPv6 TUN, HTTPS decryption, SOCKS5 UDP, and upstream authentication. All Public IPv4 still covers IPv4 only and is neither a global takeover nor a per-app interceptor.
 - Installer may request administrator authorization. GoRequest never receives the password. Ad-hoc signing cannot establish publisher identity. Cancel installation if you cannot verify the source.
 - Platforms, architectures, and packages follow [README](../README.md) and the [release workflow](../.github/workflows/release.yml).
