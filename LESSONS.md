@@ -345,3 +345,9 @@
 - 修复 commit：无，查询脚本未进仓库。改为读取工具原始返回值，随后取得 Wintun 与 IP Helper 的文本资料。
 - Done right: 对类型未固定的查询先检查返回值，再按实际结构提取文本，区分脚本报错与来源不可用。未取得正文时继续核对可访问的上游资料。
 - Seen 1× (2026-12-12).
+
+**调用 `uikit.ActionCursor` 时必须先设置 `.Disabled(...)`，不能先设光标再禁用。**
+- 2026-12-12 GR53-U 静态审查发现，`internal/desktop/capture_ui.go` 初稿对开始/停止/清空按钮写成 `uikit.ActionCursor(btn).Disabled(...)`；而 `internal/desktop/uikit/action_cursor.go` 在调用当下读取 `e.IsDisabled()` 且 MyGo v0.7.4 不会清除禁用控件的显式光标，导致禁用按钮仍显示手型光标，编译与 vet 均不会报错。
+- 修复 commit：无独立提交，已在 GR53-U 首次提交前改为先 `.Disabled(...)` 再传给 `uikit.ActionCursor(...)`。
+- Done right: 对可能禁用的按钮始终写成 `uikit.ActionCursor(ui.Button(c, label).Disabled(cond))`（或 `uikit.PrimaryButton(...).Disabled(cond)`），先写禁用态再应用光标；修改前核对 `internal/desktop/uikit/action_cursor.go` 契约，按本轮构建级要求仅作编译检查，未执行 UI 测试。
+- Seen 1× (2026-12-12).

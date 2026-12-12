@@ -129,6 +129,10 @@ type App struct {
 	// inView suppresses redundant win.Update wakeups while View is running.
 	feedbackPending *feedbackToast
 	inView          bool
+
+	// capture holds this project window's independent GR53 capture workspace
+	// state and active session handle (never persisted or shared across windows).
+	capture *gr53CaptureController
 }
 
 // wire connects the project window's lifecycle to the manager and the close
@@ -147,6 +151,7 @@ func (a *App) wire() {
 	})
 	a.win.OnClosed(func() {
 		a.stopAutoSaveTicker()
+		a.gr53CaptureOnWindowClosed()
 		a.mgr.onWorkspaceClosed(a)
 	})
 	// Only a real native window owns a UI queue that can drive the timer; the
@@ -236,6 +241,7 @@ func (a *App) View(c *ui.Context) {
 	a.RunnerModals(c, t)
 	a.MockModals(c, t)
 	a.PerformanceModals(c, t)
+	a.GR53CaptureModals(c, t)
 	a.IdentityManagementModals(c, t)
 	if a.git != nil {
 		a.git.modals(c, t)
@@ -500,7 +506,11 @@ func (a *App) finishStreamSend(
 // ignored and no callback touches a dead window. Live WebSocket sessions are
 // terminated here too: no socket outlives its window.
 func (a *App) cancelAllRequests() {
-	if a == nil || a.ps == nil {
+	if a == nil {
+		return
+	}
+	a.gr53CaptureOnWindowClosed()
+	if a.ps == nil {
 		return
 	}
 	for _, tab := range a.ps.tabs {

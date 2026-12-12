@@ -90,6 +90,7 @@ func (a *App) buildProjectMenu(c *ui.Context, mm *ui.Menu, ps *projectState) {
 	a.BuildRunnerProjectMenuItems(mm)
 	a.BuildMockProjectMenuItems(mm)
 	a.BuildPerformanceProjectMenuItems(mm)
+	a.GR53BuildCaptureProjectMenuItems(mm)
 	mm.Separator()
 	a.BuildIdentityManagementMenuItems(mm, tab)
 	mm.Separator()

@@ -1,0 +1,461 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+
+	"gorequest/internal/capture"
+)
+
+// gr53CaptureMessages holds every user-visible string for the GR53 capture
+// workspace in one interface language. All errors are mapped from fixed
+// capture/context sentinel errors so raw OS, helper, or network diagnostics are
+// never displayed.
+type gr53CaptureMessages struct {
+	MenuLabel string
+	Title     string
+	Subtitle  string
+
+	// Actions
+	Start       string
+	Stop        string
+	Clear       string
+	Close       string
+	CopyAddr    string
+	ClearFilter string
+
+	// States
+	StateIdle     string
+	StateStarting string
+	StateRunning  string
+	StateStopping string
+	StateStopped  string
+	StateFailed   string
+
+	// Configuration fields
+	ModeLabel             string
+	ModeProxy             string
+	ModeTUN               string
+	ListenPortLabel       string
+	ListenPortPlaceholder string
+	ListenLoopbackPrefix  string
+	TargetIPv4Label       string
+	TargetIPv4Placeholder string
+	ExitLabel             string
+	ExitDirect            string
+	ExitHTTPProxy         string
+	ExitSOCKS5            string
+	UpstreamLabel         string
+	UpstreamProxyHolder   string
+	UpstreamTUNHolder     string
+	ConfigFrozenHint      string
+
+	// Active address / target summary
+	ListenAddrActiveFmt string
+	ListenAddrIdle      string
+	TUNTargetActiveFmt  string
+	TUNTargetUnset      string
+
+	// Scope, permissions & boundary notices
+	ScopeTitle             string
+	ScopeCommonNotice      string
+	ScopeProxyNotice       string
+	ScopeTUNNotice         string
+	ScopeHTTPSNotice       string
+	ScopeUpstreamNotice    string
+	ScopeTUNUDPProxyNotice string
+	StopTimeoutNotice      string
+	CleanupFailedNotice    string
+
+	// Results section
+	ResultsTitle       string
+	FilterPlaceholder  string
+	ActiveFlowsFmt     string
+	RecordsSummaryFmt  string
+	FilteredSummaryFmt string
+	RenderCapFmt       string
+	NoRecords          string
+	NoMatchingRecords  string
+	ResultOK           string
+	ResultHTTPFmt      string
+	ResultHTTPWithErr  string
+	TimeUnknown        string
+	TargetEmpty        string
+	UpPrefix           string
+	DownPrefix         string
+	ExitTagPrefix      string
+
+	// Fixed sentinel error localizations (never raw err.Error())
+	ErrMode              string
+	ErrListen            string
+	ErrTarget            string
+	ErrExit              string
+	ErrUpstream          string
+	ErrLoop              string
+	ErrProxyUnavailable  string
+	ErrStackUnavailable  string
+	ErrDeviceUnavailable string
+	ErrPermission        string
+	ErrConflict          string
+	ErrComponent         string
+	ErrCleanup           string
+	ErrService           string
+	ErrStopTimeout       string
+	ErrBusy              string
+	ErrUDPBlocked        string
+	ErrDial              string
+	ErrTransfer          string
+	ErrCanceled          string
+	ErrDeadlineExceeded  string
+	ErrUnknown           string
+
+	// Compact result-row error tags
+	RowErrTarget   string
+	RowErrLoop     string
+	RowErrBusy     string
+	RowErrUDPBlock string
+	RowErrDial     string
+	RowErrTransfer string
+	RowErrCanceled string
+	RowErrTimeout  string
+	RowErrUnknown  string
+}
+
+var gr53CaptureMessagesEn = gr53CaptureMessages{
+	MenuLabel: "Traffic Capture…",
+	Title:     "Traffic Capture",
+	Subtitle:  "Explicit loopback HTTP/CONNECT proxy or single-IPv4 TUN with explicit egress.",
+
+	Start:       "Start",
+	Stop:        "Stop",
+	Clear:       "Clear",
+	Close:       "Close",
+	CopyAddr:    "Copy Address",
+	ClearFilter: "Reset",
+
+	StateIdle:     "Idle",
+	StateStarting: "Starting…",
+	StateRunning:  "Running",
+	StateStopping: "Stopping…",
+	StateStopped:  "Stopped",
+	StateFailed:   "Failed",
+
+	ModeLabel:             "Capture Mode",
+	ModeProxy:             "Local Proxy",
+	ModeTUN:               "TUN (IPv4)",
+	ListenPortLabel:       "Listen Port (1–65535)",
+	ListenPortPlaceholder: "8080",
+	ListenLoopbackPrefix:  "127.0.0.1:",
+	TargetIPv4Label:       "Target IPv4 (single host)",
+	TargetIPv4Placeholder: "192.0.2.10",
+	ExitLabel:             "Egress",
+	ExitDirect:            "Direct",
+	ExitHTTPProxy:         "HTTP Proxy",
+	ExitSOCKS5:            "SOCKS5",
+	UpstreamLabel:         "Upstream Proxy (host:port)",
+	UpstreamProxyHolder:   "127.0.0.1:3128",
+	UpstreamTUNHolder:     "192.0.2.2:1080",
+	ConfigFrozenHint:      "Configuration is locked while active. Stop the session to change mode or egress.",
+
+	ListenAddrActiveFmt: "Listening on %s",
+	ListenAddrIdle:      "Not listening (binds 127.0.0.1:<port> only while Running).",
+	TUNTargetActiveFmt:  "Scoped single IPv4 target: %s",
+	TUNTargetUnset:      "Enter a single unicast IPv4 target before starting TUN.",
+
+	ScopeTitle:             "Scope & Permissions",
+	ScopeCommonNotice:      "System proxy, DNS, and default route stay unchanged. The desktop GUI runs without administrator privileges and never installs a root CA or collects credentials.",
+	ScopeProxyNotice:       "Local proxy listens on 127.0.0.1 only. Configure target clients explicitly to use the active listening address.",
+	ScopeTUNNotice:         "TUN routes only the single target IPv4 address. UDP is supported on Direct egress only. Starting TUN may trigger a system authorization prompt for the isolated helper.",
+	ScopeHTTPSNotice:       "HTTPS CONNECT tunnels record metadata only — no HTTPS decryption, no root certificate, and no request or response body.",
+	ScopeUpstreamNotice:    "When HTTP Proxy or SOCKS5 egress is selected, upstream failures return an error and never fall back to Direct.",
+	ScopeTUNUDPProxyNotice: "UDP requires Direct egress: under HTTP Proxy or SOCKS5 egress, TUN UDP packets to the target are explicitly blocked and logged.",
+	StopTimeoutNotice:      "Cleanup is still pending after 5 s. Keep waiting while the session exits; do not assume routes are restored yet.",
+	CleanupFailedNotice:    "Capture cleanup failed. System routes or device state may not be fully restored — inspect your host routing table manually.",
+
+	ResultsTitle:       "Captured Traffic",
+	FilterPlaceholder:  "Filter by target host or port…",
+	ActiveFlowsFmt:     "Active flows: %d",
+	RecordsSummaryFmt:  "Records: %d / %d",
+	FilteredSummaryFmt: "Matched: %d",
+	RenderCapFmt:       "Showing newest %d of %d matching records (memory cap %d). Filter by target to narrow.",
+	NoRecords:          "No traffic records yet. Records stay in memory only and are not persisted.",
+	NoMatchingRecords:  "No records match the current target filter.",
+	ResultOK:           "OK",
+	ResultHTTPFmt:      "HTTP %d",
+	ResultHTTPWithErr:  "HTTP %d · %s",
+	TimeUnknown:        "—",
+	TargetEmpty:        "(rejected target)",
+	UpPrefix:           "↑",
+	DownPrefix:         "↓",
+	ExitTagPrefix:      "Exit: ",
+
+	ErrMode:              "Invalid capture mode.",
+	ErrListen:            "Invalid local proxy port. Enter an integer from 1 to 65535 without leading zeros.",
+	ErrTarget:            "Invalid target IPv4. Enter a single global or private unicast IPv4 address (loopback, link-local, 0/8, and 240/4 are rejected).",
+	ErrExit:              "Invalid egress selection.",
+	ErrUpstream:          "Invalid upstream proxy address. Use host:port without URL scheme, userinfo, zone, or trailing dot (TUN requires an IPv4 literal).",
+	ErrLoop:              "Blocked capture loop: upstream cannot point back to the local proxy listener or the TUN target IPv4.",
+	ErrProxyUnavailable:  "Local proxy capture backend is not available in this build or failed to bind.",
+	ErrStackUnavailable:  "TUN user-space network stack is not available in this build or failed to start.",
+	ErrDeviceUnavailable: "TUN device backend is not available on this platform or failed to open.",
+	ErrPermission:        "System authorization was denied or insufficient permissions to start TUN capture.",
+	ErrConflict:          "Route or local address conflict detected; existing system configuration was preserved.",
+	ErrComponent:         "Required platform capture component is missing or incompatible.",
+	ErrCleanup:           "Cleanup failed while stopping capture. Inspect system routes manually before retrying.",
+	ErrService:           "Capture service terminated unexpectedly.",
+	ErrStopTimeout:       "Capture cleanup is still in progress after 5 s; continuing to watch session exit.",
+	ErrBusy:              "Active flow limit reached (max 128 concurrent flows).",
+	ErrUDPBlocked:        "UDP traffic blocked: UDP is supported on Direct egress only.",
+	ErrDial:              "Outbound or upstream connection failed (no fallback to Direct).",
+	ErrTransfer:          "Traffic transfer failed.",
+	ErrCanceled:          "Capture operation was canceled.",
+	ErrDeadlineExceeded:  "Capture operation timed out.",
+	ErrUnknown:           "Capture operation failed.",
+
+	RowErrTarget:   "Invalid target",
+	RowErrLoop:     "Loop blocked",
+	RowErrBusy:     "Flow limit",
+	RowErrUDPBlock: "UDP blocked",
+	RowErrDial:     "Dial failed",
+	RowErrTransfer: "Transfer failed",
+	RowErrCanceled: "Canceled",
+	RowErrTimeout:  "Timed out",
+	RowErrUnknown:  "Error",
+}
+
+var gr53CaptureMessagesZh = gr53CaptureMessages{
+	MenuLabel: "抓包与出口…",
+	Title:     "抓包与出口",
+	Subtitle:  "本机显式 HTTP/CONNECT 代理或单目标 IPv4 TUN 会话，显式指定出口。",
+
+	Start:       "开始",
+	Stop:        "停止",
+	Clear:       "清空",
+	Close:       "关闭",
+	CopyAddr:    "复制地址",
+	ClearFilter: "重置",
+
+	StateIdle:     "未启动",
+	StateStarting: "启动中…",
+	StateRunning:  "运行中",
+	StateStopping: "停止中…",
+	StateStopped:  "已停止",
+	StateFailed:   "失败",
+
+	ModeLabel:             "接入模式",
+	ModeProxy:             "本机代理",
+	ModeTUN:               "TUN (IPv4)",
+	ListenPortLabel:       "监听端口 (1–65535)",
+	ListenPortPlaceholder: "8080",
+	ListenLoopbackPrefix:  "127.0.0.1:",
+	TargetIPv4Label:       "目标 IPv4（单个主机）",
+	TargetIPv4Placeholder: "192.0.2.10",
+	ExitLabel:             "出口方式",
+	ExitDirect:            "直连",
+	ExitHTTPProxy:         "HTTP 代理",
+	ExitSOCKS5:            "SOCKS5",
+	UpstreamLabel:         "上游代理地址 (host:port)",
+	UpstreamProxyHolder:   "127.0.0.1:3128",
+	UpstreamTUNHolder:     "192.0.2.2:1080",
+	ConfigFrozenHint:      "会话活动期间已冻结配置，请先显式停止后再切换模式或出口。",
+
+	ListenAddrActiveFmt: "实际监听地址：%s",
+	ListenAddrIdle:      "未监听（仅运行中绑定 127.0.0.1:<端口>）。",
+	TUNTargetActiveFmt:  "当前单个 IPv4 目标：%s",
+	TUNTargetUnset:      "启动 TUN 前请填写单个单播 IPv4 目标地址。",
+
+	ScopeTitle:             "作用范围与权限说明",
+	ScopeCommonNotice:      "系统代理、DNS 与默认路由保持原样；桌面端以普通权限运行，不安装系统根证书，也不采集凭据。",
+	ScopeProxyNotice:       "代理模式仅监听本机 127.0.0.1，请将目标客户端显式指向当前实际监听地址。",
+	ScopeTUNNotice:         "TUN 模式仅接管指定的单个 IPv4 目标；UDP 仅支持直连出口；启动时可能触发系统授权弹窗（隔离权限组件），GUI 本身保持普通权限。",
+	ScopeHTTPSNotice:       "HTTPS 隧道（CONNECT）仅记录连接元数据，不解密 HTTPS，不包含请求或响应正文。",
+	ScopeUpstreamNotice:    "选择 HTTP 代理或 SOCKS5 出口时，指定上游不可用将直接失败，禁止静默降级为直连。",
+	ScopeTUNUDPProxyNotice: "当前 TUN 模式使用代理出口：UDP 仅支持直连，发往目标的 UDP 流量将被显式阻断并记录。",
+	StopTimeoutNotice:      "停止清理已超过 5 秒仍在进行中，将继续等待会话退出；尚未确认路由已恢复。",
+	CleanupFailedNotice:    "停止清理失败：系统路由或虚拟网卡状态可能未完全恢复，请手动核查本机路由表，切勿视为已恢复。",
+
+	ResultsTitle:       "抓包记录",
+	FilterPlaceholder:  "按目标主机或端口过滤…",
+	ActiveFlowsFmt:     "活动流：%d",
+	RecordsSummaryFmt:  "记录：%d / %d",
+	FilteredSummaryFmt: "匹配：%d",
+	RenderCapFmt:       "仅渲染最新 %d / %d 条匹配记录（内存上限 %d），可按目标过滤缩小范围。",
+	NoRecords:          "暂无抓包记录。记录仅驻内存，不写入项目或本地文件。",
+	NoMatchingRecords:  "没有匹配当前目标过滤条件的记录。",
+	ResultOK:           "成功",
+	ResultHTTPFmt:      "HTTP %d",
+	ResultHTTPWithErr:  "HTTP %d · %s",
+	TimeUnknown:        "—",
+	TargetEmpty:        "（已拒绝目标）",
+	UpPrefix:           "↑",
+	DownPrefix:         "↓",
+	ExitTagPrefix:      "出口：",
+
+	ErrMode:              "无效的抓包模式。",
+	ErrListen:            "无效的本机监听端口：请填写 1–65535 的十进制整数（不含前导零）。",
+	ErrTarget:            "无效的目标 IPv4：仅接受单个公网或私网单播 IPv4 地址（拒绝回环、链路本地、0/8 与 240/4 等）。",
+	ErrExit:              "无效的出口配置。",
+	ErrUpstream:          "无效的上游代理地址：请使用无认证的 host:port，不含协议前缀、用户信息、区域标识或尾点（TUN 模式仅接受 IPv4 字面量）。",
+	ErrLoop:              "已阻断抓包回环：上游地址不能指向本机代理监听端口或 TUN 目标 IPv4。",
+	ErrProxyUnavailable:  "本机代理后端当前构建不可用或监听启动失败。",
+	ErrStackUnavailable:  "TUN 用户态协议栈当前构建不可用或启动失败。",
+	ErrDeviceUnavailable: "TUN 设备后端当前平台不可用或打开失败。",
+	ErrPermission:        "系统授权被拒绝或权限不足，无法启动 TUN 抓包。",
+	ErrConflict:          "检测到路由或本机地址冲突，已保留原有系统配置并中止。",
+	ErrComponent:         "缺少必需的平台抓包组件或组件版本不兼容。",
+	ErrCleanup:           "停止抓包时清理失败，请手动核查本机路由后再重试。",
+	ErrService:           "抓包服务异常终止。",
+	ErrStopTimeout:       "停止清理超过 5 秒仍在进行中，将继续观察会话退出。",
+	ErrBusy:              "已达到并发流上限（最多 128 个活动流）。",
+	ErrUDPBlocked:        "UDP 已阻断：UDP 仅支持直连出口。",
+	ErrDial:              "出站或上游连接失败（不会降级为直连）。",
+	ErrTransfer:          "数据传输失败。",
+	ErrCanceled:          "抓包操作已取消。",
+	ErrDeadlineExceeded:  "抓包操作超时。",
+	ErrUnknown:           "抓包操作失败。",
+
+	RowErrTarget:   "目标无效",
+	RowErrLoop:     "回环阻断",
+	RowErrBusy:     "流数上限",
+	RowErrUDPBlock: "UDP 阻断",
+	RowErrDial:     "连接失败",
+	RowErrTransfer: "传输失败",
+	RowErrCanceled: "已取消",
+	RowErrTimeout:  "已超时",
+	RowErrUnknown:  "失败",
+}
+
+func (a *App) gr53CaptureMsg() *gr53CaptureMessages {
+	if a != nil && a.mgr != nil && a.mgr.cfg != nil && parseLanguage(string(a.mgr.cfg.language())) == langEnglish {
+		return &gr53CaptureMessagesEn
+	}
+	return &gr53CaptureMessagesZh
+}
+
+func gr53CaptureStateLabel(m *gr53CaptureMessages, st capture.State) string {
+	switch st {
+	case capture.Starting:
+		return m.StateStarting
+	case capture.Running:
+		return m.StateRunning
+	case capture.Stopping:
+		return m.StateStopping
+	case capture.Stopped:
+		return m.StateStopped
+	case capture.Failed:
+		return m.StateFailed
+	default:
+		return m.StateIdle
+	}
+}
+
+func gr53CaptureExitLabel(m *gr53CaptureMessages, exit capture.Exit) string {
+	switch exit {
+	case capture.Direct:
+		return m.ExitDirect
+	case capture.HTTPProxy:
+		return m.ExitHTTPProxy
+	case capture.SOCKS5:
+		return m.ExitSOCKS5
+	default:
+		return string(exit)
+	}
+}
+
+func gr53CaptureProtocolLabel(proto capture.Protocol) string {
+	switch proto {
+	case capture.HTTP:
+		return "HTTP"
+	case capture.CONNECT:
+		return "CONNECT"
+	case capture.TCP:
+		return "TCP"
+	case capture.UDP:
+		return "UDP"
+	default:
+		return "—"
+	}
+}
+
+// gr53CaptureErrorText maps fixed capture/context sentinel errors to localized
+// strings. It never returns raw err.Error() so underlying diagnostics cannot
+// leak to the UI.
+func gr53CaptureErrorText(m *gr53CaptureMessages, err error) string {
+	if err == nil {
+		return ""
+	}
+	switch {
+	case errors.Is(err, capture.ErrMode):
+		return m.ErrMode
+	case errors.Is(err, capture.ErrListen):
+		return m.ErrListen
+	case errors.Is(err, capture.ErrTarget):
+		return m.ErrTarget
+	case errors.Is(err, capture.ErrExit):
+		return m.ErrExit
+	case errors.Is(err, capture.ErrUpstream):
+		return m.ErrUpstream
+	case errors.Is(err, capture.ErrLoop):
+		return m.ErrLoop
+	case errors.Is(err, capture.ErrProxyUnavailable):
+		return m.ErrProxyUnavailable
+	case errors.Is(err, capture.ErrStackUnavailable):
+		return m.ErrStackUnavailable
+	case errors.Is(err, capture.ErrDeviceUnavailable):
+		return m.ErrDeviceUnavailable
+	case errors.Is(err, capture.ErrPermission):
+		return m.ErrPermission
+	case errors.Is(err, capture.ErrConflict):
+		return m.ErrConflict
+	case errors.Is(err, capture.ErrComponent):
+		return m.ErrComponent
+	case errors.Is(err, capture.ErrCleanup):
+		return m.ErrCleanup
+	case errors.Is(err, capture.ErrService):
+		return m.ErrService
+	case errors.Is(err, capture.ErrStopTimeout):
+		return m.ErrStopTimeout
+	case errors.Is(err, capture.ErrBusy):
+		return m.ErrBusy
+	case errors.Is(err, capture.ErrUDPBlocked):
+		return m.ErrUDPBlocked
+	case errors.Is(err, capture.ErrDial):
+		return m.ErrDial
+	case errors.Is(err, capture.ErrTransfer):
+		return m.ErrTransfer
+	case errors.Is(err, context.Canceled):
+		return m.ErrCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return m.ErrDeadlineExceeded
+	default:
+		return m.ErrUnknown
+	}
+}
+
+// gr53CaptureRowErrorLabel maps fixed per-flow record errors to compact
+// localized badges. Never displays raw underlying error text.
+func gr53CaptureRowErrorLabel(m *gr53CaptureMessages, err error) string {
+	if err == nil {
+		return ""
+	}
+	switch {
+	case errors.Is(err, capture.ErrTarget):
+		return m.RowErrTarget
+	case errors.Is(err, capture.ErrLoop):
+		return m.RowErrLoop
+	case errors.Is(err, capture.ErrBusy):
+		return m.RowErrBusy
+	case errors.Is(err, capture.ErrUDPBlocked):
+		return m.RowErrUDPBlock
+	case errors.Is(err, capture.ErrDial):
+		return m.RowErrDial
+	case errors.Is(err, capture.ErrTransfer):
+		return m.RowErrTransfer
+	case errors.Is(err, context.Canceled):
+		return m.RowErrCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return m.RowErrTimeout
+	default:
+		return m.RowErrUnknown
+	}
+}
