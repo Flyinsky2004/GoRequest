@@ -38,7 +38,7 @@
 
 ## 3. Worktree 分组与完成清单
 
-- [ ] **GR53 抓包与出口。** 本地代理与 TUN，直连或指定上游；实际平台验证分开记录。
+- [ ] **GR53 抓包与出口。** 本地代理与 TUN，直连或指定上游；实际平台验证分开记录。macOS 部分结果见 [GR54](task-results/gr54/README.md)。
 
 分支统一建议 `cc/<任务ID>-<slug>`，路径建议仓库同级 `GoRequest-<任务ID>`。**这些是待创建的建议名称**；若同级目录无写权限，创建时按实际权限流程处理。一个 CC 同时只领一张卡，任务过大可在自己的 worktree 内拆连续提交，不另开相互覆盖的副本。
 
@@ -132,7 +132,9 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR53 | 主会话编排 | 主工作区 / main | 已合并并清理，实机待验 | 产品基线 `1f1489c` | 见 §53，分卡独立验收 |
+| GR54-M | Codex | 主工作区 / main | 代理通过，受信 TUN 待验 | `32ce127` | macOS arm64 打包、启动、代理与 TUN 边界，见 §54 |
+| GR54-C | Claude Code | `../.worktrees/gr54-check` / `claude/gr54-check` | 已完成只读核验 | 基线 `ea324df` | Herdr t1n1，macOS helper、TestMac、doccheck 通过，未创建 utun |
+| GR53 | 主会话编排 | 主工作区 / main | 已合并并清理，macOS 部分实测 | 产品基线 `1f1489c` | 见 §53，分卡独立验收 |
 | GR53-K | Codex | `../.worktrees/gr53-k` / `codex/gr53-k` | 已合并并清理 | `741f95d` / `f13e7e6` | Herdr t1mq 已关闭，构建级通过，测试未跑 |
 | GR53-D | Claude Code | `../.worktrees/gr53-d` / `claude/gr53-d` | 已合并并清理 | `02bab6e` / `ae3009d` | Herdr t1mr 已关闭，构建级通过，测试未跑 |
 | GR53-M | Codex | `../.worktrees/gr53-m` / `codex/gr53-m` | 已合并并清理 | `deac083` / `84224ba` | Herdr t1ms 已关闭，构建级通过，测试未跑 |
@@ -1656,3 +1658,11 @@ D 初稿 `efe9d90` 按实际平台限制、记录口径与异常退出语义修�
 最终在 main 上对 macOS、Windows 的 amd64 和 arm64 各执行 CGO_ENABLED=0 的 build、vet 和测试包仅编译，均退出 0。三份脚本通过 sh -n、bash -n，发布工作流 YAML 可解析。**构建级通过，测试未跑**。未安装驱动、改动系统网络、打包或进行实机验收。§53.4 的受信部署限制仍然适用，§3 功能验收保持未勾选。
 
 已关闭本轮专用 Herdr space、8 个 tab 和终端，移除 8 个已合并分支及其 worktree，复查仅有主工作区。原型独立保留，不随功能分支交付。未推送。
+
+## 54. GR54 macOS 实机验证（2026-12-12）
+
+从 `ea324df` 开始，GR54-C 由 Herdr 中的 Claude Code 以默认模型独立执行 8 项只读检查，均通过。在专用工作区仅生成 result.txt，无代码提交或待合并内容。本轮复用 §53 的代理权限设置，待确认清理项为 claude/gr54-check、对应 worktree、Herdr t1n1 和专用 space。
+
+GR54-M 由主会话负责运行窗口、打包、网络验证和修复。首轮暴露的逐跳响应头、CONNECT 半关闭、写端重复关闭和窗口测试竞态问题见 `32ce127` 与 LESSONS.md。macOS 提示按预授权机制修订。全量测试、静态检查、抓包专项竞态及两个架构下的 TLS 重复检查通过。
+
+[验收记录与窗口快照](task-results/gr54/README.md)对应[矩阵](gr53-acceptance.md)。Apple Silicon 原生代理、三出口、活动隧道关窗与临时签名副本 TUN 拒绝已验证。Intel 仅 Rosetta 验证。受信 TUN、Intel 实机与 Windows 实机仍待验，§3 保留未勾选。

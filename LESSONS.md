@@ -387,3 +387,27 @@
 - 修复 commit：本卡后续文档提交（哈希见 result.txt）。
 - Done right: 写跨卡文档前先 `git show` 对应提交的契约与实现，按字段、错误值和信任前置逐项对照；公共 ad-hoc 或未签名包明确只保证代理入口，不提供绕过校验或免密提权指导；没有证据的能力保留“待验”。
 - Seen 1× (2026-12-12).
+
+**代理需要保留对端声明的逐跳响应头名单，才能完整过滤。**
+- 2026-12-12 GR54 实跑 `TestProxyHTTPThreeExits` 时三种出口均泄漏测试头 X-Resp-Hop。`f13e7e6` 的单流 Transport 和 `e2eb7e4` 的模拟上游强制关闭连接，Go 测试服务会用 close 覆盖 Connection 字段中的逐跳名单，导致过滤器失去依据。
+- 修复 commit：`32ce127`。单流由 Finish 关闭连接，模拟上游显式释放空闲连接，保留原过滤断言。
+- Done right: 测试自定义逐跳字段时逐段核对实际收到的 Connection 值。在直连、HTTP 上游、SOCKS5 三条路径上都执行请求与响应过滤测试。
+- Seen 1× (2026-12-12).
+
+**CONNECT 接管连接后要保留半关闭语义，区分数据传输错误和重复关闭。**
+- 2026-12-12 GR54 实跑 `TestProxyConnectThreeExitsAndBufferedBytes`，`e2eb7e4` 在 Hijack 后继续用请求上下文，客户端写端 EOF 可让 HTTP 服务器取消该上下文并截断回包。新增 TLS 测试在 Rosetta 下另复现 `f13e7e6` 的 Relay 双向复制均成功却报错，跟踪到转发 FIN 时 CloseWrite 返回 ENOTCONN。
+- 修复 commit：`32ce127`。已接管的隧道使用代理生命周期，只有复制成功后 CloseWrite 返回 ENOTCONN 才视为已关闭。保留读取失败、连接重置及其他写入错误。
+- Done right: 用真实 TLS、半关闭后回包、窗口关闭和 `TestRelayDisconnectAfterEOF` 分别覆盖。按阶段记录错误，不能用 HTTPS 业务响应成功推断隧道收尾成功。HTTP 只统计正文，检查双向非零字节要发送带正文的请求。
+- Seen 1× (2026-12-12).
+
+**模拟窗口的断言也必须与异步快照刷新同步。**
+- 2026-12-12 GR54 用 -race 发现 `93cf434` 的 `TestGR53CaptureRecordsFilterCapClearNarrowAndThemes` 在 w.do 退出后读取记录数，与 applySnapshotOnUI 写快照并发。启动中断言也有相同访问模式。
+- 修复 commit：`32ce127`。在同一 w.do 内完成操作和即时状态断言。
+- Done right: 测试按真实窗口线程约束访问控制器，异步观察用同步信号，针对抓包窗口连续跑 -race。
+- Seen 1× (2026-12-12).
+
+**权限说明须与当前平台真正支持的授权流程一致。**
+- 2026-12-12 GR54 的 macOS 原生窗口仍使用 `93cf434` 的通用授权弹窗提示。用户询问密码与设置入口，核对 `84224ba` 后确认 macOS 后端需要预授权，临时签名包在授权前就会失败。
+- 修复 commit：`32ce127` 更新 macOS 中英文前置条件、组件与权限错误提示。首次安装和系统授权引导仍未实现。
+- Done right: 分开验证组件不受信、授权被拒和已受信成功三种状态。只有确实注册了可审批服务时才引导用户前往对应设置。
+- Seen 1× (2026-12-12).

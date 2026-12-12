@@ -11,6 +11,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 1. 在项目窗口打开抓包面板，显式选择一种接入方式和一种出口，再开始；应用校验并冻结配置，更换出口前必须先停止。
 2. 两类接入方式：本机显式 HTTP 代理；仅针对一个用户指定 IPv4 主机的 TUN 会话。三类出口：直连、HTTP 上游代理、SOCKS5。
 3. 桌面应用以普通用户权限运行；TUN 授权由固定平台组件完成（macOS 预授权固定 helper，Windows UAC），不要把整个桌面应用提升为管理员。
+   macOS 版不会弹出密码框，也没有可在系统设置中开启的 GoRequest 授权项。若无法验证助手，请切换到本机代理，或联系管理员部署受信版本。
 4. 当前公开发行包（macOS ad-hoc 签名、Windows 未签名）不满足 TUN 信任条件，只能使用代理入口；TUN 需要受信部署。构建级检查不代表实机验证。
 
 ## 二、两类接入方式
@@ -86,6 +87,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 1. Open the capture panel in a project window, choose one access mode and one exit explicitly, then start; the app validates and freezes the configuration, and stopping before changing the exit is required.
 2. Two access modes: a local explicit HTTP proxy, or a TUN session limited to one IPv4 host chosen by the user. Three exits: direct, HTTP upstream proxy, and SOCKS5.
 3. The desktop app runs with normal user privileges; TUN authorization uses the fixed platform component (a pre-authorized helper on macOS, UAC on Windows). Never elevate the whole desktop app.
+   This macOS version has no password prompt or GoRequest approval switch in System Settings. If verification fails, switch to Local Proxy or contact an administrator for a trusted installation.
 4. Current public packages (ad-hoc signed on macOS, unsigned on Windows) do not meet the TUN trust conditions and support only the proxy entry; TUN needs a trusted deployment. Build-level checks are not on-device verification.
 
 ## 2. Two access modes
