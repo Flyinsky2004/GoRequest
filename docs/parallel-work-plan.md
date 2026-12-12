@@ -133,7 +133,9 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR58 | agy | 主工作区 / `main` | 已领取 | 代码基线 `0be3763` | 单人接手诊断复制、异常终止与本机抓包范围，见 §58 |
+| GR58 | agy（主会话编排） | 主工作区 / `main` | 代码与文档已集成，实机待验 | `ff35dad`、`ba9b2c6`、`f8fc063`、`a6e2420`、`a8566e6` | 见 §58；单测、竞态、四目标构建与 `doccheck` 通过；未替换已装 App 或实机验证 |
+| GR58-U | Claude Code | `../.worktrees/gr58-u` / `claude/gr58-u` | 已合并并清理 | `f8fc063`、`a6e2420` / `a6e2420` | Herdr `t1nd` 已关闭；合并前 YOLO 构建级通过，合入后 `desktop` 竞态定向测试通过 |
+| GR58-D | Claude Code | `../.worktrees/gr58-d` / `claude/gr58-d` | 已合并并清理 | `1949305` / `a8566e6` | Herdr `t1nf` 已关闭；合并前 YOLO 构建级通过，合入后 `doccheck` 通过 |
 | GR57 | Codex | 主工作区 / `main` | 已修复 Helper 激活，稳定性待查 | `18b5164` | macOS arm64 实机收发与回收见 §57 |
 | GR56 | Codex | 主工作区 / `main` | 已集成，实机部分验证见 §57 | `fd826a8`、`4a53dfc`、`61acd5e` | 直接提交到主线，验证范围见 §56 |
 | GR55-K | Claude Code | `../.worktrees/gr55-k` / `claude/gr55-k` | 已合并并清理 | `6455859` / `9c8388d` | 公共接口及双语帮助，Herdr t1n3，构建级通过 |
@@ -1717,3 +1719,30 @@ K、R、B 的共同基线为 `3399f63`。K 提交 `6455859` 后，U 与 M 从该
 ## 58. TUN 诊断、异常终止与本机流量覆盖（2026-12-13）
 
 用户在 GR57 后再次反馈异常终止，要求给抓包页增加复制诊断信息功能，并希望看到来自本机各应用的日常网络请求。由一个 agy 会话接手主工作区，负责抓包界面、后端与必要的平台适配、测试、文档。首先保留故障现场并给出脱敏复制入口，区分会话中断和单目标范围限制，再处理多目标覆盖。上一轮已安装的修复版保持原样。未经用户重新授权不替换 Helper 或改变实机网络。交付时按 §6 更新，分别记录构建、自动化和实机证据。
+
+### 58.1 主线后端实现与稳定性加固
+
+从 `ea49271` 直接在主工作区 `main` 完成两笔后端与协议提交：
+
+- `ff35dad`（诊断模型、活动流与 macOS `utun` 稳定性加固）：新增固定脱敏 `Diagnostics` 模型与 `key=value` 格式化（含平台/OS/Go 版本、模式/范围/出口、目标与上游是否配置布尔、Helper 状态与固定错误码、会话阶段、相对耗时、只写一次的首因与独立清理状态、设备状态和包/流计数，不含真实地址、路径、凭据、流量内容或原始系统错误）；保留 `Session` 首因不被 `svc.Close()`/`device.Close()`/`ErrCleanup` 覆盖；为活动流增加实时双向字节进度（`Snapshot.ActiveFlows`、`Record.Active`）；在 macOS `utun` 层修正 3 处代码层缺陷——用 `SyscallConn`/`unix.Read` 替代 `os.File.Read`（避免 `ZeroReadIsEOF` 误判）、将 `utun` 写端瞬时 `ENOBUFS` 计入 `WriteDropsNoBufs` 丢包而非击杀会话、对健康检查中的瞬时 `ENOMEM`/`ENOBUFS` 增加 3 次短退避重试，并在监控/拨号取消或关闭设备前先落盘首因；同步补齐 Windows `winDevice` 诊断字段与 `LESSONS.md` 内部签名回归教训。
+- `ba9b2c6`（显式可选「全部公网 IPv4」TUN 范围与防回环）：新增纯标准库 `internal/tunroute`，通过无冲突公网前缀分流覆盖公网单播 IPv4（全部前缀 `>= /1`、永不替换或删除原 `0.0.0.0/0` 默认路由、全部前缀仅绑定到 `utun`/`Wintun` 随设备销毁自动回收、排除回环/局域网/CGNAT/链路本地/组播保留/网关/上游及 macOS 本机接口公网子网、拒绝已有 `/1` VPN 分流冲突）；默认仍保持 `ScopeSingleIPv4`，新增显式可选 `ScopeAllPublicIPv4`；在全部公网 IPv4 + HTTP/SOCKS5 代理出口下自动从前缀中排除最多 4 个本机公网 IPv4 系统 DNS 解析器，避免 UDP/53 阻断导致域名解析失效，其余进入 TUN 的非 DNS UDP 仍显式阻断并记录，绝不静默降级直连；macOS 新增 `GRM2` 协议与 `IP_BOUND_IF` 上游出站绑定，Windows 新增 21 字节协议、`GetAdaptersAddresses` DNS 探测与 `IP_UNICAST_IF` 上游出站绑定。
+
+### 58.2 并行派工、集成与清理
+
+按用户确认（`/orchestrator` YOLO 预设：默认模型、构建级验收、`--dangerously-skip-permissions`；全部公网 IPv4 显式可选且代理出口自动绕过系统 DNS），基于共同基线 `ba9b2c6` 派生两路同级 worktree 并行交付：
+
+- **GR58-U**（`claude/gr58-u` / `../.worktrees/gr58-u`，Herdr 终端 `t1nd`）：在 `internal/desktop/capture_{controller,ui,i18n,test}.go` 实现抓包页「复制诊断信息」按钮及失败/停止/清空/切模式后保留与成功/失败反馈、记录区顶部实时活动流展示与过滤、TUN「单个 IPv4 / 全部公网 IPv4」两段切换及冻结。合并前独立构建级验收（`gofmt`、`go build`、`go vet`、测试仅编译、`windows/amd64` 交叉编译、`git diff --check`）通过；首轮静态审查发现的 3 处缺陷（在途活动流误显 `OK/成功`、停止中/超时及同步校验失败诊断同步遗漏、英文文案 `"this Mac's"` 未平台中性）已打回并在 `a6e2420` 修正复验通过。
+- **GR58-D**（`claude/gr58-d` / `../.worktrees/gr58-d`，Herdr 终端 `t1nf`）：对照 `ba9b2c6` 源码同步更新 [gr53-help.md](gr53-help.md)（中英文一至十 / 1–10 一一对应）、[gr53-acceptance.md](gr53-acceptance.md)（新增 8 节 `D-01`–`D-02` 与 `M-01`–`M-05`，全部保持「待验」且维持 9 列）并在 `LESSONS.md` 追加 `rg -rn` 误用复盘，提交 `1949305`。合并前独立核对标题编号、表格列数、相对链接、`git diff --check` 与 `doccheck` 编译通过。
+
+获用户「合并 清理」确认后，依次将 `claude/gr58-u` 快进合入 `main`（`f8fc063`、`a6e2420`），并将 `claude/gr58-d` 变基快进合入 `main`（`a8566e6`），`LESSONS.md` 无冲突保留。随后精确关闭本轮派生专用 Herdr 空间 `spb5bd33e20a97f2f81dfbc0413afccfe2`（终端 `t1nd`、`t1nf`，并 `hc rm` 清除结束记录；保留当前会话 `t1nc` 及其他全部终端），清理两路未跟踪 `SPEC.md`/`result.txt` 后以不带 `--force` 的 `git worktree remove` 和 `git branch -d` 移除两路 worktree 与临时分支；复查仅剩主工作区与 `main` 分支，未 push。
+
+### 58.3 验证证据与实机边界
+
+- 合并前两路并行任务按 YOLO 预设完成**构建级验收（测试未跑）**。
+- 合并至 `main`（`a8566e6`）后独立执行并全部退出 0：
+  - `go test -race -count=1 ./internal/doccheck ./internal/tunroute ./cmd/gorequest-tun-mac`
+  - `go test -race -count=1 ./internal/capture`
+  - `go test -race -count=1 -run 'TestGR5[358]' ./internal/desktop`
+  - `go build -p 2 ./...`、`go vet -p 2 ./...`
+  - `CGO_ENABLED=0` 四目标（`darwin/arm64`、`darwin/amd64`、`windows/amd64`、`windows/arm64`）`go build -p 2 ./...`
+- **未验证边界**：本轮未修改、重签或替换 `/Applications/GoRequest-GR57.app` 或 `/Applications/GoRequest.app`，未提权、未安装或重载 Helper、未改动系统代理或路由、未采集真实网络流量。GR57 实测中两次约 15 毫秒卸载 `utun` 的实机首因尚未在真实设备上复现证实；后续若在 macOS 实机启用新诊断复制排查或 `GRM2`（全部公网 IPv4），需由用户确认后重新构建并重新授权安装 Helper。[GR58 验收条目](gr53-acceptance.md#8-gr58-诊断活动流与全部公网-ipv4) 全部保持「待验」，§3 总清单保持未勾选。
