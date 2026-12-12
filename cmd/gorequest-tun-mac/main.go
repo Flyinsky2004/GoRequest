@@ -1,12 +1,11 @@
 //go:build darwin
 
-// Command gorequest-tun-mac performs one authorized setup. No listener,
-// configurable device name, packet handling or persistent state.
+// Command gorequest-tun-mac performs one authorized setup per connection
+// via launchd or the pre-provisioned one-shot entry point.
 package main
 
 import (
 	"context"
-	"io"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -29,7 +28,14 @@ const (
 func main() { os.Exit(run()) }
 
 func run() int {
-	if len(os.Args) != 1 || os.Geteuid() != 0 || os.Getuid() != 0 {
+	if os.Geteuid() != 0 || os.Getuid() != 0 {
+		return denied
+	}
+	if len(os.Args) == 2 && filepath.Base(os.Args[0]) == "gorequest-tun-mac" &&
+		os.Args[1] == "--daemon" && os.Getppid() == 1 {
+		return runDaemon()
+	}
+	if len(os.Args) != 1 {
 		return denied
 	}
 	// sudo supplies the invoking uid. An inherited stream socketpair
@@ -52,12 +58,11 @@ func run() int {
 	if unix.SetNonblock(control, true) != nil {
 		return unavailable
 	}
-	var req [9]byte
-	n, err := io.ReadFull(os.Stdin, req[:])
-	if err != io.ErrUnexpectedEOF || n != 8 {
+	var req [8]byte
+	if !readRequest(time.Time{}, control, req[:]) {
 		return incompatible
 	}
-	target, ok := parseTarget(req[:n])
+	target, ok := parseTarget(req[:])
 	if !ok {
 		return conflict
 	}
@@ -68,23 +73,33 @@ func run() int {
 	if live, ok := desktopPeer(control, uint32(uid)); !ok || live != caller {
 		return denied
 	}
+	return transferTunnel(control, target, func() bool {
+		live, ok := desktopPeer(control, uint32(uid))
+		return ok && live == caller
+	})
+}
+
+func transferTunnel(control int, target [4]byte, authorized func() bool) int {
 	original, source, ok := originalRoute(target)
 	if !ok {
 		return conflict
+	}
+	if !authorized() {
+		return denied
 	}
 	fd, result := openTunnel(target, original, source)
 	if result != 0 {
 		return result
 	}
 	defer unix.Close(fd)
-	if live, ok := desktopPeer(control, uint32(uid)); !ok || live != caller {
+	if !authorized() {
 		return denied
 	}
 
 	// Only the desktop retains the utun socket. If either process dies
 	// during handoff the remaining or queued reference is closed by XNU.
 	reply := append([]byte{1, byte(original >> 8), byte(original)}, source[:]...)
-	n, err = unix.SendmsgN(control, reply, unix.UnixRights(fd), nil, 0)
+	n, err := unix.SendmsgN(control, reply, unix.UnixRights(fd), nil, unix.MSG_NOSIGNAL)
 	if err != nil || n != len(reply) {
 		return unavailable
 	}
@@ -144,19 +159,20 @@ func signedDesktop(pid int) bool {
 	defer cancel()
 	// Only the system verifier, never a client-selected program or path.
 	// codesign treats a decimal operand as a live process for verification.
-	verifier := func(args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, "/usr/bin/codesign", args...)
-		cmd.Dir = "/"
-		cmd.Env = []string{"LANG=C", "PATH=/usr/bin:/bin"}
-		return cmd
-	}
-	info, err := verifier("--display", "--verbose=4", self).CombinedOutput()
+	info, err := verifier(ctx, "--display", "--verbose=4", self).CombinedOutput()
 	team := signingTeam(string(info))
 	if err != nil || team == "" {
 		return false
 	}
 	req := `=anchor apple generic and identifier "local.gorequest.desktop" and certificate leaf[subject.OU] = "` + team + `"`
-	return verifier("--verify", "--strict", "-R", req, strconv.Itoa(pid)).Run() == nil
+	return verifier(ctx, "--verify", "--strict", "-R", req, strconv.Itoa(pid)).Run() == nil
+}
+
+func verifier(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/usr/bin/codesign", args...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"LANG=C", "PATH=/usr/bin:/bin"}
+	return cmd
 }
 
 func parseTarget(req []byte) ([4]byte, bool) {

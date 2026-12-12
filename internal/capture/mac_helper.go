@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -75,6 +76,21 @@ func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
 	if os.Getuid() == 0 || os.Geteuid() != os.Getuid() {
 		return -1, macExit{}, ErrPermission
 	}
+	endpoint, err := macDaemonEndpoint()
+	if err != nil {
+		return -1, macExit{}, err
+	}
+	if endpoint != nil {
+		fd, route, err := macAuthorizeDaemon(ctx, target, endpoint)
+		if ctx.Err() != nil {
+			if fd >= 0 {
+				unix.Close(fd)
+			}
+			return -1, macExit{}, ctx.Err()
+		}
+		return fd, route, err
+	}
+	// Only a missing endpoint permits the pre-provisioned sudo path.
 	exe, err := os.Executable()
 	path := macHelperPath(exe)
 	if err != nil || !macProtected(path) {
@@ -148,32 +164,66 @@ func macSocketPair() ([2]int, error) {
 	return pair, nil
 }
 
-// The one-shot process has exited. No blocking recv or fork window while
-// installing CLOEXEC on the single new descriptor.
+// The one-shot process has exited and the entire reply must be queued.
 func macReceive(control int) (int, macExit, error) {
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
 	var reply [8]byte
-	oob := make([]byte, unix.CmsgSpace(4))
-	n, size, flags, _, err := unix.Recvmsg(control, reply[:], oob, unix.MSG_DONTWAIT)
+	n, fd, err := macRecvPart(control, reply[:])
 	if err != nil {
 		return -1, macExit{}, ErrComponent
 	}
-	msgs, err := unix.ParseSocketControlMessage(oob[:size])
-	if err != nil || len(msgs) != 1 || len(msgs[0].Data) != 4 {
+	return macDecodeReply(reply[:n], fd)
+}
+
+// Never leave an installed descriptor exposed to fork, including on
+// truncation or protocol errors. Collect all rights before checking count.
+func macRecvPart(control int, dst []byte) (int, int, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	var oob [65536]byte
+	n, size, flags, _, err := unix.Recvmsg(control, dst, oob[:], unix.MSG_DONTWAIT)
+	if err != nil && size == 0 {
+		return 0, -1, err
+	}
+	if size == 0 && flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) == 0 {
+		return n, -1, nil
+	}
+	var fds []int
+	msgs, parseErr := unix.ParseSocketControlMessage(oob[:size])
+	valid := err == nil && parseErr == nil && flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) == 0
+	for _, msg := range msgs {
+		// ParseUnixRights assumes an integral number of native int32s.
+		if tail := len(msg.Data) % 4; tail != 0 {
+			valid = false
+			msg.Data = msg.Data[:len(msg.Data)-tail]
+		}
+		rights, _ := unix.ParseUnixRights(&msg)
+		fds = append(fds, rights...)
+	}
+	if valid && len(msgs) == 1 && len(fds) == 1 && size == unix.CmsgSpace(4) {
+		if _, err := unix.FcntlInt(uintptr(fds[0]), unix.F_SETFD, unix.FD_CLOEXEC); err == nil {
+			return n, fds[0], nil
+		}
+	}
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	return 0, -1, ErrComponent
+}
+
+func macDecodeReply(reply []byte, fd int) (int, macExit, error) {
+	if fd < 0 {
+		if len(reply) == 1 && reply[0] >= 70 && reply[0] <= 73 {
+			return -1, macExit{}, macHelperError(int(reply[0]))
+		}
 		return -1, macExit{}, ErrComponent
 	}
-	fds, err := unix.ParseUnixRights(&msgs[0])
-	if err != nil || len(fds) != 1 {
-		return -1, macExit{}, ErrComponent
-	}
-	fd := fds[0]
-	index := int(binary.BigEndian.Uint16(reply[1:3]))
-	_, err = unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC)
-	if err != nil || flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 || n != 7 ||
-		reply[0] != 1 || index == 0 || unix.SetNonblock(fd, true) != nil {
+	// Check the kernel capability before changing shared file status flags.
+	name, err := unix.GetsockoptString(fd, 2, 2) // SYSPROTO_CONTROL, UTUN_OPT_IFNAME
+	if len(reply) != 7 || reply[0] != 1 || binary.BigEndian.Uint16(reply[1:3]) == 0 ||
+		err != nil || !strings.HasPrefix(name, "utun") || unix.SetNonblock(fd, true) != nil {
 		unix.Close(fd)
 		return -1, macExit{}, ErrComponent
 	}
+	index := int(binary.BigEndian.Uint16(reply[1:3]))
 	return fd, macExit{index, [4]byte(reply[3:7])}, nil
 }
