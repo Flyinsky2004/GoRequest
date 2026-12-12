@@ -30,6 +30,9 @@ type gr53CaptureMessages struct {
 	HelperUntrusted     string
 	HelperMisplaced     string
 	HelperMissing       string
+	HelperLocalInstall  string
+	HelperLocalPending  string
+	HelperLocalInactive string
 	HelperNotRegistered string
 	HelperNeedsApproval string
 	HelperEnabled       string
@@ -160,15 +163,18 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	RefreshHelper:       "Refresh Status",
 	OpenSettings:        "Open System Settings",
 	HelperChecking:      "Checking Helper status…",
-	HelperInstalling:    "Registering the Helper with macOS…",
+	HelperInstalling:    "Preparing Helper installation…",
 	HelperOpening:       "Opening System Settings…",
 	HelperLegacy:        "On macOS 12, an administrator must deploy and preauthorize the signed Helper. In-app installation requires macOS 13 or later.",
-	HelperUntrusted:     "This signature is not trusted. Ad hoc builds cannot install the Helper. Use a trusted, signed build or switch to Local Proxy.",
+	HelperUntrusted:     "Could not verify this build. Install a complete, current version from a trusted source or use Local Proxy.",
 	HelperMisplaced:     "Move the complete app to the Applications folder, then reopen it.",
 	HelperMissing:       "Helper components are missing. Reinstall the complete signed app or use Local Proxy.",
+	HelperLocalInstall:  "Local build. Install Helper opens an unsigned package in macOS Installer. Only approve a trusted build. The system service is tied to this account and build. Reinstall after updates.",
+	HelperLocalInactive: "Helper is installed but unavailable. Check background permissions, then refresh or reinstall.",
+	HelperLocalPending:  "Finish or cancel in macOS Installer, close it, then refresh here. Approval may also be needed in Login Items.",
 	HelperNotRegistered: "The Helper is not installed. Choose Install Helper, then approve it if macOS asks.",
 	HelperNeedsApproval: "The Helper is registered and awaits your approval.",
-	HelperEnabled:       "macOS has approved the Helper. Check the session status to see whether TUN is running.",
+	HelperEnabled:       "The Helper is installed and enabled. Check the session status to see whether TUN is running.",
 	HelperUnavailable:   "Helper status unavailable. Refresh to retry or use Local Proxy.",
 	HelperSteps:         "In System Settings → General → Login Items & Extensions, allow GoRequest to run in the background. Return here and refresh the status.",
 	HelperFailed:        "The Helper action failed. Check permissions and refresh the status.",
@@ -289,15 +295,18 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	RefreshHelper:       "刷新状态",
 	OpenSettings:        "打开系统设置",
 	HelperChecking:      "正在检查 Helper 状态…",
-	HelperInstalling:    "正在向 macOS 注册 Helper…",
+	HelperInstalling:    "正在准备安装 Helper…",
 	HelperOpening:       "正在打开系统设置…",
 	HelperLegacy:        "macOS 12 需要管理员预先部署并授权签名 Helper。应用内安装需要 macOS 13 或更高版本。",
-	HelperUntrusted:     "签名不受信任，临时签名版无法安装 Helper。请使用受信签名版，或切换到本机代理。",
+	HelperUntrusted:     "无法验证此版本。请从可信来源安装最新版完整应用，或切换到本机代理。",
 	HelperMisplaced:     "请将完整应用移至“应用程序”文件夹后重新打开。",
 	HelperMissing:       "缺少 Helper 组件。请重新安装完整签名版，或切换到本机代理。",
+	HelperLocalInstall:  "临时签名版。点击「安装 Helper」会在 macOS 安装器中打开未签名的安装包。仅在信任来源时授权安装系统服务。授权绑定当前账户和版本，更新后需重新安装。",
+	HelperLocalInactive: "Helper 已安装，服务尚未就绪。请检查后台运行权限，刷新状态或重新安装。",
+	HelperLocalPending:  "请在 macOS 安装器中完成或取消安装，关闭安装器后刷新状态。如系统提示，请在登录项中允许后台运行。",
 	HelperNotRegistered: "尚未安装。点击“安装 Helper”，如系统要求审批，请按提示操作。",
 	HelperNeedsApproval: "Helper 已注册，等待你在系统设置中批准。",
-	HelperEnabled:       "系统已批准 Helper。TUN 是否已启动请查看会话状态。",
+	HelperEnabled:       "Helper 已安装并启用。TUN 是否已启动请查看会话状态。",
 	HelperUnavailable:   "暂时无法确认 Helper 状态。请刷新重试，或切换到本机代理。",
 	HelperSteps:         "前往“系统设置 → 通用 → 登录项与扩展”，在“允许在后台运行”中启用 GoRequest。返回此处后点击“刷新状态”。",
 	HelperFailed:        "Helper 操作失败，请检查权限后刷新状态。",

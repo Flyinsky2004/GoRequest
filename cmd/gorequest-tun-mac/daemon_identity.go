@@ -11,6 +11,8 @@ import (
 
 	"github.com/ebitengine/purego"
 	"golang.org/x/sys/unix"
+
+	"gorequest/internal/maclocal"
 )
 
 // Keep the privileged binary independent of the desktop's packet stack.
@@ -108,7 +110,9 @@ func daemonPeer(fd int) (daemonCaller, bool) {
 	}
 	c.desktop = unix.ByteSliceToString(buf[:])
 	c.helper, err = os.Executable()
-	if err != nil || !sameApp(c.desktop, c.helper) {
+	local := c.helper == maclocal.Executable && strings.HasPrefix(c.desktop, "/Applications/") &&
+		strings.HasSuffix(filepath.Dir(c.desktop), ".app/Contents/MacOS")
+	if err != nil || (!local && !sameApp(c.desktop, c.helper)) {
 		return zero, false
 	}
 	again, err := unix.GetsockoptInt(fd, unix.SOL_LOCAL, unix.LOCAL_PEERPID)
@@ -120,6 +124,11 @@ func (c daemonCaller) signed(ctx context.Context) bool {
 		if real, err := filepath.EvalSymlinks(name); err != nil || real != name {
 			return false
 		}
+	}
+	if c.helper == maclocal.Executable {
+		p, ok := maclocal.Installed()
+		app := filepath.Dir(filepath.Dir(filepath.Dir(c.desktop)))
+		return ok && p.UID == c.uid && p.Verify(ctx, c.pid, app, os.Getpid(), c.helper)
 	}
 	info, err := verifier(ctx, "--display", "--verbose=4", c.helper).CombinedOutput()
 	team := signingTeam(string(info))

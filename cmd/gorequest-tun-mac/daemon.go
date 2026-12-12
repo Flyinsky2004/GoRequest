@@ -12,6 +12,8 @@ import (
 
 	"github.com/ebitengine/purego"
 	"golang.org/x/sys/unix"
+
+	"gorequest/internal/maclocal"
 )
 
 const daemonSocket = "/var/run/local.gorequest.desktop.tun-mac.sock"
@@ -52,13 +54,21 @@ func activatedListener() int {
 }
 
 func validListener(fd int) bool {
+	path := daemonSocket
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	if exe == maclocal.Executable {
+		path = maclocal.Socket
+	}
 	sa, err := unix.Getsockname(fd)
 	addr, ok := sa.(*unix.SockaddrUnix)
-	if err != nil || !ok || addr.Name != daemonSocket {
+	if err != nil || !ok || addr.Name != path {
 		return false
 	}
 	var st unix.Stat_t
-	if unix.Lstat(daemonSocket, &st) != nil || st.Uid != 0 || st.Mode != unix.S_IFSOCK|0666 || st.Nlink != 1 {
+	if unix.Lstat(path, &st) != nil || st.Uid != 0 || st.Mode != unix.S_IFSOCK|0666 || st.Nlink != 1 {
 		return false
 	}
 	typ, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE)

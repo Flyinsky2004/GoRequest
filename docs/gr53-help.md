@@ -12,18 +12,18 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 2. 显式选择一种接入方式和一种出口，再开始；应用校验并冻结配置，更换出口前必须先停止。
 3. 两类接入方式：本机显式 HTTP 代理；仅针对一个用户指定 IPv4 主机的 TUN 会话。三类出口：直连、HTTP 上游代理、SOCKS5。
 4. 桌面应用以普通用户权限运行；TUN 授权由固定平台组件完成，不要把整个桌面应用提升为管理员：
-   - macOS 13+：在 TUN 区显式点击「安装 Helper」，再在系统设置的「登录项与扩展」中批准；应用不要求管理员密码，进入抓包页也不会自动弹出权限框。
+   - macOS 13+ 请先把完整 App 放进 `/Applications` 并重新打开。进入 TUN 页面只检查状态。点击「安装 Helper」后，Apple 团队签名版按提示在「登录项与扩展」中批准。临时签名版会在系统安装器中打开本机生成的未签名安装包，仅在信任来源时向系统授权。关闭安装器后点击「刷新状态」。
    - macOS 12：仅支持原有的管理员预部署方式，没有安装按钮。
    - Windows：沿用原签名组件与 UAC 同意流程，没有 Helper 安装步骤。
 5. TUN 区会区分未安装、待批准、已批准、签名不符、旧系统与不可用；已批准只表示系统允许使用该服务，不表示网卡已经启动。
-6. 当前公开发行包（macOS ad-hoc 签名、Windows 未签名）不满足 TUN 信任条件，TUN 区会显示签名不符并说明原因，只能使用代理入口；只有位于 /Applications 的完整受信 App 才能安装并请求批准。构建级检查不代表实机验证。
+6. 临时签名版安装的系统服务只接受安装时的用户及对应的桌面和 Helper。更新或切换用户后需重新安装。系统拒绝安装时保留代理入口。Windows 未签名包仍只能使用代理。
 
 ## 二、两类接入方式
 
 - 本机显式 HTTP 代理：只监听 127.0.0.1 的 1–65535 端口，客户端须显式指向该地址；应用不修改系统代理。
 - 支持普通 HTTP 与 HTTP CONNECT；监听地址和端口只在本次会话有效，停止后释放。
 - 单目标 TUN 会话：只接入一个用户指定的 IPv4 单播主机，拒绝回环、链路本地、0/8、240/4 及本机地址；开始前显示范围。
-- TUN 需要受信部署：macOS 13+ 使用 /Applications 完整 App 内随附的 Helper（桌面标识 local.gorequest.desktop，Helper 与 LaunchDaemon 标识 local.gorequest.desktop.tun-mac），桌面与 Helper 须同一 Apple 团队签名，由用户显式安装并在系统设置批准后按需启动；macOS 12 沿用管理员预部署的固定 helper。Windows 桌面与 helper 须同一受信叶证书，wintun.dll 须为同架构官方签名文件并经 UAC 同意。
+- macOS 13+ 的正式签名路径要求桌面和 Helper 属于同一 Apple 团队。临时签名路径要求两者启用强化运行时，通过系统安装器将代码哈希和当前用户绑定到独立服务。macOS 12 沿用管理员预部署的固定 Helper。Windows 桌面与 Helper 须使用同一受信叶证书，wintun.dll 须为同架构官方签名文件并经 UAC 同意。
 - 目标须已有经原网络接口（macOS 为 enN）的可用路由；已有主机路由或网关冲突时拒绝启动并保留原配置；现有 Wintun 冲突按实现检测并可能拒绝，均不覆盖或接管用户配置。抓包自身与出口流量不进入会话。
 
 ## 三、三类出口
@@ -85,7 +85,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 ## 九、能力边界
 
 - 首版不提供：全局接管、按应用分流、IPv6 TUN、HTTPS 解密、SOCKS5 UDP、上游认证。
-- 公开发行包只保证代理入口可用；TUN 需要受信签名的桌面、helper 与官方组件。macOS 13+ 还需把完整 App 放在 /Applications 并完成用户安装与系统批准；macOS 12 仅支持管理员预部署。上述条件不可通过绕过校验或免密提权获得。
+- 系统安装器可能请求管理员授权。GoRequest 不接收密码。临时签名无法证明发布者身份，来源不明时请取消安装。
 - 平台、架构与打包范围以 [README](../README.md) 和 [发布工作流](../.github/workflows/release.yml) 为准。
 
 ---
@@ -102,18 +102,18 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 2. Choose one access mode and one exit explicitly, then start; the app validates and freezes the configuration, and stopping before changing the exit is required.
 3. Two access modes: a local explicit HTTP proxy, or a TUN session limited to one IPv4 host chosen by the user. Three exits: direct, HTTP upstream proxy, and SOCKS5.
 4. The desktop app runs with normal user privileges; TUN authorization uses the fixed platform component, never elevate the whole desktop app:
-   - macOS 13+: click Install Helper in the TUN area, then approve it in System Settings > Login Items & Extensions; the app never asks for an administrator password and does not prompt automatically when the page opens.
+   - On macOS 13+, reopen the complete app from `/Applications`. Opening TUN only checks status. Click Install Helper. For an Apple team build, follow the prompts in Login Items & Extensions. For a local build, macOS Installer opens a locally generated unsigned package. Approve it only if you trust its source. Close Installer and click Refresh Status.
    - macOS 12: only the existing administrator pre-deployment is supported; there is no install button.
    - Windows: keeps the original signed components and UAC consent flow; there is no helper install step.
 5. The TUN area distinguishes not installed, needs approval, approved, signature mismatch, legacy system, and unavailable; approved only means the system allows the service, not that the device has started.
-6. Current public packages (ad-hoc signed on macOS, unsigned on Windows) do not meet the TUN trust conditions; the TUN area shows the signature mismatch and its reason, and only the proxy entry is usable. Only a complete trusted app under /Applications can install the helper and request approval. Build-level checks are not on-device verification.
+6. The local service accepts only the account and desktop and Helper builds approved at installation. Reinstall after changing builds or accounts. The proxy remains available if installation fails. Unsigned Windows packages support proxy mode only.
 
 ## 2. Two access modes
 
 - Local explicit HTTP proxy: listens only on 127.0.0.1, ports 1–65535; clients must point at that address; the app does not change system proxy settings.
 - Plain HTTP and HTTP CONNECT are supported; the listen address and port apply to this session only and are released on stop.
 - Single-target TUN: one IPv4 unicast host chosen by the user; loopback, link-local, 0/8, 240/4 and local addresses are rejected; the scope is shown before start.
-- TUN needs a trusted deployment: on macOS 13+ the helper ships inside the complete app under /Applications (desktop identifier local.gorequest.desktop; helper and LaunchDaemon identifier local.gorequest.desktop.tun-mac), desktop and helper must share one Apple team, and the service starts on demand only after the user installs it explicitly and approves it in System Settings; macOS 12 keeps the administrator-provisioned fixed helper. On Windows the desktop and helper must share one trusted leaf certificate, and wintun.dll must be the official signed DLL for the same architecture with UAC consent.
+- On macOS 13+, team-signed builds require a shared Apple team. Local builds require hardened runtime for both components. Installer binds their code hashes and the requesting user to a separate service. macOS 12 requires administrator pre-deployment. On Windows the desktop and helper must share one trusted leaf certificate, and wintun.dll must be the official signed DLL for the same architecture with UAC consent.
 - The target must already have a route through the original network interface (enN on macOS); existing host-route or gateway conflicts cause refusal and keep the user's configuration; an existing Wintun conflict is detected by the implementation and may also refuse. User configuration is never overwritten or taken over. Capture's own traffic and exit traffic stay out of the session.
 
 ## 3. Three exits
@@ -175,5 +175,5 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 ## 9. Limits
 
 - Not in the first release: global takeover, per-app split, IPv6 TUN, HTTPS decryption, SOCKS5 UDP, and upstream authentication.
-- Public packages guarantee only the proxy entry; TUN needs trusted signing for the desktop, helper, and official components. macOS 13+ additionally requires the complete app under /Applications plus user installation and system approval; macOS 12 supports administrator pre-deployment only. None of these conditions can be obtained by bypassing verification or passwordless elevation.
+- Installer may request administrator authorization. GoRequest never receives the password. Ad-hoc signing cannot establish publisher identity. Cancel installation if you cannot verify the source.
 - Platforms, architectures, and packages follow [README](../README.md) and the [release workflow](../.github/workflows/release.yml).

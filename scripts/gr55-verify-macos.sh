@@ -42,7 +42,10 @@ gr55_verify_signatures() (
     /usr/bin/codesign --verify --strict -R '=identifier "local.gorequest.desktop.tun-mac"' "$helper"
     nested=$(/usr/bin/codesign --display --verbose=4 "$helper" 2>&1) || die "cannot inspect helper signature"
     printf '%s\n' "$nested" | grep -Fxq 'Signature=adhoc' || die "mixed signing modes"
-    echo "Ad-hoc signature: proxy only, TUN unavailable." >&2
+    for signature in "$details" "$nested"; do
+      printf '%s\n' "$signature" | grep -Eq '^CodeDirectory .* flags=0x10002\(adhoc,runtime\) ' || die "expected hardened ad-hoc code"
+    done
+    echo "Ad-hoc signature: TUN requires approval in macOS Installer on macOS 13+." >&2
     exit 0
   fi
 

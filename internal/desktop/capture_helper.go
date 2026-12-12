@@ -40,9 +40,9 @@ func (h *captureHelper) allows(action capture.HelperAction) bool {
 	case capture.HelperInspect:
 		return true
 	case capture.HelperInstall:
-		return h.state == capture.HelperNotRegistered
+		return h.state == capture.HelperNotRegistered || h.state == capture.HelperLocalInstall || h.state == capture.HelperLocalInactive
 	case capture.HelperOpenSettings:
-		return h.state == capture.HelperNeedsApproval
+		return h.state == capture.HelperNeedsApproval || h.state == capture.HelperLocalInactive
 	default:
 		return false
 	}
@@ -131,6 +131,12 @@ func (h *captureHelper) message(m *gr53CaptureMessages) string {
 		return m.HelperMisplaced
 	case capture.HelperMissing:
 		return m.HelperMissing
+	case capture.HelperLocalInactive:
+		return m.HelperLocalInactive
+	case capture.HelperLocalInstall:
+		return m.HelperLocalInstall
+	case capture.HelperLocalPending:
+		return m.HelperLocalPending
 	case capture.HelperNotRegistered:
 		return m.HelperNotRegistered
 	case capture.HelperNeedsApproval:
@@ -162,13 +168,13 @@ func (a *App) captureHelperPanel(c *ui.Context, p uikit.Palette, m *gr53CaptureM
 			// Wait for an in-app registration state before showing Install.
 			// macOS 12 uses only the administrator-provisioned helper.
 			switch h.state {
-			case capture.HelperUntrusted, capture.HelperMisplaced, capture.HelperMissing,
+			case capture.HelperLocalInstall, capture.HelperLocalPending, capture.HelperLocalInactive, capture.HelperUntrusted, capture.HelperMisplaced, capture.HelperMissing,
 				capture.HelperNotRegistered, capture.HelperNeedsApproval, capture.HelperEnabled:
 				button(m.InstallHelper, capture.HelperInstall)
 			}
 			button(m.RefreshHelper, capture.HelperInspect)
 		})
-		if h.state == capture.HelperNeedsApproval {
+		if h.state == capture.HelperNeedsApproval || h.state == capture.HelperLocalInactive {
 			ui.Text(c, m.HelperSteps).FontSize(12).TextColor(p.Muted)
 			button(m.OpenSettings, capture.HelperOpenSettings)
 		}

@@ -14,13 +14,15 @@ import (
 
 	"github.com/ebitengine/purego"
 	"golang.org/x/sys/unix"
+
+	"gorequest/internal/maclocal"
 )
 
 const macDaemonSocket = "/var/run/local.gorequest.desktop.tun-mac.sock"
 
 // /var is the system symlink to /private/var. Only absence of the final
 // socket in the protected directory permits the legacy path.
-func macDaemonEndpoint() (*unix.Stat_t, error) {
+func macDaemonEndpoint(socket string) (*unix.Stat_t, error) {
 	dir, err := filepath.EvalSymlinks("/var/run")
 	if err != nil || dir != "/private/var/run" {
 		return nil, ErrComponent
@@ -34,7 +36,7 @@ func macDaemonEndpoint() (*unix.Stat_t, error) {
 			return nil, ErrComponent
 		}
 	}
-	err = unix.Lstat(macDaemonSocket, &st)
+	err = unix.Lstat(socket, &st)
 	if err == unix.ENOENT {
 		return nil, nil
 	}
@@ -130,9 +132,12 @@ func macSignedPair(ctx context.Context, exe string, pid int) bool {
 		verify(pid, "local.gorequest.desktop.tun-mac", macHelperPath(exe))
 }
 
-func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat_t) (int, macExit, error) {
+func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat_t, socket string) (int, macExit, error) {
 	exe, err := os.Executable()
 	helper := macHelperPath(exe)
+	if socket == maclocal.Socket {
+		helper = maclocal.Executable
+	}
 	if err != nil || !strings.HasPrefix(exe, "/Applications/") ||
 		!strings.HasSuffix(filepath.Dir(exe), ".app/Contents/MacOS") {
 		return -1, macExit{}, ErrComponent
@@ -142,7 +147,7 @@ func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat
 			return -1, macExit{}, ErrComponent
 		}
 	}
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", macDaemonSocket)
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return -1, macExit{}, ErrComponent
 	}
@@ -175,10 +180,19 @@ func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat
 		return p, err == nil && ok
 	}
 	root, ok := peer()
-	if !ok || !macSignedPair(ctx, exe, root.pid) {
+	if !ok {
 		return -1, macExit{}, ErrComponent
 	}
-	after, err := macDaemonEndpoint()
+	if socket == maclocal.Socket {
+		p, trusted := maclocal.Installed()
+		app := filepath.Dir(filepath.Dir(filepath.Dir(exe)))
+		if !trusted || p.UID != uint32(os.Getuid()) || !p.Verify(ctx, os.Getpid(), app, root.pid, helper) {
+			return -1, macExit{}, ErrComponent
+		}
+	} else if !macSignedPair(ctx, exe, root.pid) {
+		return -1, macExit{}, ErrComponent
+	}
+	after, err := macDaemonEndpoint(socket)
 	live, ok := peer()
 	if err != nil || after == nil || after.Dev != endpoint.Dev || after.Ino != endpoint.Ino || !ok || live != root {
 		return -1, macExit{}, ErrComponent

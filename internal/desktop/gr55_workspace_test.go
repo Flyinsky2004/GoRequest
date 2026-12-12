@@ -147,6 +147,9 @@ func TestGR55HelperStatesAndActions(t *testing.T) {
 			{capture.HelperUntrusted, m.HelperUntrusted, "", false, true},
 			{capture.HelperMisplaced, m.HelperMisplaced, "", false, true},
 			{capture.HelperMissing, m.HelperMissing, "", false, true},
+			{capture.HelperLocalInstall, m.HelperLocalInstall, capture.HelperInstall, false, true},
+			{capture.HelperLocalInactive, m.HelperLocalInactive, capture.HelperOpenSettings, false, true},
+			{capture.HelperLocalPending, m.HelperLocalPending, "", false, true},
 			{capture.HelperNotRegistered, m.HelperNotRegistered, capture.HelperInstall, false, true},
 			{capture.HelperNeedsApproval, m.HelperNeedsApproval, capture.HelperOpenSettings, false, true},
 			{capture.HelperEnabled, m.HelperEnabled, "", true, true},
@@ -167,12 +170,12 @@ func TestGR55HelperStatesAndActions(t *testing.T) {
 			}
 			h.finish(req, tc.state, nil)
 			if h.ready() != tc.ready || !h.allows(capture.HelperInspect) ||
-				h.allows(capture.HelperInstall) != (tc.action == capture.HelperInstall) ||
+				h.allows(capture.HelperInstall) != (tc.action == capture.HelperInstall || tc.state == capture.HelperLocalInactive) ||
 				h.allows(capture.HelperOpenSettings) != (tc.action == capture.HelperOpenSettings) {
 				t.Fatalf("wrong action gates for %s", tc.state)
 			}
 			tt.Frame()
-			approval := tc.state == capture.HelperNeedsApproval
+			approval := tc.action == capture.HelperOpenSettings
 			if !tt.HasText(tc.message) || hasExactLabel(tt, m.InstallHelper) != tc.showInstall || !hasExactLabel(tt, m.RefreshHelper) ||
 				tt.HasText(m.OpenSettings) != approval || tt.HasText(m.HelperSteps) != approval {
 				t.Fatalf("wrong guidance for %s: %v", tc.state, tt.Texts())

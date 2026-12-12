@@ -41,7 +41,7 @@ gr55_output_dir() (
 gr55_begin() {
   [ "$(uname -s)" = Darwin ] || gr55_fail "macOS required"
   case "${GOREQUEST_MACOS_SIGN_IDENTITY:-}" in
-    '') echo "Ad-hoc build: proxy only. TUN requires a trusted signed app and authorization." >&2 ;;
+    '') echo "Ad-hoc build: TUN requires explicit approval in macOS Installer." >&2 ;;
     *[!0-9A-Fa-f]*) gr55_fail "expected a signing certificate SHA-1 fingerprint" ;;
     *) [ "${#GOREQUEST_MACOS_SIGN_IDENTITY}" -eq 40 ] || gr55_fail "invalid signing fingerprint length" ;;
   esac
@@ -80,11 +80,7 @@ gr55_seal_app() (
   unsafe=$(find "$app" ! -type d ! -type f -print)
   [ -z "$unsafe" ] || gr55_fail "refusing links or special files inside bundle"
 
-  if [ -n "${GOREQUEST_MACOS_SIGN_IDENTITY:-}" ]; then
-    set -- --options runtime
-  else
-    set --
-  fi
+  set -- --options runtime
   if [ "$with_helper" = 1 ]; then
     helper="$app/Contents/Resources/gorequest-tun-mac"
     [ -s "$helper" ] || gr55_fail "missing capture helper"

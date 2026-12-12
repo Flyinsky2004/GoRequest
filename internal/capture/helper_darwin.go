@@ -12,6 +12,8 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 	"golang.org/x/sys/unix"
+
+	"gorequest/internal/maclocal"
 )
 
 func init() { platformManageHelper = gr55SMManage }
@@ -94,6 +96,14 @@ func gr55SMRequest(ctx context.Context, action HelperAction) (HelperState, error
 	files, blocked := gr55SMSnapshot(root, exe)
 	if blocked != "" {
 		return gr55SMBlocked(action, blocked)
+	}
+	// Never treat a broken team signature as a local build. Require valid
+	// ad-hoc signatures for both components and the running desktop.
+	if pair, ok := maclocal.Identify(ctx, root, macHelperPath(exe)); ok {
+		if current, failure := gr55SMSnapshot(root, exe); failure != "" || current != files {
+			return gr55SMBlocked(action, HelperUntrusted)
+		}
+		return localHelper(ctx, action, macHelperPath(exe), pair)
 	}
 	if !api.verify(root, files.plist) {
 		return gr55SMBlocked(action, HelperUntrusted)

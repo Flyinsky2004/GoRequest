@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"gorequest/internal/maclocal"
 )
 
 func macHelperPath(executable string) string {
@@ -76,12 +78,25 @@ func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
 	if os.Getuid() == 0 || os.Geteuid() != os.Getuid() {
 		return -1, macExit{}, ErrPermission
 	}
-	endpoint, err := macDaemonEndpoint()
+	exe, err := os.Executable()
+	if err != nil {
+		return -1, macExit{}, ErrComponent
+	}
+	socket := macDaemonSocket
+	app := filepath.Dir(filepath.Dir(filepath.Dir(exe)))
+	if pair, ok := maclocal.Identify(ctx, app, macHelperPath(exe)); ok {
+		installed, trusted := maclocal.Installed()
+		if !trusted || pair != installed {
+			return -1, macExit{}, ErrPermission
+		}
+		socket = maclocal.Socket
+	}
+	endpoint, err := macDaemonEndpoint(socket)
 	if err != nil {
 		return -1, macExit{}, err
 	}
 	if endpoint != nil {
-		fd, route, err := macAuthorizeDaemon(ctx, target, endpoint)
+		fd, route, err := macAuthorizeDaemon(ctx, target, endpoint, socket)
 		if ctx.Err() != nil {
 			if fd >= 0 {
 				unix.Close(fd)
@@ -91,9 +106,11 @@ func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
 		return fd, route, err
 	}
 	// Only a missing endpoint permits the pre-provisioned sudo path.
-	exe, err := os.Executable()
+	if socket == maclocal.Socket {
+		return -1, macExit{}, ErrPermission
+	}
 	path := macHelperPath(exe)
-	if err != nil || !macProtected(path) {
+	if !macProtected(path) {
 		return -1, macExit{}, ErrComponent
 	}
 	arch := "arm64"

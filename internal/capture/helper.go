@@ -24,6 +24,10 @@ const (
 	HelperMisplaced HelperState = "misplaced"
 	// HelperMissing means the app bundle lacks a required helper component.
 	HelperMissing HelperState = "missing"
+	// Local builds use Apple Installer instead of team-based registration.
+	HelperLocalInstall  HelperState = "local_install"
+	HelperLocalPending  HelperState = "local_pending"
+	HelperLocalInactive HelperState = "local_inactive"
 	// HelperNotRegistered means the helper can be installed by explicit user
 	// action.
 	HelperNotRegistered HelperState = "not_registered"
@@ -75,7 +79,7 @@ func ManageHelper(ctx context.Context, action HelperAction) (HelperState, error)
 
 func sanitizeHelperState(state HelperState) HelperState {
 	switch state {
-	case HelperUnsupported, HelperLegacy, HelperUntrusted, HelperMisplaced,
+	case HelperLocalInstall, HelperLocalPending, HelperLocalInactive, HelperUnsupported, HelperLegacy, HelperUntrusted, HelperMisplaced,
 		HelperMissing, HelperNotRegistered, HelperNeedsApproval, HelperEnabled,
 		HelperUnavailable:
 		return state
