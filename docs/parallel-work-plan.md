@@ -132,15 +132,15 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR53 | 主会话编排 | 主工作区 / main | 构建级验收，待决定合并与清理 | 产品基线 `1f1489c` | 见 §53，分卡独立验收 |
-| GR53-K | Codex | `../.worktrees/gr53-k` / `codex/gr53-k` | 构建级通过 | `741f95d` | Herdr t1mq，测试未跑 |
-| GR53-D | Claude Code | `../.worktrees/gr53-d` / `claude/gr53-d` | 构建级通过 | `02bab6e` | Herdr t1mr，测试未跑 |
-| GR53-M | Codex | `../.worktrees/gr53-m` / `codex/gr53-m` | 构建级通过 | `deac083` | Herdr t1ms，测试未跑 |
-| GR53-W | Codex | `../.worktrees/gr53-w` / `codex/gr53-w` | 构建级通过 | `8d77945` | Herdr t1mt，测试未跑 |
-| GR53-T | Codex | `../.worktrees/gr53-t` / `codex/gr53-t` | 构建级通过 | `63f7f7a` | Herdr t1mv，测试未跑 |
-| GR53-P | agy | `../.worktrees/gr53-p` / `agy/gr53-p` | 构建级通过 | `d0cfafa` | Herdr t1mw，测试未跑 |
-| GR53-U | agy | `../.worktrees/gr53-u` / `agy/gr53-u` | 构建级通过 | `89e2d64` | Herdr t1mx，测试未跑 |
-| GR53-B | agy | `../.worktrees/gr53-b` / `agy/gr53-b` | 构建级通过 | `6e29f44` | Herdr t1my，测试未跑 |
+| GR53 | 主会话编排 | 主工作区 / main | 已合并并清理，实机待验 | 产品基线 `1f1489c` | 见 §53，分卡独立验收 |
+| GR53-K | Codex | `../.worktrees/gr53-k` / `codex/gr53-k` | 已合并并清理 | `741f95d` / `f13e7e6` | Herdr t1mq 已关闭，构建级通过，测试未跑 |
+| GR53-D | Claude Code | `../.worktrees/gr53-d` / `claude/gr53-d` | 已合并并清理 | `02bab6e` / `ae3009d` | Herdr t1mr 已关闭，构建级通过，测试未跑 |
+| GR53-M | Codex | `../.worktrees/gr53-m` / `codex/gr53-m` | 已合并并清理 | `deac083` / `84224ba` | Herdr t1ms 已关闭，构建级通过，测试未跑 |
+| GR53-W | Codex | `../.worktrees/gr53-w` / `codex/gr53-w` | 已合并并清理 | `8d77945` / `d25e4e4` | Herdr t1mt 已关闭，构建级通过，测试未跑 |
+| GR53-T | Codex | `../.worktrees/gr53-t` / `codex/gr53-t` | 已合并并清理 | `63f7f7a` / `5ee5ad8` | Herdr t1mv 已关闭，构建级通过，测试未跑 |
+| GR53-P | agy | `../.worktrees/gr53-p` / `agy/gr53-p` | 已合并并清理 | `d0cfafa` / `e2eb7e4` | Herdr t1mw 已关闭，构建级通过，测试未跑 |
+| GR53-U | agy | `../.worktrees/gr53-u` / `agy/gr53-u` | 已合并并清理 | `89e2d64` / `93cf434` | Herdr t1mx 已关闭，构建级通过，测试未跑 |
+| GR53-B | agy | `../.worktrees/gr53-b` / `agy/gr53-b` | 已合并并清理 | `6e29f44` / `a5c0858` | Herdr t1my 已关闭，构建级通过，测试未跑 |
 | GR52-P | AGY | `../.worktrees/gorequest-perf-1212` / `agy/gorequest-perf-1212` | 已合入并清理，待回归 | `4417551` / `b134c5a` | 构建级通过，测试未跑。见 §52.4 |
 | GR52-S | Claude Code | `../.worktrees/gorequest-shrink-1212` / `claude/gorequest-shrink-1212` | 已合入并清理，待回归 | `f2fe4e0` / `f4a108d` | 构建级通过，测试未跑。见 §52.4 |
 | GR52-B | Claude Code | `../.worktrees/gorequest-bugs-1212` / `claude/gorequest-bugs-1212` | 已合入并清理，待回归 | `e3200c3` / `e3200c3` | 构建级通过，测试未跑。见 §52.4 |
@@ -1649,4 +1649,10 @@ K、D 以 `78dd35c` 为起点，其余六卡以 `741f95d` 为起点。每个工�
 
 D 初稿 `efe9d90` 按实际平台限制、记录口径与异常退出语义修订为 `02bab6e`。重新核对双语草案、6 个平台包条目、相对链接和表格列数（50 行 9 列、20 行 2 列）。B 初稿 `4700040` 对暂存目标目录整目录清理，有误删既有资源风险，退回后 `6e29f44` 改为文件清单、摘要及符号链接检查，仅清理本卡产物，缩窄忽略范围，补 Intel helper 签名步骤。D/B 修订后独立重跑上述构建级命令及四目标编译，均退出 0。B 另以 sh -n、bash -n 检查三份脚本并以 Ruby YAML 解析 workflow 成功。未执行打包脚本、安装或签名。
 
-本轮八个分支和同名 worktree、八个 Herdr 终端及专用 space 均保留，等待合并、清理两项确认。原型独立保留，不随功能分支交付。合并建议顺序 K → P → T → M → W → U → B → D，确保打包依赖均已存在。各卡 LESSONS.md 均需保留，在每步解决同位置追加冲突。
+### 53.5 主线集成与清理（2026-12-12）
+
+用户确认合并和清理后，从 `dff8590` 按 K → P → T → M → W → U → B → D 逐卡变基并快进至 `ae3009d`。§6 表格保留原工作区、来源提交和集成提交供追溯。冲突仅涉及 LESSONS.md 末尾追加，保留双方全部新增条目。逐卡核对交付文件与原分支内容一致，执行 go build、go vet 和四目标交叉构建，均通过。
+
+最终在 main 上对 macOS、Windows 的 amd64 和 arm64 各执行 CGO_ENABLED=0 的 build、vet 和测试包仅编译，均退出 0。三份脚本通过 sh -n、bash -n，发布工作流 YAML 可解析。**构建级通过，测试未跑**。未安装驱动、改动系统网络、打包或进行实机验收。§53.4 的受信部署限制仍然适用，§3 功能验收保持未勾选。
+
+已关闭本轮专用 Herdr space、8 个 tab 和终端，移除 8 个已合并分支及其 worktree，复查仅有主工作区。原型独立保留，不随功能分支交付。未推送。
