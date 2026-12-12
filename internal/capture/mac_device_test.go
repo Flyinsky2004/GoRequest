@@ -209,3 +209,35 @@ func TestMacHealthRetryAndMonitorPrimaryCause(t *testing.T) {
 		}
 	})
 }
+
+func TestMacAllPublicScopeAndUpstreamPolicy(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	d := &macDevice{
+		allPublic:   true,
+		hasUpstream: true,
+		upstream:    [4]byte{203, 0, 113, 5},
+		ctx:         ctx,
+		cancel:      cancel,
+	}
+	if !d.acceptsRemote([4]byte{192, 0, 2, 1}) || !d.acceptsRemote([4]byte{198, 51, 100, 9}) {
+		t.Fatal("public IPv4 targets rejected")
+	}
+	for _, blocked := range [][4]byte{
+		{203, 0, 113, 5}, // configured upstream
+		{192, 168, 1, 1}, // LAN
+		{10, 0, 0, 1},    // LAN
+		{127, 0, 0, 1},   // loopback
+		{100, 64, 0, 1},  // CGNAT
+	} {
+		if d.acceptsRemote(blocked) {
+			t.Fatalf("accepted excluded IPv4 %v", blocked)
+		}
+	}
+	if _, err := d.DialUpstream(t.Context(), "198.51.100.9:3128"); err != ErrTarget {
+		t.Fatalf("DialUpstream accepted non-upstream host: %v", err)
+	}
+	if _, err := d.DialUpstream(t.Context(), "203.0.113.5:3128"); err != ErrDial {
+		t.Fatalf("DialUpstream on canceled ctx = %v, want ErrDial", err)
+	}
+}

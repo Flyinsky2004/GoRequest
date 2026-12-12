@@ -82,3 +82,35 @@ func TestMacRouteConflicts(t *testing.T) {
 		t.Fatal("existing /32 accepted")
 	}
 }
+
+func TestMacPublicRouteHelpers(t *testing.T) {
+	req, code := parseTunnelRequest([]byte{'G', 'R', 'M', '2', flagBypassSystemDNS, 203, 0, 113, 5})
+	if code != 0 || !req.allPublic || !req.bypassSystemDNS || req.upstream != ([4]byte{203, 0, 113, 5}) {
+		t.Fatalf("valid GRM2 rejected: req=%+v code=%d", req, code)
+	}
+	req, code = parseTunnelRequest([]byte{'G', 'R', 'M', '2', 0, 0, 0, 0, 0})
+	if code != 0 || !req.allPublic || req.bypassSystemDNS || req.upstream != ([4]byte{}) {
+		t.Fatalf("valid direct GRM2 rejected: req=%+v code=%d", req, code)
+	}
+	if _, code := parseTunnelRequest([]byte{'G', 'R', 'M', '2', 2, 0, 0, 0, 0}); code != incompatible {
+		t.Fatalf("unknown GRM2 flag accepted: code=%d", code)
+	}
+	if _, code := parseTunnelRequest([]byte{'G', 'R', 'M', '2', 0, 224, 0, 0, 1}); code != conflict {
+		t.Fatalf("multicast upstream accepted: code=%d", code)
+	}
+
+	m := &route.RouteMessage{Addrs: make([]route.Addr, unix.RTAX_MAX)}
+	m.Addrs[unix.RTAX_DST] = &route.Inet4Addr{}
+	m.Addrs[unix.RTAX_NETMASK] = &route.Inet4Addr{}
+	if !noSplitConflict([]route.Message{m}) {
+		t.Fatal("default /0 route treated as split conflict")
+	}
+	m.Addrs[unix.RTAX_NETMASK] = &route.Inet4Addr{IP: [4]byte{128, 0, 0, 0}}
+	if noSplitConflict([]route.Message{m}) {
+		t.Fatal("existing unscoped 0.0.0.0/1 not flagged as conflict")
+	}
+	m.Flags = unix.RTF_IFSCOPE
+	if !noSplitConflict([]route.Message{m}) {
+		t.Fatal("scoped /1 flagged as unscoped conflict")
+	}
+}

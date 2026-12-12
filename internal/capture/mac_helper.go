@@ -72,11 +72,24 @@ type macExit struct {
 	source [4]byte
 }
 
+type macAuthSpec struct {
+	allPublic       bool
+	target          [4]byte
+	upstream        [4]byte
+	bypassSystemDNS bool
+}
+
+const macFlagBypassDNS byte = 1 << 0
+
 func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
-	return macAuthorizeWithSink(ctx, target, nil)
+	return macAuthorizeSpec(ctx, macAuthSpec{target: target}, nil)
 }
 
 func macAuthorizeWithSink(ctx context.Context, target [4]byte, sink *diagSink) (int, macExit, error) {
+	return macAuthorizeSpec(ctx, macAuthSpec{target: target}, sink)
+}
+
+func macAuthorizeSpec(ctx context.Context, spec macAuthSpec, sink *diagSink) (int, macExit, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if os.Getuid() == 0 || os.Geteuid() != os.Getuid() {
@@ -104,7 +117,7 @@ func macAuthorizeWithSink(ctx context.Context, target [4]byte, sink *diagSink) (
 		return -1, macExit{}, err
 	}
 	if endpoint != nil {
-		fd, route, err := macAuthorizeDaemonWithSink(ctx, target, endpoint, socket, sink)
+		fd, route, err := macAuthorizeDaemonSpec(ctx, spec, endpoint, socket, sink)
 		if ctx.Err() != nil {
 			if fd >= 0 {
 				unix.Close(fd)
@@ -145,7 +158,7 @@ func macAuthorizeWithSink(ctx context.Context, target [4]byte, sink *diagSink) (
 	defer unix.Close(pair[0])
 	child := os.NewFile(uintptr(pair[1]), "tun-control")
 	defer child.Close()
-	request := append([]byte("GRM1"), target[:]...)
+	request := macSudoRequest(spec)
 	if n, err := unix.Write(pair[0], request); err != nil || n != len(request) || unix.Shutdown(pair[0], unix.SHUT_WR) != nil {
 		sink.recordOpenDetail("mac_sudo_req_write")
 		return -1, macExit{}, ErrDeviceUnavailable

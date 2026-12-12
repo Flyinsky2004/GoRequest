@@ -85,16 +85,16 @@ func (p *winPipe) connected() bool {
 }
 
 func winServe(p *winPipe, path string) (err error) {
-	var request [20]byte
+	var request [21]byte
 	count, err := p.message(winRead, request[:], winHandshakeMS)
 	if err != nil {
 		return ErrPermission
 	}
-	target, upstream, original, err := winRequest(request[:count])
+	spec, err := winRequestSpec(request[:count])
 	if err != nil {
 		return err
 	}
-	local, err := winChooseLocal(target, upstream)
+	local, err := winChooseLocal(spec.target, spec.upstream)
 	if err != nil {
 		return err
 	}
@@ -117,8 +117,14 @@ func winServe(p *winPipe, path string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err = network.install(p, luid, original, target, local); err != nil {
-		return err
+	if spec.allPublic {
+		if err = network.installPublic(p, luid, spec.original, spec.upstream, local, spec.bypassSystemDNS); err != nil {
+			return err
+		}
+	} else {
+		if err = network.install(p, luid, spec.original, spec.target, local); err != nil {
+			return err
+		}
 	}
 	if _, err = p.message(winWrite, local[:], winHandshakeMS); err != nil {
 		return err
@@ -131,9 +137,9 @@ func winServe(p *winPipe, path string) (err error) {
 	go func() {
 		defer close(done)
 		defer p.interrupt()
-		tun.receive(p, local, target)
+		tun.receiveScoped(p, local, spec.allPublic, spec.target, spec.upstream)
 	}()
-	tun.send(p, local, target)
+	tun.sendScoped(p, local, spec.allPublic, spec.target, spec.upstream)
 	p.interrupt()
 	<-done
 	return nil

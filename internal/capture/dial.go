@@ -50,6 +50,10 @@ func (f *Flow) dial(parent context.Context) (net.Conn, error) {
 	return conn, nil
 }
 
+type upstreamDialer interface {
+	DialUpstream(context.Context, string) (net.Conn, error)
+}
+
 func (f *Flow) connect(ctx context.Context) (net.Conn, error) {
 	s := f.session
 	var dialer net.Dialer
@@ -67,7 +71,23 @@ func (f *Flow) connect(ctx context.Context) (net.Conn, error) {
 		if f.record.Protocol == UDP {
 			return nil, ErrUDPBlocked
 		}
-		conn, err := dialer.DialContext(ctx, "tcp", s.cfg.Upstream)
+		var (
+			conn net.Conn
+			err  error
+		)
+		if s.cfg.Mode == ModeTUN && s.cfg.EffectiveScope() == ScopeAllPublicIPv4 {
+			if upIP, ok := s.cfg.UpstreamIPv4(); ok && !netip.AddrFrom4(upIP).IsLoopback() {
+				if ud, ok := s.device.(upstreamDialer); ok {
+					conn, err = ud.DialUpstream(ctx, s.cfg.Upstream)
+				} else {
+					conn, err = dialer.DialContext(ctx, "tcp", s.cfg.Upstream)
+				}
+			} else {
+				conn, err = dialer.DialContext(ctx, "tcp", s.cfg.Upstream)
+			}
+		} else {
+			conn, err = dialer.DialContext(ctx, "tcp", s.cfg.Upstream)
+		}
 		if err != nil {
 			return nil, err
 		}

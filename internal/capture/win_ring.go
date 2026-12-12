@@ -204,6 +204,10 @@ func (t *winTun) close() error {
 }
 
 func (t *winTun) receive(p *winPipe, local, target winIP) {
+	t.receiveScoped(p, local, false, target, winIP{})
+}
+
+func (t *winTun) receiveScoped(p *winPipe, local winIP, allPublic bool, target, upstream winIP) {
 	var b [winMTU]byte
 	wait := []windows.Handle{p.stop, p.peer, t.ready}
 	for p.alive() {
@@ -220,12 +224,12 @@ func (t *winTun) receive(p *winPipe, local, target winIP) {
 			continue
 		}
 		// Never block on IPC while holding a ring slot. Ignore IPv6 and
-		// incidental interface traffic outside the authorized IPv4 pair.
+		// incidental interface traffic outside the authorized IPv4 scope.
 		if size > 0 && size <= winMTU {
 			winMove.Call(uintptr(unsafe.Pointer(&b[0])), packet, uintptr(size))
 		}
 		syscall.SyscallN(t.give, t.session, packet)
-		if size > winMTU || !winPacket(b[:size], local, target) {
+		if size > winMTU || !winPacketScoped(b[:size], local, allPublic, target, upstream, false) {
 			continue
 		}
 		if _, err := p.message(winWrite, b[:size], windows.INFINITE); err != nil {
@@ -235,10 +239,14 @@ func (t *winTun) receive(p *winPipe, local, target winIP) {
 }
 
 func (t *winTun) send(p *winPipe, local, target winIP) {
+	t.sendScoped(p, local, false, target, winIP{})
+}
+
+func (t *winTun) sendScoped(p *winPipe, local winIP, allPublic bool, target, upstream winIP) {
 	var b [winMTU]byte
 	for {
 		n, err := p.message(winRead, b[:], windows.INFINITE)
-		if err != nil || !winPacket(b[:n], target, local) {
+		if err != nil || !winPacketScoped(b[:n], local, allPublic, target, upstream, true) {
 			return
 		}
 		packet, _, errno := syscall.SyscallN(t.allocate, t.session, uintptr(n))

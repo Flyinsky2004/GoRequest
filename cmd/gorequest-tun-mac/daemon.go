@@ -206,19 +206,19 @@ func daemonRequest(ctx context.Context, fd int) int {
 	if n, err := unix.SendmsgN(fd, hello[:], nil, nil, unix.MSG_NOSIGNAL); err != nil || n != len(hello) {
 		return unavailable
 	}
-	var request [24]byte
 	deadline, _ := ctx.Deadline()
-	if !readRequest(deadline, fd, request[:]) {
+	frame, ok := readRequestFrame(deadline, fd, 25)
+	if !ok {
 		return incompatible
 	}
-	target, code := daemonTarget(request, [16]byte(hello[4:]))
+	treq, code := daemonTunnelRequest(frame, [16]byte(hello[4:]))
 	if code != 0 {
 		return code
 	}
 	if !live() || !caller.signed(ctx) || !live() {
 		return denied
 	}
-	return transferTunnel(fd, target, live)
+	return transferTunnelReq(fd, treq, live)
 }
 
 func daemonTarget(request [24]byte, nonce [16]byte) ([4]byte, int) {
@@ -230,6 +230,67 @@ func daemonTarget(request [24]byte, nonce [16]byte) ([4]byte, int) {
 		return [4]byte{}, conflict
 	}
 	return target, 0
+}
+
+func daemonTunnelRequest(frame []byte, nonce [16]byte) (tunnelReq, int) {
+	switch len(frame) {
+	case 24:
+		var req [24]byte
+		copy(req[:], frame)
+		target, code := daemonTarget(req, nonce)
+		if code != 0 {
+			return tunnelReq{}, code
+		}
+		return tunnelReq{target: target}, 0
+	case 25:
+		if subtle.ConstantTimeCompare(frame[9:], nonce[:]) != 1 || string(frame[:4]) != "GRM2" {
+			return tunnelReq{}, incompatible
+		}
+		return parseTunnelRequest(frame[:9])
+	default:
+		return tunnelReq{}, incompatible
+	}
+}
+
+// readRequestFrame reads a single bounded frame (up to maxBytes) followed
+// immediately by EOF, rejecting any attached file descriptors or extra bytes.
+func readRequestFrame(deadline time.Time, fd int, maxBytes int) ([]byte, bool) {
+	buf := make([]byte, maxBytes+1)
+	total := 0
+	var oob [65536]byte
+	for {
+		if !deadline.IsZero() && !readable(fd, deadline) {
+			return nil, false
+		}
+		n, size, flags, _, err := unix.Recvmsg(fd, buf[total:], oob[:], unix.MSG_DONTWAIT)
+		if size > 0 {
+			msgs, _ := unix.ParseSocketControlMessage(oob[:size])
+			for _, msg := range msgs {
+				msg.Data = msg.Data[:len(msg.Data)/4*4]
+				rights, _ := unix.ParseUnixRights(&msg)
+				for _, right := range rights {
+					unix.Close(right)
+				}
+			}
+			return nil, false
+		}
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil || flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 {
+			return nil, false
+		}
+		if n == 0 {
+			if total == 0 || total > maxBytes {
+				return nil, false
+			}
+			return buf[:total], true
+		}
+		total += n
+		if total > maxBytes {
+			return nil, false
+		}
+	}
 }
 
 // Require EOF immediately after exactly one frame. A zero deadline means

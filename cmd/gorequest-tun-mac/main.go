@@ -58,13 +58,13 @@ func run() int {
 	if unix.SetNonblock(control, true) != nil {
 		return unavailable
 	}
-	var req [8]byte
-	if !readRequest(time.Time{}, control, req[:]) {
+	reqBytes, ok := readRequestFrame(time.Time{}, control, 9)
+	if !ok {
 		return incompatible
 	}
-	target, ok := parseTarget(req[:])
-	if !ok {
-		return conflict
+	treq, code := parseTunnelRequest(reqBytes)
+	if code != 0 {
+		return code
 	}
 	caller, ok := desktopPeer(control, uint32(uid))
 	if !ok || !signedDesktop(caller.pid) {
@@ -73,21 +73,49 @@ func run() int {
 	if live, ok := desktopPeer(control, uint32(uid)); !ok || live != caller {
 		return denied
 	}
-	return transferTunnel(control, target, func() bool {
+	return transferTunnelReq(control, treq, func() bool {
 		live, ok := desktopPeer(control, uint32(uid))
 		return ok && live == caller
 	})
 }
 
+type tunnelReq struct {
+	allPublic       bool
+	target          [4]byte
+	upstream        [4]byte
+	bypassSystemDNS bool
+}
+
+const flagBypassSystemDNS byte = 1 << 0
+
 func transferTunnel(control int, target [4]byte, authorized func() bool) int {
-	original, source, ok := originalRoute(target)
+	return transferTunnelReq(control, tunnelReq{target: target}, authorized)
+}
+
+func transferTunnelReq(control int, treq tunnelReq, authorized func() bool) int {
+	var (
+		original int
+		source   [4]byte
+		gateway  [4]byte
+		ok       bool
+	)
+	if treq.allPublic {
+		original, source, gateway, ok = originalDefaultRoute()
+	} else {
+		original, source, ok = originalRoute(treq.target)
+	}
 	if !ok {
 		return conflict
 	}
 	if !authorized() {
 		return denied
 	}
-	fd, result := openTunnel(target, original, source)
+	var fd, result int
+	if treq.allPublic {
+		fd, result = openPublicTunnel(original, source, gateway, treq.upstream, treq.bypassSystemDNS)
+	} else {
+		fd, result = openTunnel(treq.target, original, source)
+	}
 	if result != 0 {
 		return result
 	}
@@ -181,4 +209,34 @@ func parseTarget(req []byte) ([4]byte, bool) {
 	}
 	addr := [4]byte(req[4:])
 	return addr, addr[0] != 0 && addr[0] < 240 && netip.AddrFrom4(addr).IsGlobalUnicast()
+}
+
+func parseTunnelRequest(req []byte) (tunnelReq, int) {
+	switch {
+	case len(req) == 8 && string(req[:4]) == "GRM1":
+		target, ok := parseTarget(req)
+		if !ok {
+			return tunnelReq{}, conflict
+		}
+		return tunnelReq{target: target}, 0
+	case len(req) == 9 && string(req[:4]) == "GRM2":
+		flags := req[4]
+		if flags & ^flagBypassSystemDNS != 0 {
+			return tunnelReq{}, incompatible
+		}
+		upstream := [4]byte(req[5:9])
+		if upstream != ([4]byte{}) {
+			ip := netip.AddrFrom4(upstream)
+			if upstream[0] == 0 || upstream[0] >= 240 || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) {
+				return tunnelReq{}, conflict
+			}
+		}
+		return tunnelReq{
+			allPublic:       true,
+			upstream:        upstream,
+			bypassSystemDNS: flags&flagBypassSystemDNS != 0,
+		}, 0
+	default:
+		return tunnelReq{}, incompatible
+	}
 }

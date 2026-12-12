@@ -50,6 +50,40 @@ func TestCaptureEndpoints(t *testing.T) {
 	if s.Snapshot().Records[0].Error != ErrUDPBlocked {
 		t.Fatal("missing refusal")
 	}
+
+	// ScopeAllPublicIPv4 validation and target checks.
+	if err := (Config{Mode: ModeProxy, Scope: ScopeAllPublicIPv4, ListenPort: 8080, Exit: Direct}).Validate(); err != ErrListen {
+		t.Fatalf("proxy accepted TUN scope: %v", err)
+	}
+	if err := (Config{Mode: ModeTUN, Scope: ScopeAllPublicIPv4, TargetIPv4: "192.0.2.1", Exit: Direct}).Validate(); err != ErrTarget {
+		t.Fatalf("all_public_ipv4 accepted TargetIPv4: %v", err)
+	}
+	if err := (Config{Mode: ModeTUN, Scope: Scope("bad"), Exit: Direct}).Validate(); err != ErrTarget {
+		t.Fatalf("unknown scope accepted: %v", err)
+	}
+	pubDirect := Config{Mode: ModeTUN, Scope: ScopeAllPublicIPv4, Exit: Direct}
+	if err := pubDirect.Validate(); err != nil || pubDirect.BypassSystemDNS() {
+		t.Fatalf("valid all-public direct config rejected: err=%v bypass=%v", err, pubDirect.BypassSystemDNS())
+	}
+	pubProxy := Config{Mode: ModeTUN, Scope: ScopeAllPublicIPv4, Exit: HTTPProxy, Upstream: "203.0.113.5:3128"}
+	if err := pubProxy.Validate(); err != nil || !pubProxy.BypassSystemDNS() {
+		t.Fatalf("valid all-public proxy config rejected: err=%v bypass=%v", err, pubProxy.BypassSystemDNS())
+	}
+	ps := &Session{cfg: pubProxy, ctx: t.Context(), state: Running}
+	if _, err := ps.Begin(TCP, "192.168.1.10:443"); err != ErrTarget {
+		t.Fatalf("private LAN target accepted in all-public mode: %v", err)
+	}
+	if _, err := ps.Begin(TCP, "203.0.113.5:443"); err != ErrLoop {
+		t.Fatalf("upstream IPv4 accepted in all-public mode: %v", err)
+	}
+	if _, err := ps.Begin(UDP, "198.51.100.10:443"); err != ErrUDPBlocked {
+		t.Fatalf("UDP not blocked under all-public proxy exit: %v", err)
+	}
+	f, err := ps.Begin(TCP, "198.51.100.10:443")
+	if err != nil {
+		t.Fatalf("public TCP target rejected in all-public mode: %v", err)
+	}
+	f.Finish(0, 0, 0, nil)
 }
 
 func TestCaptureLimitsAndClear(t *testing.T) {

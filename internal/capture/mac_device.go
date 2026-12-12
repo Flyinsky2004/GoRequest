@@ -17,6 +17,8 @@ import (
 
 	"golang.org/x/net/route"
 	"golang.org/x/sys/unix"
+
+	"gorequest/internal/tunroute"
 )
 
 func init() { registerDevice(openMacDevice) }
@@ -29,7 +31,10 @@ type macDevice struct {
 
 	file           *os.File
 	tun, egress    net.Interface
+	allPublic      bool
 	target, source [4]byte
+	hasUpstream    bool
+	upstream       [4]byte
 	direct         bool
 
 	sink *diagSink
@@ -134,8 +139,23 @@ func openMacDevice(ctx context.Context, cfg Config) (Device, error) {
 		sink.recordOpenDetail("mac_open_validate")
 		return nil, err
 	}
-	target := netip.MustParseAddr(cfg.TargetIPv4).As4()
-	fd, original, err := macAuthorizeWithSink(ctx, target, sink)
+	allPublic := cfg.EffectiveScope() == ScopeAllPublicIPv4
+	var target [4]byte
+	if !allPublic {
+		target = netip.MustParseAddr(cfg.TargetIPv4).As4()
+	}
+	upstream, hasUpstream := cfg.UpstreamIPv4()
+	authUpstream := upstream
+	if hasUpstream && netip.AddrFrom4(upstream).IsLoopback() {
+		authUpstream = [4]byte{}
+	}
+	spec := macAuthSpec{
+		allPublic:       allPublic,
+		target:          target,
+		upstream:        authUpstream,
+		bypassSystemDNS: cfg.BypassSystemDNS(),
+	}
+	fd, original, err := macAuthorizeSpec(ctx, spec, sink)
 	if err != nil {
 		return nil, err
 	}
@@ -166,12 +186,15 @@ func openMacDevice(ctx context.Context, cfg Config) (Device, error) {
 		return nil, ErrDeviceUnavailable
 	}
 	d := &macDevice{
-		file:   f,
-		tun:    *tun,
-		target: target,
-		direct: cfg.Exit == Direct,
-		done:   make(chan struct{}),
-		sink:   sink,
+		file:        f,
+		tun:         *tun,
+		allPublic:   allPublic,
+		target:      target,
+		hasUpstream: hasUpstream,
+		upstream:    upstream,
+		direct:      cfg.Exit == Direct,
+		done:        make(chan struct{}),
+		sink:        sink,
 	}
 	d.open.Store(true)
 	d.source = original.source
@@ -227,7 +250,17 @@ func macLinkUp(saved net.Interface) bool {
 	return detail == "ok"
 }
 
-// Check only the unscoped peer route of this interface. A replacement by
+func (d *macDevice) acceptsRemote(addr [4]byte) bool {
+	if !d.allPublic {
+		return addr == d.target
+	}
+	if d.hasUpstream && addr == d.upstream {
+		return false
+	}
+	return tunroute.IsPublicUnicastIPv4Bytes(addr)
+}
+
+// Check only unscoped routes owned by this utun interface. A replacement by
 // somebody else must never cause us to issue a route delete.
 func (d *macDevice) peerRoute() (bool, error) {
 	b, err := route.FetchRIB(unix.AF_INET, route.RIBTypeRoute, 0)
@@ -240,7 +273,16 @@ func (d *macDevice) peerRoute() (bool, error) {
 	}
 	for _, msg := range msgs {
 		m, ok := msg.(*route.RouteMessage)
-		if !ok || m.Index != d.tun.Index || m.Flags&unix.RTF_HOST == 0 || m.Flags&unix.RTF_IFSCOPE != 0 {
+		if !ok || m.Index != d.tun.Index || m.Flags&unix.RTF_IFSCOPE != 0 {
+			continue
+		}
+		if d.allPublic {
+			if m.Flags&unix.RTF_HOST == 0 {
+				return true, nil
+			}
+			continue
+		}
+		if m.Flags&unix.RTF_HOST == 0 {
 			continue
 		}
 		if dst, ok := m.Addrs[unix.RTAX_DST].(*route.Inet4Addr); ok && dst.IP == d.target {
@@ -385,9 +427,23 @@ func (d *macDevice) Close() error {
 
 func (d *macDevice) DialContext(parent context.Context, network, address string) (net.Conn, error) {
 	host, _, ok := endpoint(address)
-	if !d.direct || !ok || host != netip.AddrFrom4(d.target).String() || (network != "tcp4" && network != "udp4") {
+	ip, err := netip.ParseAddr(host)
+	if !d.direct || !ok || err != nil || !ip.Is4() || !d.acceptsRemote(ip.As4()) || (network != "tcp4" && network != "udp4") {
 		return nil, ErrTarget
 	}
+	return d.dialBound(parent, network, address)
+}
+
+func (d *macDevice) DialUpstream(parent context.Context, address string) (net.Conn, error) {
+	host, _, ok := endpoint(address)
+	ip, err := netip.ParseAddr(host)
+	if d.direct || !d.allPublic || !d.hasUpstream || !ok || err != nil || !ip.Is4() || ip.As4() != d.upstream || ip.IsLoopback() {
+		return nil, ErrTarget
+	}
+	return d.dialBound(parent, "tcp4", address)
+}
+
+func (d *macDevice) dialBound(parent context.Context, network, address string) (net.Conn, error) {
 	if d.ctx.Err() != nil {
 		return nil, ErrDial
 	}

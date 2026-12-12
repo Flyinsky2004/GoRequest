@@ -4,11 +4,14 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"gorequest/internal/tunroute"
 )
 
 const (
@@ -163,8 +166,25 @@ func (s *Session) checkTarget(proto Protocol, address string, r *Record) error {
 	}
 	r.Protocol = proto
 	host, port, ok := endpoint(address)
-	if !ok || (s.cfg.Mode == ModeTUN && host != s.cfg.TargetIPv4) {
+	if !ok {
 		return ErrTarget
+	}
+	if s.cfg.Mode == ModeTUN {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is4() {
+			return ErrTarget
+		}
+		if s.cfg.EffectiveScope() == ScopeAllPublicIPv4 {
+			if s.cfg.isUpstreamIPv4(ip) {
+				r.Target = strings.Clone(address[:min(len(address), 128)])
+				return ErrLoop
+			}
+			if !tunroute.IsPublicUnicastIPv4(ip) {
+				return ErrTarget
+			}
+		} else if host != s.cfg.TargetIPv4 {
+			return ErrTarget
+		}
 	}
 	r.Target = strings.Clone(address[:min(len(address), 128)])
 	if s.cfg.self(host, port) || s.cfg.isUpstream(host, port) {

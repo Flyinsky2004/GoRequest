@@ -6,10 +6,18 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"net/netip"
+	"slices"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"gorequest/internal/tunroute"
+)
+
+const (
+	winFlagAllPublic byte = 1 << 0
+	winFlagBypassDNS byte = 1 << 1
 )
 
 var (
@@ -111,6 +119,7 @@ func winChooseLocal(target, upstream winIP) (winIP, error) {
 
 type winNetwork struct {
 	releaseAddr, releaseRoute func() uintptr
+	extraRoutes               []func() uintptr
 }
 
 func winIPError(rc uintptr) error {
@@ -189,12 +198,20 @@ func (n *winNetwork) install(p *winPipe, luid uint64, original winExit, target, 
 }
 
 func winHostRoute(luid uint64, target winIP) windows.MibIpForwardRow2 {
+	return winPrefixRoute(luid, netip.PrefixFrom(netip.AddrFrom4(target), 32))
+}
+
+func winPrefixRoute(luid uint64, pfx netip.Prefix) windows.MibIpForwardRow2 {
+	pfx = pfx.Masked()
 	var r windows.MibIpForwardRow2
 	winInitRoute.Call(uintptr(unsafe.Pointer(&r)))
 	// InitializeIpForwardEntry supplies sentinel values and enables flags
-	// including Publish. Explicitly request only a private on-link host route.
+	// including Publish. Explicitly request only a private on-link route.
 	r.InterfaceLuid = luid
-	r.DestinationPrefix = windows.IpAddressPrefix{Prefix: winSockaddr(target), PrefixLength: 32}
+	r.DestinationPrefix = windows.IpAddressPrefix{
+		Prefix:       winSockaddr(pfx.Addr().As4()),
+		PrefixLength: uint8(pfx.Bits()),
+	}
 	r.NextHop = winSockaddr(winIP{})
 	r.SitePrefixLength, r.Metric, r.Protocol = 0, 0, windows.MIB_IPPROTO_NETMGMT
 	r.Loopback, r.AutoconfigureAddress, r.Publish, r.Immortal = 0, 0, 0, 0
@@ -205,6 +222,14 @@ func winHostRoute(luid uint64, target winIP) windows.MibIpForwardRow2 {
 // destination alone, restore a snapshot, or modify an existing adapter.
 func (n *winNetwork) remove() error {
 	var err error
+	for i := len(n.extraRoutes) - 1; i >= 0; i-- {
+		if release := n.extraRoutes[i]; release != nil {
+			if rc := release(); rc != 0 && rc != uintptr(windows.ERROR_NOT_FOUND) {
+				err = ErrCleanup
+			}
+		}
+	}
+	n.extraRoutes = nil
 	for _, release := range []func() uintptr{n.releaseRoute, n.releaseAddr} {
 		if release == nil {
 			continue
@@ -215,6 +240,209 @@ func (n *winNetwork) remove() error {
 	}
 	n.releaseRoute, n.releaseAddr = nil, nil
 	return err
+}
+
+func winSplitAvailable(own uint64) bool {
+	var routes *windows.MibIpForwardTable2
+	if windows.GetIpForwardTable2(windows.AF_INET, &routes) != nil {
+		return false
+	}
+	defer windows.FreeMibTable(unsafe.Pointer(routes))
+	low := winSockaddr(winIP{0, 0, 0, 0}).Data[0]
+	high := winSockaddr(winIP{128, 0, 0, 0}).Data[0]
+	for _, r := range routes.Rows() {
+		if r.DestinationPrefix.PrefixLength == 1 && (own == 0 || r.InterfaceLuid != own) {
+			dst := r.DestinationPrefix.Prefix.Data[0]
+			if dst == low || dst == high {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func winOriginalDefault() (winExit, error) {
+	if !winSplitAvailable(0) {
+		return winExit{}, ErrConflict
+	}
+	return winBest(winIP{}, 0)
+}
+
+func winSystemDNS(luid uint64, maxCount int) []netip.Addr {
+	if maxCount <= 0 {
+		return nil
+	}
+	size := uint32(16 << 10)
+	var buf []byte
+	for range 3 {
+		buf = make([]byte, size)
+		err := windows.GetAdaptersAddresses(windows.AF_INET, 0, 0, (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0])), &size)
+		if err == nil {
+			break
+		}
+		if err != windows.ERROR_BUFFER_OVERFLOW {
+			return nil
+		}
+	}
+	if len(buf) == 0 {
+		return nil
+	}
+	var out []netip.Addr
+	for aa := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0])); aa != nil; aa = aa.Next {
+		if luid != 0 && aa.Luid != luid {
+			continue
+		}
+		for dns := aa.FirstDnsServerAddress; dns != nil; dns = dns.Next {
+			if dns.Address.Sockaddr == nil {
+				continue
+			}
+			sa := (*windows.RawSockaddrInet4)(unsafe.Pointer(dns.Address.Sockaddr))
+			if sa.Family != windows.AF_INET {
+				continue
+			}
+			ip := netip.AddrFrom4(sa.Addr)
+			if tunroute.IsPublicUnicastIPv4(ip) && !slices.Contains(out, ip) {
+				out = append(out, ip)
+				if len(out) >= maxCount {
+					return out
+				}
+			}
+		}
+	}
+	return out
+}
+
+func winCollectPublicExcludes(original winExit, upstream winIP, bypassDNS bool) []netip.Prefix {
+	var excludes []netip.Prefix
+	if upstream != (winIP{}) {
+		ip := netip.AddrFrom4(upstream)
+		if tunroute.IsPublicUnicastIPv4(ip) {
+			excludes = append(excludes, netip.PrefixFrom(ip, 32))
+		}
+	}
+	if bypassDNS {
+		for _, dns := range winSystemDNS(original.luid, 4) {
+			excludes = append(excludes, netip.PrefixFrom(dns, 32))
+		}
+	}
+	return excludes
+}
+
+func (n *winNetwork) installPublic(p *winPipe, luid uint64, original winExit, upstream, local winIP, bypassDNS bool) error {
+	if luid == 0 || luid == original.luid || !p.connected() {
+		return ErrDeviceUnavailable
+	}
+	iface := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: luid}
+	if err := windows.GetIpInterfaceEntry(&iface); err != nil || iface.InterfaceLuid != luid || iface.InterfaceIndex == original.index {
+		return ErrConflict
+	}
+	iface.SitePrefixLength, iface.NlMtu, iface.DadTransmits = 0, winMTU, 0
+	if rc, _, _ := winSetInterface.Call(uintptr(unsafe.Pointer(&iface))); rc != 0 {
+		return winIPError(rc)
+	}
+	var a windows.MibUnicastIpAddressRow
+	winInitAddr.Call(uintptr(unsafe.Pointer(&a)))
+	a.InterfaceLuid = luid
+	a.Address.Family = windows.AF_INET
+	a.Address.Flowinfo = winSockaddr(local).Data[0]
+	a.OnLinkPrefixLength = 32
+	if !winAvailable(local, 0) {
+		return ErrConflict
+	}
+	if rc, _, _ := winCreateAddr.Call(uintptr(unsafe.Pointer(&a))); rc != 0 {
+		return winIPError(rc)
+	}
+	n.releaseAddr = func() uintptr {
+		rc, _, _ := winDeleteAddr.Call(uintptr(unsafe.Pointer(&a)))
+		return rc
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status := a
+		if !p.connected() || windows.GetUnicastIpAddressEntry(&status) != nil || time.Now().After(deadline) {
+			return ErrDeviceUnavailable
+		}
+		if status.DadState == windows.IpDadStatePreferred {
+			break
+		}
+		if status.DadState != windows.IpDadStateTentative {
+			return ErrConflict
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	current, err := winOriginalDefault()
+	if err != nil || current != original || !p.connected() {
+		return ErrConflict
+	}
+	routes := tunroute.PublicIPv4Routes(winCollectPublicExcludes(original, upstream, bypassDNS))
+	if len(routes) == 0 {
+		return ErrConflict
+	}
+	for _, pfx := range routes {
+		row := winPrefixRoute(luid, pfx)
+		if rc, _, _ := winCreateRoute.Call(uintptr(unsafe.Pointer(&row))); rc != 0 {
+			return winIPError(rc)
+		}
+		rCopy := row
+		n.extraRoutes = append(n.extraRoutes, func() uintptr {
+			rc, _, _ := winDeleteRoute.Call(uintptr(unsafe.Pointer(&rCopy)))
+			return rc
+		})
+	}
+	probe, ok := tunroute.ProbePublicIPv4(routes)
+	if !ok {
+		return ErrConflict
+	}
+	selected, err := winBest(probe.As4(), 0)
+	bound, bindErr := winBest(probe.As4(), original.index)
+	if err != nil || selected.luid != luid || selected.source != local ||
+		bindErr != nil || bound != original || !p.connected() {
+		return ErrConflict
+	}
+	return nil
+}
+
+type winParsedReq struct {
+	allPublic       bool
+	bypassSystemDNS bool
+	target          winIP
+	upstream        winIP
+	original        winExit
+}
+
+func winRequestSpec(req []byte) (winParsedReq, error) {
+	if len(req) == 20 {
+		target, upstream, original, err := winRequest(req)
+		return winParsedReq{target: target, upstream: upstream, original: original}, err
+	}
+	if len(req) != 21 {
+		return winParsedReq{}, ErrPermission
+	}
+	flags := req[20]
+	if flags&winFlagAllPublic == 0 || flags & ^(winFlagAllPublic|winFlagBypassDNS) != 0 {
+		return winParsedReq{}, ErrPermission
+	}
+	if winIP(req[:4]) != (winIP{}) {
+		return winParsedReq{}, ErrPermission
+	}
+	upstream := winIP(req[4:8])
+	cfg := Config{Mode: ModeTUN, Scope: ScopeAllPublicIPv4, Exit: Direct}
+	if upstream != (winIP{}) {
+		cfg.Exit, cfg.Upstream = HTTPProxy, netip.AddrFrom4(upstream).String()+":1"
+	}
+	if cfg.Validate() != nil {
+		return winParsedReq{}, ErrPermission
+	}
+	original, err := winOriginalDefault()
+	if err != nil || original.luid != binary.LittleEndian.Uint64(req[8:]) || original.source != winIP(req[16:20]) {
+		return winParsedReq{}, ErrConflict
+	}
+	return winParsedReq{
+		allPublic:       true,
+		bypassSystemDNS: flags&winFlagBypassDNS != 0,
+		upstream:        upstream,
+		original:        original,
+	}, nil
 }
 
 func winRequest(req []byte) (target, upstream winIP, original winExit, err error) {

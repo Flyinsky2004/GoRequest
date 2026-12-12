@@ -238,7 +238,10 @@ func diagScope(cfg Config) string {
 	case ModeProxy:
 		return "loopback_proxy"
 	case ModeTUN:
-		return "single_ipv4"
+		if cfg.EffectiveScope() == ScopeAllPublicIPv4 {
+			return string(ScopeAllPublicIPv4)
+		}
+		return string(ScopeSingleIPv4)
 	default:
 		return "none"
 	}

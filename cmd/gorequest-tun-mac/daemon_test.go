@@ -24,6 +24,17 @@ func TestDaemonTarget(t *testing.T) {
 			t.Fatalf("invalid frame at %d returned %v, %d", tc.offset, ip, code)
 		}
 	}
+
+	grm2 := append([]byte{'G', 'R', 'M', '2', flagBypassSystemDNS, 198, 51, 100, 9}, nonce[:]...)
+	treq, code := daemonTunnelRequest(grm2, nonce)
+	if code != 0 || !treq.allPublic || !treq.bypassSystemDNS || treq.upstream != ([4]byte{198, 51, 100, 9}) {
+		t.Fatalf("valid GRM2 daemon request rejected: %+v code=%d", treq, code)
+	}
+	badNonce := append([]byte(nil), grm2...)
+	badNonce[len(badNonce)-1] ^= 0xff
+	if _, code := daemonTunnelRequest(badNonce, nonce); code != incompatible {
+		t.Fatalf("bad GRM2 nonce accepted: code=%d", code)
+	}
 }
 
 func TestDaemonRequestFraming(t *testing.T) {

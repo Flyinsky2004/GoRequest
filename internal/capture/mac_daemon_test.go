@@ -55,6 +55,14 @@ func TestMacDaemonProtocol(t *testing.T) {
 	if string(req[:]) != "GRM1\xc0\x00\x02\x01"+"0123456789abcdef" {
 		t.Fatal("unexpected request layout")
 	}
+	grm2 := macDaemonRequestFrame(macAuthSpec{
+		allPublic:       true,
+		upstream:        [4]byte{203, 0, 113, 5},
+		bypassSystemDNS: true,
+	}, [16]byte([]byte("0123456789abcdef")))
+	if len(grm2) != 25 || string(grm2[:4]) != "GRM2" || grm2[4] != macFlagBypassDNS || string(grm2[5:9]) != "\xcb\x00\x71\x05" || string(grm2[9:]) != "0123456789abcdef" {
+		t.Fatalf("unexpected GRM2 layout: %x", grm2)
+	}
 	for code, want := range map[byte]error{1: ErrComponent, 70: ErrPermission, 71: ErrConflict, 72: ErrDeviceUnavailable, 73: ErrComponent, 255: ErrComponent} {
 		if fd, _, err := macDecodeReply([]byte{code}, -1); fd != -1 || err != want {
 			t.Fatalf("status %d returned %v", code, err)

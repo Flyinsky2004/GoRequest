@@ -134,10 +134,14 @@ func macSignedPair(ctx context.Context, exe string, pid int) bool {
 }
 
 func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat_t, socket string) (int, macExit, error) {
-	return macAuthorizeDaemonWithSink(ctx, target, endpoint, socket, nil)
+	return macAuthorizeDaemonSpec(ctx, macAuthSpec{target: target}, endpoint, socket, nil)
 }
 
 func macAuthorizeDaemonWithSink(ctx context.Context, target [4]byte, endpoint *unix.Stat_t, socket string, sink *diagSink) (int, macExit, error) {
+	return macAuthorizeDaemonSpec(ctx, macAuthSpec{target: target}, endpoint, socket, sink)
+}
+
+func macAuthorizeDaemonSpec(ctx context.Context, spec macAuthSpec, endpoint *unix.Stat_t, socket string, sink *diagSink) (int, macExit, error) {
 	exe, err := os.Executable()
 	helper := macHelperPath(exe)
 	if socket == maclocal.Socket {
@@ -228,8 +232,8 @@ func macAuthorizeDaemonWithSink(ctx context.Context, target [4]byte, endpoint *u
 	if err := ctx.Err(); err != nil {
 		return -1, macExit{}, err
 	}
-	request := macDaemonRequest(target, [16]byte(hello[4:]))
-	if n, err := stream.Write(request[:]); err != nil || n != len(request) || stream.CloseWrite() != nil {
+	request := macDaemonRequestFrame(spec, [16]byte(hello[4:]))
+	if n, err := stream.Write(request); err != nil || n != len(request) || stream.CloseWrite() != nil {
 		sink.recordOpenDetail("mac_daemon_req_write")
 		return -1, macExit{}, ErrDeviceUnavailable
 	}
@@ -260,6 +264,30 @@ func macDaemonRequest(target [4]byte, nonce [16]byte) [24]byte {
 	copy(request[4:8], target[:])
 	copy(request[8:], nonce[:])
 	return request
+}
+
+func macSudoRequest(spec macAuthSpec) []byte {
+	if !spec.allPublic {
+		return append([]byte("GRM1"), spec.target[:]...)
+	}
+	var flags byte
+	if spec.bypassSystemDNS {
+		flags |= macFlagBypassDNS
+	}
+	req := make([]byte, 9)
+	copy(req[:4], "GRM2")
+	req[4] = flags
+	copy(req[5:9], spec.upstream[:])
+	return req
+}
+
+func macDaemonRequestFrame(spec macAuthSpec, nonce [16]byte) []byte {
+	if !spec.allPublic {
+		frame := macDaemonRequest(spec.target, nonce)
+		return frame[:]
+	}
+	base := macSudoRequest(spec)
+	return append(base, nonce[:]...)
 }
 
 // Read through the Go poller so the deadline also covers fragmented

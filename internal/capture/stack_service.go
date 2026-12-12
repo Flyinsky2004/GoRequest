@@ -17,6 +17,8 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+
+	"gorequest/internal/tunroute"
 )
 
 func init() { registerStack(openStack) }
@@ -36,12 +38,15 @@ func (l stackLink) WritePackets(pkts stack.PacketBufferList) (int, tcpip.Error) 
 }
 
 type stackService struct {
-	session *Session
-	device  Device
-	target  tcpip.Address
-	mtu     int
-	link    stackLink
-	net     *stack.Stack
+	session     *Session
+	device      Device
+	allPublic   bool
+	target      tcpip.Address
+	hasUpstream bool
+	upstream    tcpip.Address
+	mtu         int
+	link        stackLink
+	net         *stack.Stack
 
 	ctx     context.Context
 	cancel  context.CancelCauseFunc
@@ -65,10 +70,21 @@ func openStack(ctx context.Context, s *Session, dev Device) (Service, error) {
 	if cfg.Mode != ModeTUN || cfg.Validate() != nil {
 		return nil, ErrTarget
 	}
-	target := tcpip.AddrFrom4(netip.MustParseAddr(cfg.TargetIPv4).As4())
+	allPublic := cfg.EffectiveScope() == ScopeAllPublicIPv4
+	var target tcpip.Address
+	if !allPublic {
+		target = tcpip.AddrFrom4(netip.MustParseAddr(cfg.TargetIPv4).As4())
+	}
+	var hasUpstream bool
+	var upstream tcpip.Address
+	if up, ok := cfg.UpstreamIPv4(); ok {
+		hasUpstream = true
+		upstream = tcpip.AddrFrom4(up)
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	c := &stackService{
-		session: s, device: dev, mtu: mtu, target: target, ctx: ctx, cancel: cancel,
+		session: s, device: dev, allPublic: allPublic, target: target,
+		hasUpstream: hasUpstream, upstream: upstream, mtu: mtu, ctx: ctx, cancel: cancel,
 		link: stackLink{channel.New(128, uint32(mtu), "")},
 		net: stack.New(stack.Options{
 			NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
@@ -79,17 +95,30 @@ func openStack(ctx context.Context, s *Session, dev Device) (Service, error) {
 	}
 	c.installTCP()
 	c.net.SetTransportProtocolHandler(udp.ProtocolNumber, c.handleUDP)
-	// Only the selected /32 is local to this private stack. Its return
-	// route goes to the in-memory channel, never to a system interface.
-	addr := tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: target.WithPrefix()}
 	send := tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: 64 << 10, Max: 256 << 10}
 	recv := tcpip.TCPReceiveBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: 64 << 10, Max: 256 << 10}
 	if c.net.SetTransportProtocolOption(tcp.ProtocolNumber, &send) != nil ||
 		c.net.SetTransportProtocolOption(tcp.ProtocolNumber, &recv) != nil ||
-		c.net.CreateNIC(stackNIC, c.link) != nil ||
-		c.net.AddProtocolAddress(stackNIC, addr, stack.AddressProperties{}) != nil {
+		c.net.CreateNIC(stackNIC, c.link) != nil {
 		c.Close()
 		return nil, ErrStackUnavailable
+	}
+	if allPublic {
+		// Promiscuous + spoofing lets this private stack terminate TCP/UDP for
+		// any in-scope public IPv4 destination without binding every address.
+		if c.net.SetPromiscuousMode(stackNIC, true) != nil ||
+			c.net.SetSpoofing(stackNIC, true) != nil {
+			c.Close()
+			return nil, ErrStackUnavailable
+		}
+	} else {
+		// Only the selected /32 is local to this private stack. Its return
+		// route goes to the in-memory channel, never to a system interface.
+		addr := tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: target.WithPrefix()}
+		if c.net.AddProtocolAddress(stackNIC, addr, stack.AddressProperties{}) != nil {
+			c.Close()
+			return nil, ErrStackUnavailable
+		}
 	}
 	c.net.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: stackNIC}})
 	if err := ctx.Err(); err != nil {
@@ -222,15 +251,29 @@ func (c *stackService) readDevice(in chan<- *stack.PacketBuffer) {
 	}
 }
 
+func (c *stackService) inScopeAddr(addr tcpip.Address) bool {
+	if addr.Len() != 4 {
+		return false
+	}
+	if !c.allPublic {
+		return addr == c.target
+	}
+	if c.hasUpstream && addr == c.upstream {
+		return false
+	}
+	return tunroute.IsPublicUnicastIPv4Bytes(addr.As4())
+}
+
 func (c *stackService) acceptIP(b []byte) bool {
 	ip := header.IPv4(b)
+	dst := ip.DestinationAddress()
 	if !ip.IsValid(len(b)) || int(ip.TotalLength()) != len(b) || !ip.IsChecksumValid() ||
-		ip.DestinationAddress() != c.target || ip.TTL() == 0 ||
+		!c.inScopeAddr(dst) || ip.TTL() == 0 ||
 		ip.Flags() & ^uint8(header.IPv4FlagDontFragment|header.IPv4FlagMoreFragments) != 0 {
 		return false
 	}
 	src := netip.AddrFrom4(ip.SourceAddress().As4())
-	if (!src.IsGlobalUnicast() && !src.IsLinkLocalUnicast()) || src.As4()[0] == 0 || src.As4()[0] >= 240 || ip.SourceAddress() == c.target {
+	if (!src.IsGlobalUnicast() && !src.IsLinkLocalUnicast()) || src.As4()[0] == 0 || src.As4()[0] >= 240 || ip.SourceAddress() == dst {
 		return false
 	}
 	if ip.More() || ip.FragmentOffset() != 0 {
@@ -265,7 +308,7 @@ func (c *stackService) writeDevice() {
 			detail = "stack_write_mtu"
 		case !header.IPv4(b).IsValid(len(b)) || int(header.IPv4(b).TotalLength()) != len(b):
 			detail = "stack_write_invalid_ipv4"
-		case header.IPv4(b).SourceAddress() != c.target:
+		case !c.inScopeAddr(header.IPv4(b).SourceAddress()):
 			detail = "stack_write_scope"
 		}
 		if detail == "" && c.ctx.Err() == nil {

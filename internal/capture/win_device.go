@@ -17,6 +17,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"gorequest/internal/tunroute"
 )
 
 func init() { registerDevice(openWinDevice) }
@@ -29,7 +31,10 @@ var winShellExecute = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExec
 
 type winDevice struct {
 	pipe          *winPipe
+	allPublic     bool
 	target, local winIP
+	hasUpstream   bool
+	upstream      winIP
 	original      winExit
 	direct        bool
 	once          sync.Once
@@ -105,8 +110,15 @@ func openWinDevice(ctx context.Context, cfg Config) (Device, error) {
 		sink.recordOpenDetail("win_open_bundle")
 		return nil, err
 	}
-	target := netip.MustParseAddr(cfg.TargetIPv4).As4()
-	exit, err := winOriginal(target)
+	allPublic := cfg.EffectiveScope() == ScopeAllPublicIPv4
+	var target winIP
+	var exit winExit
+	if allPublic {
+		exit, err = winOriginalDefault()
+	} else {
+		target = netip.MustParseAddr(cfg.TargetIPv4).As4()
+		exit, err = winOriginal(target)
+	}
 	if err != nil || ctx.Err() != nil {
 		b.close()
 		if err != nil {
@@ -155,7 +167,17 @@ func openWinDevice(ctx context.Context, cfg Config) (Device, error) {
 	}
 	stop := context.AfterFunc(ctx, p.interrupt)
 	defer stop()
-	d := &winDevice{pipe: p, target: target, original: exit, direct: cfg.Exit == Direct, sink: sink}
+	upstream, hasUpstream := cfg.UpstreamIPv4()
+	d := &winDevice{
+		pipe:        p,
+		allPublic:   allPublic,
+		target:      target,
+		hasUpstream: hasUpstream,
+		upstream:    upstream,
+		original:    exit,
+		direct:      cfg.Exit == Direct,
+		sink:        sink,
+	}
 	d.open.Store(true)
 	if err := d.handshake(cfg); err != nil {
 		sink.recordOpenDetail("win_open_handshake")
@@ -214,21 +236,31 @@ func (d *winDevice) handshake(cfg Config) error {
 	if err != nil || pid == 0 || windows.GetNamedPipeClientProcessId(p.handle, &client) != nil || client != pid {
 		return ErrPermission
 	}
-	// Only the two IPv4 literals and original interface identity cross UAC.
+	// Only fixed IPv4 literals, scope flags, and original interface identity cross UAC.
 	// The helper independently resolves the route before changing anything.
-	var req [20]byte
-	copy(req[:], d.target[:])
+	var reqBuf [21]byte
+	reqLen := 20
+	if d.allPublic {
+		reqLen = 21
+		flags := winFlagAllPublic
+		if cfg.BypassSystemDNS() {
+			flags |= winFlagBypassDNS
+		}
+		reqBuf[20] = flags
+	} else {
+		copy(reqBuf[:], d.target[:])
+	}
 	if !d.direct {
 		upstream := netip.MustParseAddrPort(cfg.Upstream).Addr().As4()
-		copy(req[4:], upstream[:])
+		copy(reqBuf[4:], upstream[:])
 	}
-	binary.LittleEndian.PutUint64(req[8:], d.original.luid)
-	copy(req[16:], d.original.source[:])
-	if _, err := p.message(winWrite, req[:], winHandshakeMS); err != nil {
+	binary.LittleEndian.PutUint64(reqBuf[8:], d.original.luid)
+	copy(reqBuf[16:], d.original.source[:])
+	if _, err := p.message(winWrite, reqBuf[:reqLen], winHandshakeMS); err != nil {
 		return err
 	}
 	n, err := p.message(winRead, d.local[:], winHandshakeMS)
-	if err != nil || n != 4 || !winLocalIP(d.local, d.target, winIP(req[4:8])) {
+	if err != nil || n != 4 || !winLocalIP(d.local, d.target, winIP(reqBuf[4:8])) {
 		return ErrDeviceUnavailable
 	}
 	return nil
@@ -244,6 +276,31 @@ func winPacket(b []byte, src, dst winIP) bool {
 	return h >= 20 && h <= len(b) && winIP(b[12:16]) == src && winIP(b[16:20]) == dst
 }
 
+func winAcceptsRemote(addr winIP, allPublic bool, target, upstream winIP) bool {
+	if !allPublic {
+		return addr == target
+	}
+	if upstream != (winIP{}) && addr == upstream {
+		return false
+	}
+	return tunroute.IsPublicUnicastIPv4Bytes(addr)
+}
+
+func winPacketScoped(b []byte, local winIP, allPublic bool, target, upstream winIP, outbound bool) bool {
+	if len(b) < 20 || len(b) > winMTU || b[0]>>4 != 4 || int(binary.BigEndian.Uint16(b[2:])) != len(b) {
+		return false
+	}
+	h := int(b[0]&15) * 4
+	if h < 20 || h > len(b) {
+		return false
+	}
+	src, dst := winIP(b[12:16]), winIP(b[16:20])
+	if outbound {
+		return dst == local && winAcceptsRemote(src, allPublic, target, upstream)
+	}
+	return src == local && winAcceptsRemote(dst, allPublic, target, upstream)
+}
+
 func (d *winDevice) ReadPacket(b []byte) (int, error) {
 	if len(b) < winMTU {
 		return 0, io.ErrShortBuffer
@@ -255,7 +312,7 @@ func (d *winDevice) ReadPacket(b []byte) (int, error) {
 		}
 		return 0, ErrService
 	}
-	if !winPacket(b[:n], d.local, d.target) {
+	if !winPacketScoped(b[:n], d.local, d.allPublic, d.target, d.upstream, false) {
 		if d.open.Load() {
 			d.recordDiagError(StageDeviceRead, ErrService, "win_read_invalid_packet")
 		}
@@ -266,7 +323,7 @@ func (d *winDevice) ReadPacket(b []byte) (int, error) {
 }
 
 func (d *winDevice) WritePacket(b []byte) error {
-	if !winPacket(b, d.target, d.local) {
+	if !winPacketScoped(b, d.local, d.allPublic, d.target, d.upstream, true) {
 		if d.open.Load() {
 			d.recordDiagError(StageDeviceWrite, ErrService, "win_write_target")
 		}
@@ -285,9 +342,23 @@ func (d *winDevice) WritePacket(b []byte) error {
 
 func (d *winDevice) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, _, ok := endpoint(addr)
-	if !d.direct || !ok || host != netip.AddrFrom4(d.target).String() || network != "tcp4" && network != "udp4" {
+	ip, err := netip.ParseAddr(host)
+	if !d.direct || !ok || err != nil || !ip.Is4() || !winAcceptsRemote(ip.As4(), d.allPublic, d.target, d.upstream) || network != "tcp4" && network != "udp4" {
 		return nil, ErrLoop
 	}
+	return d.dialBound(ctx, network, addr, ip.As4())
+}
+
+func (d *winDevice) DialUpstream(ctx context.Context, addr string) (net.Conn, error) {
+	host, _, ok := endpoint(addr)
+	ip, err := netip.ParseAddr(host)
+	if d.direct || !d.allPublic || !d.hasUpstream || !ok || err != nil || !ip.Is4() || ip.As4() != d.upstream || ip.IsLoopback() {
+		return nil, ErrLoop
+	}
+	return d.dialBound(ctx, "tcp4", addr, ip.As4())
+}
+
+func (d *winDevice) dialBound(ctx context.Context, network, addr string, dst winIP) (net.Conn, error) {
 	src := net.IP(d.original.source[:])
 	var local net.Addr = &net.TCPAddr{IP: src}
 	if network == "udp4" {
@@ -301,7 +372,7 @@ func (d *winDevice) DialContext(ctx context.Context, network, addr string) (net.
 		}
 		// Interface indices can be reused after disconnect. Also verify the
 		// original LUID and source and bind both before connect (including UDP).
-		current, err := winBest(d.target, d.original.index)
+		current, err := winBest(dst, d.original.index)
 		if err != nil || current != d.original {
 			return ErrDial
 		}

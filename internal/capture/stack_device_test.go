@@ -264,3 +264,126 @@ func TestStackCancelHandshakeAndCloseBeforeServe(t *testing.T) {
 		d.Close()
 	}
 }
+
+func stackTestIPTo(proto tcpip.TransportProtocolNumber, src, dst tcpip.Address, n int) header.IPv4 {
+	ip := make(header.IPv4, header.IPv4MinimumSize+n)
+	ip.Encode(&header.IPv4Fields{
+		TotalLength: uint16(len(ip)), TTL: 64, Protocol: uint8(proto),
+		SrcAddr: src, DstAddr: dst,
+	})
+	ip.SetChecksum(^ip.CalculateChecksum())
+	return ip
+}
+
+func stackTestSynTo(dst tcpip.Address, srcPort, dstPort uint16) header.IPv4 {
+	ip := stackTestIPTo(header.TCPProtocolNumber, stackTestLocal, dst, header.TCPMinimumSize)
+	h := header.TCP(ip.Payload())
+	h.Encode(&header.TCPFields{
+		SrcPort: srcPort, DstPort: dstPort, SeqNum: 1,
+		DataOffset: header.TCPMinimumSize, WindowSize: 32768, Flags: header.TCPFlagSyn,
+	})
+	sum := header.PseudoHeaderChecksum(header.TCPProtocolNumber, stackTestLocal, dst, uint16(len(h)))
+	h.SetChecksum(^checksum.Checksum(h, sum))
+	return ip
+}
+
+func stackTestUDPTo(dst tcpip.Address, srcPort, dstPort uint16, data string) header.IPv4 {
+	ip := stackTestIPTo(header.UDPProtocolNumber, stackTestLocal, dst, header.UDPMinimumSize+len(data))
+	h := header.UDP(ip.Payload())
+	h.Encode(&header.UDPFields{SrcPort: srcPort, DstPort: dstPort, Length: uint16(len(h))})
+	copy(h.Payload(), data)
+	return ip
+}
+
+func TestStackAllPublicIPv4MultiTarget(t *testing.T) {
+	d := stackNewDevice()
+	cfg := Config{Mode: ModeTUN, Scope: ScopeAllPublicIPv4, Exit: Direct}
+	b := backends{stack: installed.stack, device: func(context.Context, Config) (Device, error) { return d, nil }}
+	s, err := b.start(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if s.Stop() == ErrStopTimeout {
+			t.Error("stack teardown stalled")
+		}
+	})
+
+	dstA := tcpip.AddrFrom4([4]byte{192, 0, 2, 10})
+	dstB := tcpip.AddrFrom4([4]byte{198, 51, 100, 20})
+	lan := tcpip.AddrFrom4([4]byte{192, 168, 1, 1})
+
+	// LAN target must be silently dropped; both public targets must receive SYN-ACK.
+	d.in <- stackTestSynTo(lan, 50001, 80)
+	d.in <- stackTestSynTo(dstA, 50002, 443)
+	d.in <- stackTestSynTo(dstB, 50003, 8443)
+
+	seen := map[tcpip.Address]bool{}
+	for range 2 {
+		select {
+		case raw := <-d.out:
+			ip := header.IPv4(raw)
+			if !ip.IsValid(len(raw)) || ip.DestinationAddress() != stackTestLocal || ip.TransportProtocol() != header.TCPProtocolNumber {
+				t.Fatalf("invalid SYN-ACK reply: src=%v dst=%v", ip.SourceAddress(), ip.DestinationAddress())
+			}
+			tcpHdr := header.TCP(ip.Payload())
+			if !tcpHdr.Flags().Contains(header.TCPFlagSyn | header.TCPFlagAck) {
+				t.Fatalf("expected SYN-ACK, got flags=%v", tcpHdr.Flags())
+			}
+			seen[ip.SourceAddress()] = true
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for multi-target SYN-ACK")
+		}
+	}
+	if !seen[dstA] || !seen[dstB] || seen[lan] {
+		t.Fatalf("unexpected SYN-ACK sources: %+v", seen)
+	}
+
+	snap := s.Snapshot()
+	if snap.Active != 2 || len(snap.ActiveFlows) != 2 {
+		t.Fatalf("expected 2 live multi-target flows, got active=%d activeFlows=%d", snap.Active, len(snap.ActiveFlows))
+	}
+	if snap.Diagnostics.Scope != string(ScopeAllPublicIPv4) {
+		t.Fatalf("diagnostics scope = %q, want %q", snap.Diagnostics.Scope, ScopeAllPublicIPv4)
+	}
+	if s.Stop() != nil || s.Snapshot().Active != 0 {
+		t.Fatal("clean stop failed for all-public-IPv4 stack")
+	}
+}
+
+func TestStackAllPublicIPv4ProxyExcludesUpstreamAndBlocksUDP(t *testing.T) {
+	d := stackNewDevice()
+	cfg := Config{Mode: ModeTUN, Scope: ScopeAllPublicIPv4, Exit: HTTPProxy, Upstream: "203.0.113.5:3128"}
+	b := backends{stack: installed.stack, device: func(context.Context, Config) (Device, error) { return d, nil }}
+	s, err := b.start(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if s.Stop() == ErrStopTimeout {
+			t.Error("stack teardown stalled")
+		}
+	})
+
+	// Upstream IPv4 and private LAN must be ignored by stack acceptIP;
+	// public non-upstream UDP must be blocked and logged with ErrUDPBlocked.
+	d.in <- stackTestUDPTo(tcpip.AddrFrom4([4]byte{203, 0, 113, 5}), 51000, 3128, "up")
+	d.in <- stackTestUDPTo(tcpip.AddrFrom4([4]byte{10, 0, 0, 1}), 51001, 53, "lan")
+	d.in <- stackTestUDPTo(tcpip.AddrFrom4([4]byte{198, 51, 100, 30}), 51002, 443, "quic")
+
+	deadline := time.After(3 * time.Second)
+	for {
+		snap := s.Snapshot()
+		if len(snap.Records) > 0 {
+			if len(snap.Records) != 1 || snap.Records[0].Target != "198.51.100.30:443" || snap.Records[0].Error != ErrUDPBlocked {
+				t.Fatalf("unexpected records: %+v", snap.Records)
+			}
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("missing ErrUDPBlocked record in all-public proxy mode")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}

@@ -108,7 +108,7 @@ func (d *macDevice) ReadPacket(dst []byte) (int, error) {
 			continue
 		}
 		p := frame[4:n]
-		if macIPv4(p, d.MTU()) && [4]byte(p[12:16]) == d.source && [4]byte(p[16:20]) == d.target {
+		if macIPv4(p, d.MTU()) && [4]byte(p[12:16]) == d.source && d.acceptsRemote([4]byte(p[16:20])) {
 			d.packetsRead.Add(1)
 			return copy(dst, p), nil
 		}
@@ -117,7 +117,7 @@ func (d *macDevice) ReadPacket(dst []byte) (int, error) {
 }
 
 func (d *macDevice) WritePacket(p []byte) error {
-	if !macIPv4(p, d.MTU()) || [4]byte(p[12:16]) != d.target || [4]byte(p[16:20]) != d.source {
+	if !macIPv4(p, d.MTU()) || !d.acceptsRemote([4]byte(p[12:16])) || [4]byte(p[16:20]) != d.source {
 		if d.ctx == nil || d.ctx.Err() == nil {
 			d.recordDiagError(StageDeviceWrite, ErrService, "mac_write_target")
 		}

@@ -1,4 +1,4 @@
-// Package capture coordinates explicit loopback proxy and single-host IPv4 capture.
+// Package capture coordinates explicit loopback proxy and scoped IPv4 TUN capture.
 package capture
 
 import (
@@ -7,14 +7,24 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"gorequest/internal/tunroute"
 )
 
 type Mode string
+type Scope string
 type Exit string
 
 const (
 	ModeProxy Mode = "proxy"
 	ModeTUN   Mode = "tun"
+
+	// ScopeSingleIPv4 routes only Config.TargetIPv4 (default for ModeTUN when empty).
+	ScopeSingleIPv4 Scope = "single_ipv4"
+	// ScopeAllPublicIPv4 routes public unicast IPv4 traffic via disjoint TUN
+	// prefixes while preserving the host default route and excluding loopback,
+	// private LAN/CGNAT, gateway, upstream, and (under proxy exit) system DNS.
+	ScopeAllPublicIPv4 Scope = "all_public_ipv4"
 
 	Direct    Exit = "direct"
 	HTTPProxy Exit = "http"
@@ -23,6 +33,7 @@ const (
 
 type Config struct {
 	Mode       Mode
+	Scope      Scope
 	ListenPort int
 	TargetIPv4 string
 	Exit       Exit
@@ -38,6 +49,41 @@ var (
 	ErrLoop     = errors.New("capture loop blocked")
 )
 
+// EffectiveScope returns the resolved TUN scope (defaulting empty to
+// ScopeSingleIPv4 for backward compatibility) and "" for ModeProxy.
+func (c Config) EffectiveScope() Scope {
+	if c.Mode != ModeTUN {
+		return ""
+	}
+	if c.Scope == "" {
+		return ScopeSingleIPv4
+	}
+	return c.Scope
+}
+
+// BypassSystemDNS reports whether system IPv4 DNS resolvers should bypass the
+// TUN routes (enabled for all-public-IPv4 TUN under HTTP/SOCKS5 proxy egress
+// so host UDP/53 name resolution keeps working while non-DNS UDP stays blocked).
+func (c Config) BypassSystemDNS() bool {
+	return c.Mode == ModeTUN && c.EffectiveScope() == ScopeAllPublicIPv4 && c.Exit != Direct
+}
+
+// UpstreamIPv4 returns the parsed IPv4 literal of Config.Upstream when present.
+func (c Config) UpstreamIPv4() ([4]byte, bool) {
+	if c.Upstream == "" {
+		return [4]byte{}, false
+	}
+	host, _, ok := endpoint(c.Upstream)
+	if !ok {
+		return [4]byte{}, false
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.Is4() {
+		return [4]byte{}, false
+	}
+	return ip.As4(), true
+}
+
 func (c Config) ListenAddr() string {
 	if c.Mode != ModeProxy {
 		return ""
@@ -48,12 +94,24 @@ func (c Config) ListenAddr() string {
 func (c Config) Validate() error {
 	switch c.Mode {
 	case ModeProxy:
-		if c.ListenPort < 1 || c.ListenPort > 65535 || c.TargetIPv4 != "" {
+		if c.ListenPort < 1 || c.ListenPort > 65535 || c.TargetIPv4 != "" || c.Scope != "" {
 			return ErrListen
 		}
 	case ModeTUN:
-		ip, err := netip.ParseAddr(c.TargetIPv4)
-		if c.ListenPort != 0 || err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.As4()[0] == 0 || ip.As4()[0] >= 240 {
+		if c.ListenPort != 0 {
+			return ErrTarget
+		}
+		switch c.EffectiveScope() {
+		case ScopeSingleIPv4:
+			ip, err := netip.ParseAddr(c.TargetIPv4)
+			if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.As4()[0] == 0 || ip.As4()[0] >= 240 {
+				return ErrTarget
+			}
+		case ScopeAllPublicIPv4:
+			if c.TargetIPv4 != "" {
+				return ErrTarget
+			}
+		default:
 			return ErrTarget
 		}
 	default:
@@ -75,7 +133,7 @@ func (c Config) Validate() error {
 			if err != nil || !ip.Is4() {
 				return ErrUpstream
 			}
-			if host == c.TargetIPv4 {
+			if c.EffectiveScope() == ScopeSingleIPv4 && host == c.TargetIPv4 {
 				return ErrLoop
 			}
 		}
@@ -148,4 +206,22 @@ func (c Config) isUpstream(host string, port int) bool {
 		return a.Unmap() == b.Unmap()
 	}
 	return strings.EqualFold(host, other)
+}
+
+func (c Config) isUpstreamIPv4(ip netip.Addr) bool {
+	if !ip.Is4() {
+		return false
+	}
+	up, ok := c.UpstreamIPv4()
+	return ok && up == ip.As4()
+}
+
+func (c Config) acceptsTUNIPv4(ip netip.Addr) bool {
+	if c.Mode != ModeTUN || !ip.Is4() {
+		return false
+	}
+	if c.EffectiveScope() == ScopeAllPublicIPv4 {
+		return tunroute.IsPublicUnicastIPv4(ip) && !c.isUpstreamIPv4(ip)
+	}
+	return ip.String() == c.TargetIPv4
 }
