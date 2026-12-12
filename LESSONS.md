@@ -225,3 +225,15 @@
 - 修复 commit：无（运行恢复）；按返回的 `retry_status` 查询原 task ID，实际得到 `code: 0`、`terminal: true`、`status: done` 和可用导出地址；随后下载最终 MP4，完整解码、900 帧、1920×1080、30fps 与双声道 AAC 校验通过。
 - Done right: 保留 project、timeline、task ID 和原始 JSON 结果；原聚合进程退出后，才用返回的同任务恢复命令检查，成功后只在内存解析签名地址并下载，不在消息或仓库暴露地址；最终文件存在且通过核验才算交付。
 - Seen 1× (2026-11-11).
+
+**通过 Herdr 的登录 shell 包裹启动代理后，必须核实初始任务实际送达。**
+- GR52（共同基线 `ffa0437`）以 `/bin/zsh -lc` 包裹 `agy` 和 `claude` 传给 `space.new` / `tab.new`，窗口返回终端 ID，但本轮三个已就绪终端的 `hc get` 显示 `launch_task`、`first_message` 均为空，首屏仍在空提示符，任务尚未启动。
+- 修复 commit：无产品改动。核对精确终端的状态和首屏后，用 `hc send` 补发一次，并确认进入 working。AGY 遇到已授权的新 worktree 信任提示，先确认路径和提示，再提交确认键。
+- Done right: 开 tab 后检查初始消息送达和工作状态；遇到没有投递记录的空提示符，等待终端就绪再发送，保留失败与后续确认记录。直接 argv 与登录 shell 包裹的投递表现都以实际终端证据为准。
+- Seen 1× (2026-12-12).
+
+**统计修复候选时，用单行标题明确区分标题匹配和整份提交消息匹配。**
+- GR52（`ffa0437`）在首报将 `git log --grep` 的 107 条整消息匹配描述成标题匹配。固定 HEAD 并只取 `%s` 后，标题匹配为 91 条。两次搜索结果都只能作为候选，无法对应独立缺陷数。
+- 修复 commit：无产品改动。账本 §52 同时列可重跑口径和各自数字。复查时本机 Git 拒绝合写的 `-Ei`，改用 `--extended-regexp --regexp-ignore-case` 后复现 107 条。管道计数前应检查 Git 本身是否成功。
+- Done right: 要统计标题时用 `git log <base> --no-merges --format='%s' | rg -ic 'fix|bug|regress|修复'`。审计事件时同时查实际 diff、任务报告和已知教训，把合并回灌与同一修复的补充提交去重。
+- Seen 1× (2026-12-12).
