@@ -38,6 +38,8 @@
 
 ## 3. Worktree 分组与完成清单
 
+- [ ] **GR53 抓包与出口。** 本地代理与 TUN，直连或指定上游；实际平台验证分开记录。
+
 分支统一建议 `cc/<任务ID>-<slug>`，路径建议仓库同级 `GoRequest-<任务ID>`。**这些是待创建的建议名称**；若同级目录无写权限，创建时按实际权限流程处理。一个 CC 同时只领一张卡，任务过大可在自己的 worktree 内拆连续提交，不另开相互覆盖的副本。
 
 下表 `[ ]` 表示尚未集成验收，既不是“没有人写代码”，也不是“测试失败”。未领取任务的负责人/提交/验收为“未分配 / 无 / 待验收”；实际领取情况见第 6 节。每次领取、阻塞和完成都更新第 6 节；各阶段可独立完成，不要求整条产品线一次写完。
@@ -130,6 +132,7 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
+| GR53 | 主会话编排 | 主工作区 / main | 已规划，未验收 | 产品基线 `1f1489c` | 见 §53，分卡独立验收 |
 | GR52-P | AGY | `../.worktrees/gorequest-perf-1212` / `agy/gorequest-perf-1212` | 已合入并清理，待回归 | `4417551` / `b134c5a` | 构建级通过，测试未跑。见 §52.4 |
 | GR52-S | Claude Code | `../.worktrees/gorequest-shrink-1212` / `claude/gorequest-shrink-1212` | 已合入并清理，待回归 | `f2fe4e0` / `f4a108d` | 构建级通过，测试未跑。见 §52.4 |
 | GR52-B | Claude Code | `../.worktrees/gorequest-bugs-1212` / `claude/gorequest-bugs-1212` | 已合入并清理，待回归 | `e3200c3` / `e3200c3` | 构建级通过，测试未跑。见 §52.4 |
@@ -1592,3 +1595,31 @@ main 已从 `6a0d2a6` ff-only 合入 `38eedad`，包含四路来源提交、公�
 - 每次快进后主线的构建、vet、Go 测试包编译、gofmt 和 diff 检查均通过。代码和报告的 Git 对象与各支验收版本逐文件一致。两处 `LESSONS.md` 追加冲突均保留双方条目，合并后 45 条记录通过静态结构检查。
 - 主线重跑有限模型，8 项成立、17 项反例均与预期相符。Go 常规测试、属性、fuzz 和竞态检测未跑，按 §6 保留整卡未勾选状态。
 - 已核对并关闭本轮 4 个 Herdr 终端、标签及专用空间。4 个 worktree 均已注销，对应本地分支均已删除，未推送。
+
+## 53. GR53 抓包与出口计划（2026-12-12）
+
+产品基线 `1f1489cd58208f3b481c4ef351c4246f4a2e15f5`。原型与新增依赖均隔离，不作为交付或公共代码。用户指定 Claude Code 做简单项、agy 做中等项、Codex 做难项，各用默认模型，本轮跳过代理权限确认。只验构建与静态检查。Herdr 托管，一卡一分支及同级 worktree。不得安装驱动、提升本机权限、改系统路由或运行回归。合并与清理分别待确认。
+
+### 53.1 首版工作流与取舍
+
+1. 用户在项目窗口打开抓包面板，选择一种接入模式和一个出口。开始前校验并冻结配置，换出口先停止。代理仅监听本机，应用显式指向监听地址。TUN 仅接入用户指定的 IPv4 主机，启动前显示范围，排除出口和自身流量。保持原有系统代理、DNS 和默认路由。
+2. HTTP 代理请求与 CONNECT 隧道、TUN 中的 TCP 共用直连、HTTP 上游和 SOCKS5 出口。指定上游不可用时明确失败，禁止静默改为直连。UDP 首版只支持 TUN 直连，代理出口下显式阻断并标记。HTTPS 仅记录隧道元数据，不安装 CA，不解密正文。全局接管、按应用分流、IPv6 TUN 和 HTTPS 解密留待另行设计。
+3. 记录接入方式、目标、选定出口、实际结果、时长和双向字节，支持筛选与清空。内存有界，默认不保存查询值、敏感头、凭证和正文。关闭窗口或停止时取消所有连接、回收设备和本次创建的路由。冲突时保留用户原配置并中止，异常退出可恢复。
+4. 平台后端通过统一的分组读写、出口绑定与释放接口接入。macOS 12+ Intel/Apple Silicon 评估 [utun](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/net/if_utun.h) 与独立授权组件。Windows x64/ARM64 使用 [Wintun 官方签名组件](https://www.wintun.net/) 和 [IP Helper 路由接口](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-createipforwardentry2)。桌面进程保持普通权限。权限拒绝、缺组件、架构不符时显示原因，代理入口仍可用。两端均需验证组件来源、权限边界及退出清理。
+
+### 53.2 依赖、文件与验收
+
+| 卡 | 负责人 | 独占范围与预计规模 | 独立判据 |
+| --- | --- | --- | --- |
+| GR53-K | Codex | 公共契约、会话与出口，internal/capture 顶层基础文件及 go.mod/go.sum，约 6–10 文件 | 固定接口能独立构建，校验非法出口、防回环、取消、记录上限和补偿清理 |
+| GR53-D | Claude Code | docs/gr53-acceptance.md 与 docs/gr53-help.md 两份文档 | 双语帮助、双平台安装与故障矩阵，明确未实测 |
+| GR53-P | agy | internal/capture/proxy_*.go，约 3 文件 | 本机 HTTP/CONNECT 共用出口，脱敏并回收长连接 |
+| GR53-U | agy | internal/desktop/capture*.go、app.go、workspace.go，约 5 文件 | 原生菜单、双语、配置、实时列表、窗口取消 |
+| GR53-T | Codex | internal/capture/stack_*.go，约 4 文件 | 用户态 IPv4 TCP/UDP 转发，端到端计量、背压、取消与 UDP 阻断 |
+| GR53-M | Codex | internal/capture/mac_*.go、cmd/gorequest-tun-mac，约 5 文件 | utun 授权、目标路由、出口避环、异常回收，双 macOS 架构编译 |
+| GR53-W | Codex | internal/capture/win_*.go、cmd/gorequest-tun-win，约 6 文件 | Wintun 与 UAC 组件、目标路由、退出恢复，两种 Windows 架构编译 |
+| GR53-B | agy | 打包脚本、mygo.json、.github/workflows/release.yml，约 4 文件 | Mac 应用、Windows 安装器和便携包的组件与许可证清单，静态校验 |
+
+K 与 D 先并行。K 独立验收后，P/U/T/M/W/B 从同一 K 提交分出，各卡只依赖 K 的接口，禁止互改。各自仅在本 worktree 追加必要的 LESSONS.md，汇总时去重。实际卡片登记随派工更新。主会话复核 diff、未跟踪文件、跨卡注册与构建，不将替身、交叉编译或文档当作实测。
+
+构建级检查包括 Go 格式、vet、构建、测试包只编译不运行和 CGO_ENABLED=0 的 darwin/windows × amd64/arm64 构建。平台收发、权限弹窗、VPN 共存、退出后路由对比、运行时防泄漏、race 和完整回归均属未验证项。验收后逐项报告，未经确认不合并和清理。
