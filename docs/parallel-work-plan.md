@@ -132,7 +132,15 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR53 | 主会话编排 | 主工作区 / main | 已规划，未验收 | 产品基线 `1f1489c` | 见 §53，分卡独立验收 |
+| GR53 | 主会话编排 | 主工作区 / main | 构建级验收，待决定合并与清理 | 产品基线 `1f1489c` | 见 §53，分卡独立验收 |
+| GR53-K | Codex | `../.worktrees/gr53-k` / `codex/gr53-k` | 构建级通过 | `741f95d` | Herdr t1mq，测试未跑 |
+| GR53-D | Claude Code | `../.worktrees/gr53-d` / `claude/gr53-d` | 构建级通过 | `02bab6e` | Herdr t1mr，测试未跑 |
+| GR53-M | Codex | `../.worktrees/gr53-m` / `codex/gr53-m` | 构建级通过 | `deac083` | Herdr t1ms，测试未跑 |
+| GR53-W | Codex | `../.worktrees/gr53-w` / `codex/gr53-w` | 构建级通过 | `8d77945` | Herdr t1mt，测试未跑 |
+| GR53-T | Codex | `../.worktrees/gr53-t` / `codex/gr53-t` | 构建级通过 | `63f7f7a` | Herdr t1mv，测试未跑 |
+| GR53-P | agy | `../.worktrees/gr53-p` / `agy/gr53-p` | 构建级通过 | `d0cfafa` | Herdr t1mw，测试未跑 |
+| GR53-U | agy | `../.worktrees/gr53-u` / `agy/gr53-u` | 构建级通过 | `89e2d64` | Herdr t1mx，测试未跑 |
+| GR53-B | agy | `../.worktrees/gr53-b` / `agy/gr53-b` | 构建级通过 | `6e29f44` | Herdr t1my，测试未跑 |
 | GR52-P | AGY | `../.worktrees/gorequest-perf-1212` / `agy/gorequest-perf-1212` | 已合入并清理，待回归 | `4417551` / `b134c5a` | 构建级通过，测试未跑。见 §52.4 |
 | GR52-S | Claude Code | `../.worktrees/gorequest-shrink-1212` / `claude/gorequest-shrink-1212` | 已合入并清理，待回归 | `f2fe4e0` / `f4a108d` | 构建级通过，测试未跑。见 §52.4 |
 | GR52-B | Claude Code | `../.worktrees/gorequest-bugs-1212` / `claude/gorequest-bugs-1212` | 已合入并清理，待回归 | `e3200c3` / `e3200c3` | 构建级通过，测试未跑。见 §52.4 |
@@ -1613,13 +1621,32 @@ main 已从 `6a0d2a6` ff-only 合入 `38eedad`，包含四路来源提交、公�
 | --- | --- | --- | --- |
 | GR53-K | Codex | 公共契约、会话与出口，internal/capture 顶层基础文件及 go.mod/go.sum，约 6–10 文件 | 固定接口能独立构建，校验非法出口、防回环、取消、记录上限和补偿清理 |
 | GR53-D | Claude Code | docs/gr53-acceptance.md 与 docs/gr53-help.md 两份文档 | 双语帮助、双平台安装与故障矩阵，明确未实测 |
-| GR53-P | agy | internal/capture/proxy_*.go，约 3 文件 | 本机 HTTP/CONNECT 共用出口，脱敏并回收长连接 |
-| GR53-U | agy | internal/desktop/capture*.go、app.go、workspace.go，约 5 文件 | 原生菜单、双语、配置、实时列表、窗口取消 |
-| GR53-T | Codex | internal/capture/stack_*.go，约 4 文件 | 用户态 IPv4 TCP/UDP 转发，端到端计量、背压、取消与 UDP 阻断 |
-| GR53-M | Codex | internal/capture/mac_*.go、cmd/gorequest-tun-mac，约 5 文件 | utun 授权、目标路由、出口避环、异常回收，双 macOS 架构编译 |
-| GR53-W | Codex | internal/capture/win_*.go、cmd/gorequest-tun-win，约 6 文件 | Wintun 与 UAC 组件、目标路由、退出恢复，两种 Windows 架构编译 |
+| GR53-P | agy | internal/capture/proxy_*.go，约 3 文件 | 本机 HTTP/CONNECT 共用出口，脱敏并回收长连接，测试未跑 |
+| GR53-U | agy | internal/desktop/capture*.go、app.go、workspace.go，约 5 文件 | 原生菜单、双语、配置、实时列表、窗口取消，测试未跑 |
+| GR53-T | Codex | internal/capture/stack_*.go，约 4 文件 | 用户态 IPv4 TCP/UDP 转发，端到端计量、背压、取消与 UDP 阻断，测试未跑 |
+| GR53-M | Codex | internal/capture/mac_*.go、cmd/gorequest-tun-mac，约 5 文件 | utun 授权、目标路由、出口避环、异常回收，双 macOS 架构编译，测试未跑 |
+| GR53-W | Codex | internal/capture/win_*.go、cmd/gorequest-tun-win，约 6 文件 | Wintun 与 UAC 组件、目标路由、退出恢复，两种 Windows 架构编译，测试未跑 |
 | GR53-B | agy | 打包脚本、mygo.json、.github/workflows/release.yml，约 4 文件 | Mac 应用、Windows 安装器和便携包的组件与许可证清单，静态校验 |
 
 K 与 D 先并行。K 独立验收后，P/U/T/M/W/B 从同一 K 提交分出，各卡只依赖 K 的接口，禁止互改。各自仅在本 worktree 追加必要的 LESSONS.md，汇总时去重。实际卡片登记随派工更新。主会话复核 diff、未跟踪文件、跨卡注册与构建，不将替身、交叉编译或文档当作实测。
 
 构建级检查包括 Go 格式、vet、构建、测试包只编译不运行和 CGO_ENABLED=0 的 darwin/windows × amd64/arm64 构建。平台收发、权限弹窗、VPN 共存、退出后路由对比、运行时防泄漏、race 和完整回归均属未验证项。验收后逐项报告，未经确认不合并和清理。
+
+### 53.3 派工记录
+
+2026-12-12，Herdr app 0.1.21 与 hc 0.1.23，专用 space `GoRequest · GR53 双模式抓包`。所有实际登记的卡片均用各自根目录 `SPEC.md`、`result.txt`，登录 shell 下先探测 git/go/node/python3 与对应 CLI，再编译全部包并用空执行器编译测试。每卡 30 分钟外部超时。CLI 及模型、权限同 §53。
+
+- Codex 0.177.1 与 Claude Code 2.1.346 在 K、D 分别通过写文件和 result.txt 校准。Codex 用 --no-daemon，关闭审批与沙箱，其托管 worktree 参数不能指定要求的同级目录。Claude 原生路径位于仓库内，用户配置未显式启用 Bash 沙箱或 autoAllowBashIfSandboxed。使用本轮跳过权限参数。两卡均由主会话用 git worktree add 创建并核对注册。
+- agy 1.5.29 沿用 §52 同版本写入校准，无原生 worktree 参数或独立 Bash 沙箱开关，使用本轮跳过权限参数。Herdr 登录 shell 首条任务若未投递，按 LESSONS 的记录核实后补发一次。
+
+### 53.4 合并前独立验收
+
+K、D 以 `78dd35c` 为起点，其余六卡以 `741f95d` 为起点。每个工作区核对 result.txt、提交与基线差异、git status、文件白名单、Go 格式、敏感信息与依赖。独立执行 `git diff --check`、`go build -p 2 ./...`、`go vet -p 2 ./...`、`go test -p 2 -exec=/usr/bin/true -run '^$' ./...`。最后一条只编译测试，用空执行器替代测试进程，未运行任何用例。W 额外两架构 Windows vet，M 额外两架构 Darwin vet。各实现卡分别以 CGO_ENABLED=0 交叉编译四目标。K、P、U、T、M、W 上述命令均退出 0。
+
+未合并分支。主会话另在 K 上将 P/U/T/M/W 的 30 个互不重叠的 Go 文件按提交映射为临时 Go overlay。首次 vet 缺少实体包目录，处理见 LESSONS.md。为新增命令建立空目录后用 `go list -overlay=… ./cmd/... ./internal/capture` 核对实际纳入文件。对 darwin/arm64、darwin/amd64、windows/arm64、windows/amd64 逐一用相同 overlay 跑 build、vet 和测试包仅编译，全部退出 0。每个目标只含对应平台 helper 和设备后端。此结果不覆盖安装包运行、网络行为、权限授权、卡间 LESSONS.md 冲突或实机交互。
+
+**发行限制**。M 要求受管理员保护的路径、同一 Apple 团队的桌面与 helper 签名及管理员预授权，原出口限 enN。W 要求同证书签名的桌面与 helper，验证 Wintun、系统授权与驱动兼容性。现行临时签名 macOS 包和未签名 Windows 包不满足 TUN 条件，需另行受信部署。未削弱校验。主会话只在内存中复算官方 Wintun 0.14.1 ZIP 与两个 DLL 的 SHA-256，归档与官网一致，amd64、arm64 成员各与 `winRelease` 常量一致。未安装或执行 DLL。
+
+D 初稿 `efe9d90` 按实际平台限制、记录口径与异常退出语义修订为 `02bab6e`。重新核对双语草案、6 个平台包条目、相对链接和表格列数（50 行 9 列、20 行 2 列）。B 初稿 `4700040` 对暂存目标目录整目录清理，有误删既有资源风险，退回后 `6e29f44` 改为文件清单、摘要及符号链接检查，仅清理本卡产物，缩窄忽略范围，补 Intel helper 签名步骤。D/B 修订后独立重跑上述构建级命令及四目标编译，均退出 0。B 另以 sh -n、bash -n 检查三份脚本并以 Ruby YAML 解析 workflow 成功。未执行打包脚本、安装或签名。
+
+本轮八个分支和同名 worktree、八个 Herdr 终端及专用 space 均保留，等待合并、清理两项确认。原型独立保留，不随功能分支交付。合并建议顺序 K → P → T → M → W → U → B → D，确保打包依赖均已存在。各卡 LESSONS.md 均需保留，在每步解决同位置追加冲突。
