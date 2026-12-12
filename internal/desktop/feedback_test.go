@@ -273,10 +273,12 @@ func TestU32HeaderPathPositionUniquenessStatesAndNarrowTruncation(t *testing.T) 
 		t.Run(string(lang), func(t *testing.T) {
 			a, ps := openTestProject(t, "PathGeoProj")
 			a.mgr.cfg.cfg.Language = string(lang)
-			// Hide sidebar so tree folder/item labels cannot mask path uniqueness.
-			a.sidebarHidden = true
-
-			tt := ui.NewTester(a.View, 1200, 820)
+			// Scope Find to the request workspace. The Chinese switcher tab
+			// shares the breadcrumb label, and the sidebar repeats file names.
+			tt := ui.NewTester(func(c *ui.Context) {
+				a.applyTheme(c)
+				a.workspace(c, c.Theme())
+			}, 1200, 820)
 			tt.Frame()
 			hm := a.headerPathMsg()
 			m := a.msg()
@@ -329,9 +331,14 @@ func TestU32HeaderPathPositionUniquenessStatesAndNarrowTruncation(t *testing.T) 
 			if !ok {
 				t.Fatalf("folder crumb missing; texts=%v", tt.Texts())
 			}
-			// Find the header title rect (the tab bar also renders the tab title below Y=46).
-			if folderRect.Y >= 46 {
-				t.Fatalf("folder crumb rendered outside top 46px header: %+v", folderRect)
+			// The 46 DIP request header sits below the workspace switcher.
+			// Locate it by the project button, independent of native title bar height.
+			inHeader := func(r ui.Rect) bool {
+				center := projRect.Y + projRect.H/2
+				return r.Y >= center-23 && r.Y+r.H <= center+23
+			}
+			if !inHeader(folderRect) {
+				t.Fatalf("folder crumb rendered outside request header: %+v", folderRect)
 			}
 			// Uniqueness: with sidebar hidden, "OrdersFolder" must appear
 			// ONLY ONCE (in the top header), proving the old breadcrumb row
@@ -377,7 +384,7 @@ func TestU32HeaderPathPositionUniquenessStatesAndNarrowTruncation(t *testing.T) 
 			if !ok {
 				t.Fatalf("doc kind %q missing for active document; texts=%v", hm.DocKind, tt.Texts())
 			}
-			if docKindRect.X < projRect.X+projRect.W-0.5 || docKindRect.X+docKindRect.W > envRect.X+0.5 || docKindRect.Y >= 46 {
+			if docKindRect.X < projRect.X+projRect.W-0.5 || docKindRect.X+docKindRect.W > envRect.X+0.5 || !inHeader(docKindRect) {
 				t.Fatalf("doc kind out of header position: proj=%+v docKind=%+v env=%+v", projRect, docKindRect, envRect)
 			}
 			if tt.HasText("OrdersFolder") {
