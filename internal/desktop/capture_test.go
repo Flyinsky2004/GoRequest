@@ -263,6 +263,7 @@ func TestGR53CaptureMessagesCoverEveryField(t *testing.T) {
 		capture.ErrLoop,
 		capture.ErrProxyUnavailable,
 		capture.ErrStackUnavailable,
+		capture.ErrHelperTimeout,
 		capture.ErrDeviceUnavailable,
 		capture.ErrPermission,
 		capture.ErrConflict,
@@ -621,6 +622,7 @@ func TestGR53CaptureAuthFailureStopTimeoutAndCleanupFailure(t *testing.T) {
 			{capture.ErrProxyUnavailable, m.ErrProxyUnavailable},
 			{capture.ErrStackUnavailable, m.ErrStackUnavailable},
 			{capture.ErrDeviceUnavailable, m.ErrDeviceUnavailable},
+			{capture.ErrHelperTimeout, m.ErrHelperTimeout},
 			{capture.ErrConflict, m.ErrConflict},
 			{capture.ErrComponent, m.ErrComponent},
 		} {

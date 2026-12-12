@@ -127,3 +127,30 @@ func TestMacDaemonFrameEOF(t *testing.T) {
 		t.Fatalf("failure frame: %d %d %v", n, fd, err)
 	}
 }
+
+func TestMacDaemonTimeout(t *testing.T) {
+	pair, err := macSocketPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(pair[1])
+	file := os.NewFile(uintptr(pair[0]), "control")
+	defer file.Close()
+	conn, err := net.FileConn(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := conn.(*net.UnixConn).SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hello [20]byte
+	n, fd, err := macReadFrame(raw, hello[:])
+	if n != 0 || fd != -1 || err != ErrHelperTimeout || backendFailure(err, ErrDeviceUnavailable) != ErrHelperTimeout {
+		t.Fatalf("expected a specific helper timeout: %d %d %v", n, fd, err)
+	}
+}

@@ -101,6 +101,9 @@ func macAuthorize(ctx context.Context, target [4]byte) (int, macExit, error) {
 			if fd >= 0 {
 				unix.Close(fd)
 			}
+			if ctx.Err() == context.DeadlineExceeded {
+				return -1, macExit{}, ErrHelperTimeout
+			}
 			return -1, macExit{}, ctx.Err()
 		}
 		return fd, route, err

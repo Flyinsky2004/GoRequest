@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"os"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -62,13 +63,46 @@ func validListener(fd int) bool {
 	if exe == maclocal.Executable {
 		path = maclocal.Socket
 	}
-	sa, err := unix.Getsockname(fd)
-	addr, ok := sa.(*unix.SockaddrUnix)
-	if err != nil || !ok || addr.Name != path {
-		return false
-	}
+	// launchd may bind under a private name and rename the socket into
+	// place. Check the published node independently of the kernel name.
 	var st unix.Stat_t
 	if unix.Lstat(path, &st) != nil || st.Uid != 0 || st.Mode != unix.S_IFSOCK|0666 || st.Nlink != 1 {
+		return false
+	}
+	return validLaunchSocket(fd, path)
+}
+
+func launchSocketName(name, published string) bool {
+	if name == published {
+		return true
+	}
+	const prefix = "/var/run/com.apple.launchd."
+	token, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return false
+	}
+	token, ok = strings.CutSuffix(token, "/Listener")
+	if !ok || token == "" {
+		return false
+	}
+	for _, ch := range token {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// Only called for the single Listener descriptor obtained directly from
+// launch_activate_socket. Never accept a path or fd supplied by a client.
+func validLaunchSocket(fd int, published string) bool {
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Uid != 0 || st.Mode&unix.S_IFMT != unix.S_IFSOCK {
+		return false
+	}
+	sa, err := unix.Getsockname(fd)
+	addr, ok := sa.(*unix.SockaddrUnix)
+	if err != nil || !ok || !launchSocketName(addr.Name, published) {
 		return false
 	}
 	typ, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE)
@@ -76,6 +110,13 @@ func validListener(fd int) bool {
 		return false
 	}
 	listening, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ACCEPTCONN)
+	if err == unix.ENOPROTOOPT {
+		// Darwin can define SO_ACCEPTCONN but reject getsockopt for AF_UNIX.
+		// Exclude connected streams here. Only a successful Accept in
+		// runDaemon can produce a control connection.
+		_, err = unix.Getpeername(fd)
+		return err == unix.ENOTCONN
+	}
 	return err == nil && listening != 0
 }
 

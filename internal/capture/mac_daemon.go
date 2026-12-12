@@ -4,6 +4,7 @@ package capture
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -170,6 +171,12 @@ func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat
 		unix.Close(right)
 		return -1, macExit{}, ErrComponent
 	}
+	if err == ErrHelperTimeout {
+		return -1, macExit{}, err
+	}
+	if err == nil && n == 1 && hello[0] == 70 {
+		return -1, macExit{}, ErrPermission
+	}
 	if err != nil || n != len(hello) || string(hello[:4]) != "GRD1" {
 		return -1, macExit{}, ErrComponent
 	}
@@ -207,7 +214,7 @@ func macAuthorizeDaemon(ctx context.Context, target [4]byte, endpoint *unix.Stat
 	var reply [8]byte // one byte beyond the largest valid reply, require EOF
 	n, right, err = macReadFrame(raw, reply[:])
 	if err != nil {
-		return -1, macExit{}, ErrComponent
+		return -1, macExit{}, err
 	}
 	return macDecodeReply(reply[:n], right)
 }
@@ -237,6 +244,9 @@ func macReadFrame(raw syscall.RawConn, dst []byte) (int, int, error) {
 			}
 			if fd >= 0 {
 				unix.Close(fd)
+			}
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				return 0, -1, ErrHelperTimeout
 			}
 			return 0, -1, ErrComponent
 		}

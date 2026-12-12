@@ -118,6 +118,7 @@ type gr53CaptureMessages struct {
 	ErrProxyUnavailable  string
 	ErrStackUnavailable  string
 	ErrDeviceUnavailable string
+	ErrHelperTimeout     string
 	ErrPermission        string
 	ErrConflict          string
 	ErrComponent         string
@@ -252,6 +253,7 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	ErrLoop:              "Blocked capture loop: upstream cannot point back to the local proxy listener or the TUN target IPv4.",
 	ErrProxyUnavailable:  "Local proxy capture backend is not available in this build or failed to bind.",
 	ErrStackUnavailable:  "TUN user-space network stack is not available in this build or failed to start.",
+	ErrHelperTimeout:     "The macOS TUN Helper did not respond. Check background permissions and refresh Helper status. If needed, reinstall the Helper from the latest app.",
 	ErrDeviceUnavailable: "TUN device backend is not available on this platform or failed to open.",
 	ErrPermission: gr53TUNText(
 		"TUN authorization failed. Check the Helper status or switch to Local Proxy.",
@@ -384,6 +386,7 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	ErrLoop:              "已阻断抓包回环：上游地址不能指向本机代理监听端口或 TUN 目标 IPv4。",
 	ErrProxyUnavailable:  "本机代理后端当前构建不可用或监听启动失败。",
 	ErrStackUnavailable:  "TUN 用户态协议栈当前构建不可用或启动失败。",
+	ErrHelperTimeout:     "macOS TUN Helper 响应超时。请检查后台运行权限并刷新状态，必要时用最新版应用重新安装 Helper。",
 	ErrDeviceUnavailable: "TUN 设备后端当前平台不可用或打开失败。",
 	ErrPermission: gr53TUNText(
 		"TUN 授权失败。请检查 Helper 状态，或切换到本机代理。",
@@ -492,6 +495,8 @@ func gr53CaptureErrorText(m *gr53CaptureMessages, err error) string {
 		return m.ErrProxyUnavailable
 	case errors.Is(err, capture.ErrStackUnavailable):
 		return m.ErrStackUnavailable
+	case errors.Is(err, capture.ErrHelperTimeout):
+		return m.ErrHelperTimeout
 	case errors.Is(err, capture.ErrDeviceUnavailable):
 		return m.ErrDeviceUnavailable
 	case errors.Is(err, capture.ErrPermission):

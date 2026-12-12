@@ -102,3 +102,23 @@ func TestDaemonPeerPolicy(t *testing.T) {
 		t.Fatal("accepted saved root identity")
 	}
 }
+
+func TestLaunchSocketName(t *testing.T) {
+	const staging = "/var/run/com.apple.launchd.Test0123Ab/Listener"
+	for _, name := range []string{daemonSocket, staging} {
+		if !launchSocketName(name, daemonSocket) {
+			t.Fatalf("rejected launchd listener %q", name)
+		}
+	}
+	for _, name := range []string{
+		"", "/var/run/local.gorequest.desktop.tun-mac.local.sock",
+		"/var/run/com.apple.launchd./Listener",
+		"/var/run/com.apple.launchd.x/../Listener",
+		"/tmp/com.apple.launchd.Test0123Ab/Listener",
+		staging + ".backup", staging + "/Listener",
+	} {
+		if launchSocketName(name, daemonSocket) {
+			t.Fatalf("accepted unexpected name %q", name)
+		}
+	}
+}

@@ -68,6 +68,7 @@ const (
 var (
 	ErrProxyUnavailable  = errors.New("capture proxy unavailable")
 	ErrStackUnavailable  = errors.New("capture stack unavailable")
+	ErrHelperTimeout     = errors.New("capture helper timed out")
 	ErrDeviceUnavailable = errors.New("capture device unavailable")
 	ErrPermission        = errors.New("capture permission denied")
 	ErrConflict          = errors.New("capture route conflict")
@@ -124,7 +125,7 @@ func (b backends) start(parent context.Context, cfg Config) (*Session, error) {
 
 // Never publish arbitrary errors from the OS, helper, or network.
 func backendFailure(err, fallback error) error {
-	for _, safe := range []error{ErrPermission, ErrConflict, ErrComponent, ErrDeviceUnavailable, ErrCleanup} {
+	for _, safe := range []error{ErrPermission, ErrConflict, ErrComponent, ErrHelperTimeout, ErrDeviceUnavailable, ErrCleanup} {
 		if errors.Is(err, safe) {
 			return safe
 		}
