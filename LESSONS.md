@@ -297,3 +297,15 @@
 - 修复 commit：无独立提交，已在 GR53-K 首次提交前调整校验顺序，上游比对按端口和去映射后的 IP 判断。
 - Done right: 先检查原始地址中不允许的属性，再归一化比对；回归覆盖带区域的映射地址、映射环回地址和同一上游的不同 IP 写法。按本轮要求只编译测试，未执行。
 - Seen 1× (2026-12-12).
+
+**批量局部替换必须保证每条目标片段在文件内唯一，并核对实际替换次数。**
+- 2026-12-12 GR53-P 编写 `internal/capture/proxy_test.go` 时，对 `defer origin.Close()` 两行目标做批量替换，因同文件有三处相同片段，7 处编辑实际触发 9 次替换，将 `closeRelease()` 误写入另两个测试函数；随后 `go vet -p 2 ./...` 在 `proxy_test.go:670` 报 `undefined: closeRelease`。若误替换碰巧可编译，在只编译不运行的构建级交付中会留下隐蔽回归。
+- 修复 commit：无独立提交，已在 GR53-P 首次提交前补足函数级上下文恢复另两处清理代码，并重跑 `go vet -p 2 ./...` 与编译级测试通过。
+- Done right: 局部编辑的 `Target` 始终包含函数头或唯一上下文，执行后核对工具返回的替换次数是否等于预期编辑数；每次批量替换后立即执行 `gofmt -l`、`go vet` 与 `git diff` 复核。
+- Seen 1× (2026-12-12).
+
+**代理统计定长请求体时不能只依赖 `io.EOF` 触发上传完成回调。**
+- 2026-12-12 GR53-P 提交前静态审查发现，`internal/capture/proxy_handler.go` 的 `proxyCountReadCloser.Read` 最初只在 `err == io.EOF` 时启动 HTTP 响应头超时计时器；对于带确定 `Content-Length` 的请求，Go `http.Transport` 通过 `io.CopyN`/`io.LimitedReader` 精确读满字节后不会再发起下一次 `Read`，若末次读取返回 `(n, nil)` 则计时器永远不会启动。
+- 修复 commit：无独立提交，已在 GR53-P 首次提交前改为在 `err == io.EOF` 或 `expected > 0 && total >= expected` 时触发一次回调，并在 `TestProxyTimeouts` 增加定长 POST 响应头超时回归（按本轮要求只编译未运行）。
+- Done right: 包装 `http.Request.Body` 做流式计量或阶段切换时，同时按 `io.EOF` 与 `ContentLength` 到达上界判定主体读完，并用 `sync.Once` 保证回调仅执行一次；超时测试同时覆盖无体 GET 与定长 POST。
+- Seen 1× (2026-12-12).
