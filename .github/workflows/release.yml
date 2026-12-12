@@ -83,16 +83,44 @@ jobs:
           mygo_version=$(go list -m -f '{{.Version}}' github.com/egoist/mygo)
           go install "github.com/egoist/mygo/cmd/mygo@$mygo_version"
 
+      - name: Stage capture components
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          if [ "$TARGET_PLATFORM" = "windows" ]; then
+            set -o igncr 2>/dev/null && export SHELLOPTS || true
+          fi
+          bash scripts/gr53-stage-capture.sh stage --platform "$TARGET_PLATFORM" --arch "$TARGET_ARCH"
+
       - name: Build and package the application
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}/${{ matrix.arch }}
         run: mygo build -platform "$TARGET_PLATFORM" -skip-notarize
 
-      - name: Collect the macOS disk image
+      - name: Clean up staged capture resources
+        if: always()
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          if [ -f scripts/gr53-stage-capture.sh ]; then
+            if [ "$TARGET_PLATFORM" = "windows" ]; then
+              set -o igncr 2>/dev/null && export SHELLOPTS || true
+            fi
+            bash scripts/gr53-stage-capture.sh clean --platform "$TARGET_PLATFORM" --arch "$TARGET_ARCH"
+          fi
+
+      - name: Verify macOS bundle and collect disk image
         if: matrix.platform == 'darwin'
         env:
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
+          bash scripts/gr53-verify-manifest.sh release \
+            --platform darwin \
+            --arch "$TARGET_ARCH" \
+            --version "$APP_VERSION" \
+            --out-dir "bin/release/darwin-$TARGET_ARCH"
           mkdir -p bin/release-assets
           cp "bin/release/darwin-$TARGET_ARCH/gorequest-$APP_VERSION-$TARGET_ARCH.dmg" bin/release-assets/
 
@@ -102,10 +130,40 @@ jobs:
         env:
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $output = "bin/release/windows-$env:TARGET_ARCH"
+          $installer = "$output/gorequest-setup-$env:APP_VERSION-$env:TARGET_ARCH.exe"
+          $portableFiles = @(
+            "$output/GoRequest.exe",
+            "$output/LICENSE",
+            "$output/gorequest-tun-win.exe",
+            "$output/wintun.dll",
+            "$output/WINTUN-LICENSE.txt"
+          )
+          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+            throw "Missing expected Windows installer: $installer"
+          }
+          foreach ($file in $portableFiles) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Missing expected Windows capture/runtime artifact: $file"
+            }
+          }
           New-Item -ItemType Directory -Force bin/release-assets | Out-Null
-          Copy-Item "$output/gorequest-setup-$env:APP_VERSION-$env:TARGET_ARCH.exe" bin/release-assets/
-          Compress-Archive -Path "$output/GoRequest.exe", "$output/LICENSE" -DestinationPath "bin/release-assets/gorequest-$env:APP_VERSION-windows-$env:TARGET_ARCH.zip"
+          Copy-Item -LiteralPath $installer -Destination bin/release-assets/
+          Compress-Archive -Force -LiteralPath $portableFiles -DestinationPath "bin/release-assets/gorequest-$env:APP_VERSION-windows-$env:TARGET_ARCH.zip"
+
+      - name: Verify Windows release manifest and portable archive
+        if: matrix.platform == 'windows'
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -o igncr 2>/dev/null && export SHELLOPTS || true
+          bash scripts/gr53-verify-manifest.sh release \
+            --platform windows \
+            --arch "$TARGET_ARCH" \
+            --version "$APP_VERSION" \
+            --out-dir "bin/release/windows-$TARGET_ARCH" \
+            --portable-zip "bin/release-assets/gorequest-$APP_VERSION-windows-$TARGET_ARCH.zip"
 
       - name: Store the release assets
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

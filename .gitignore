@@ -1,3 +1,7 @@
 /bin/
+/resources/darwin-arm64/
+/resources/darwin-amd64/
+/resources/windows-arm64/
+/resources/windows-amd64/
 .DS_Store
 .omc

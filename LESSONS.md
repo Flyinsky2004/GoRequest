@@ -351,3 +351,15 @@
 - 修复 commit：无独立提交，已在 GR53-U 首次提交前改为先 `.Disabled(...)` 再传给 `uikit.ActionCursor(...)`。
 - Done right: 对可能禁用的按钮始终写成 `uikit.ActionCursor(ui.Button(c, label).Disabled(cond))`（或 `uikit.PrimaryButton(...).Disabled(cond)`），先写禁用态再应用光标；修改前核对 `internal/desktop/uikit/action_cursor.go` 契约，按本轮构建级要求仅作编译检查，未执行 UI 测试。
 - Seen 1× (2026-12-12).
+
+**POSIX Shell 用 `od` 解析二进制头时必须加 `-v` 并禁用通配展开，防止重复字节触发路径展开。**
+- 2026-12-12 GR53-B 提交前静态审查发现，`scripts/gr53-stage-capture.sh` 与 `scripts/gr53-verify-manifest.sh` 初稿用 `od -An -tx1` 且未加 `set -f` 就执行未加引号的 `set -- $bytes`；重复 16 字节行会被 `od` 压缩为 `*`，在未禁通配展开时会把当前目录文件名展开进字节数组。另 `git diff --cached --check` 暴露多行字面量 `IFS` 引入行尾空白，且未暂存新文件不会被裸 `git diff --check` 检查。
+- 修复 commit：无独立提交，已在 GR53-B 首次提交前改为 `od -v -An -tx1`、`tr '\t\r\n' '   ' | tr -cd '0-9a-fA-F '`、单行 `IFS=' '` 并以 `set -f` / `set +f` 包裹 `set --`。
+- Done right: 二进制字节解析一律使用 `od -v` 禁止 `*` 省略，统一空白为单空格并仅保留十六进制与空格，在分词前后切换 `set -f`/`set +f` 且立即校验 `$#`；新增文件暂存后再跑 `git diff --cached --check`。
+- Seen 1× (2026-12-12).
+
+**反向失败检查必须核对实际报错内容，不能只因退出非零就判定命中目标分支。**
+- 2026-12-12 GR53-B 静态验证四目标缺失产物 fail-closed 行为时，首轮在 zsh 用 `set -- $target` 拆分 `"darwin arm64"`，zsh 默认不拆分变量导致传入空 `--arch` 触发 `Usage:` 退出 2；脚本虽打印 `OK fail-closed`，实际只测到了参数解析失败，未走到缺失源码/产物检查分支。
+- 修复 commit：无（本地验证命令修正，未修改产品代码）；改为嵌套 `for os in darwin windows; do for arch in arm64 amd64` 后，全部四目标均输出真实的缺失 `cmd/gorequest-tun-*` 与缺失输出目录错误。
+- Done right: 负向检查不仅断言退出码非零，还要目视或断言具体报错关键字指向预期的业务守卫分支；在 zsh/sh 中拆分参数使用独立变量或显式循环，不依赖未加引号的变量分词。
+- Seen 1× (2026-12-12).
