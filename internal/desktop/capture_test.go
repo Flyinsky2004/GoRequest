@@ -778,8 +778,9 @@ func TestGR53CaptureRecordsFilterCapClearNarrowAndThemes(t *testing.T) {
 			tt.SetDark(dark)
 			tt.Frame()
 
-			// Pinned header buttons must remain reachable inside the narrow viewport.
-			for _, label := range []string{m.Start, m.Stop, m.Clear, m.CaptureTab, a.msg().RequestsGroup} {
+			// Pinned header buttons and the always-available diagnostics copy
+			// must remain reachable inside the narrow viewport.
+			for _, label := range []string{m.Start, m.Stop, m.Clear, m.CopyDiagnostics, m.CaptureTab, a.msg().RequestsGroup} {
 				r, ok := tt.Find(label)
 				if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.X+r.W > 540 || r.Y < 0 || r.Y+r.H > 680 {
 					t.Fatalf("dark=%v control %q outside narrow viewport: %+v", dark, label, r)
@@ -812,6 +813,369 @@ func TestGR53CaptureRecordsFilterCapClearNarrowAndThemes(t *testing.T) {
 				t.Fatal("session did not exit on window close")
 			}
 		})
+	}
+}
+
+func TestGR58CaptureCopyDiagnosticsRetentionAndFeedback(t *testing.T) {
+	for _, lang := range []language{langEnglish, langSimplifiedChinese} {
+		t.Run(string(lang), func(t *testing.T) {
+			a, _, w := openGR53CaptureTestProject(t, "Capture Diagnostics "+string(lang))
+			a.mgr.cfg.cfg.Language = string(lang)
+			m := a.gr53CaptureMsg()
+			a.GR53OpenCapture()
+			ctrl := a.gr53Capture(false)
+			ctrl.refreshInterval = 15 * time.Millisecond
+
+			const (
+				targetCanary   = "198.51.100.77"
+				upstreamCanary = "203.0.113.9:3128"
+				listenCanary   = "18080"
+				errorCanary    = "opaque-private-diagnostic-marker"
+			)
+			var written string
+			recordClipboard := func(_ *ui.Context, text string) bool {
+				written = text
+				return true
+			}
+			ctrl.writeClipboardFn = recordClipboard
+
+			// copyNow runs the copy on the UI thread while pretending to be
+			// inside View, so queued feedback neither deadlocks on win.Update
+			// nor races the controller's snapshot state.
+			copyNow := func() (string, bool) {
+				var text string
+				var ok bool
+				w.do(func() {
+					prev := a.inView
+					a.inView = true
+					defer func() { a.inView = prev }()
+					ok = a.GR53CaptureCopyDiagnostics(nil)
+					text = written
+				})
+				return text, ok
+			}
+			assertSanitized := func(text string) {
+				t.Helper()
+				for _, canary := range []string{targetCanary, upstreamCanary, listenCanary, errorCanary} {
+					if strings.Contains(text, canary) {
+						t.Fatalf("diagnostics leaked %q:\n%s", canary, text)
+					}
+				}
+			}
+			assertContains := func(text string, wants ...string) {
+				t.Helper()
+				for _, want := range wants {
+					if !strings.Contains(text, want) {
+						t.Fatalf("diagnostics missing %q:\n%s", want, text)
+					}
+				}
+			}
+
+			// Never started: a sanitized idle draft record is still copyable.
+			w.do(func() {
+				a.GR53CaptureSetMode(capture.ModeTUN)
+				a.GR53CaptureSetExit(capture.HTTPProxy)
+				ctrl.targetIPv4Text = targetCanary
+				ctrl.upstreamText = upstreamCanary
+				ctrl.listenPortText = listenCanary
+			})
+			text, ok := copyNow()
+			if !ok {
+				t.Fatal("idle draft diagnostics were not copied")
+			}
+			assertContains(text, "GoRequest Capture Diagnostics v1", "config.mode=tun",
+				"config.scope=single_ipv4", "config.exit=http", "config.target_configured=true",
+				"config.upstream_configured=true", "session.stage=idle", "helper.state=unchecked")
+			assertSanitized(text)
+			if ctrl.diagFeedbackErr || ctrl.diagFeedback != m.CopyDiagSuccess {
+				t.Fatalf("success feedback = %q err=%v", ctrl.diagFeedback, ctrl.diagFeedbackErr)
+			}
+
+			// A real session start replaces the draft record; a zero-value
+			// stub Diagnostics is synthesized from the frozen config/snapshot.
+			var stub *gr53CaptureTestStubSession
+			ctrl.startFn = func(parent context.Context, cfg capture.Config) (gr53CaptureSession, error) {
+				stub = newGR53CaptureTestStubSession(parent, cfg, capture.Snapshot{
+					State:   capture.Running,
+					Records: []capture.Record{{Target: targetCanary + ":443"}},
+				})
+				return stub, nil
+			}
+			w.do(func() { a.GR53CaptureStart() })
+			if !ctrl.hasLastDiag || ctrl.lastDiag.OS == "" {
+				t.Fatal("start must adopt a sanitized diagnostics record")
+			}
+			text, ok = copyNow()
+			if !ok {
+				t.Fatal("running diagnostics were not copied")
+			}
+			assertContains(text, "session.state=running", "cause.primary_error=none", "counts.records_buffered=1")
+			assertSanitized(text)
+
+			// Failure retains the first cause and terminal state.
+			stub.finish(capture.Failed, errors.New(errorCanary))
+			gr53CaptureWaitCond(t, w, "failed diagnostics session", func() bool {
+				return ctrl.session == nil && ctrl.displayState() == capture.Failed
+			})
+			text, ok = copyNow()
+			if !ok {
+				t.Fatal("failed-session diagnostics were not copied")
+			}
+			assertContains(text, "session.state=failed", "cause.primary_error=unknown",
+				"cause.terminal_error=unknown", "cleanup.state=ok")
+			assertSanitized(text)
+
+			// Clipboard failure is reported as failure, never success.
+			ctrl.writeClipboardFn = func(*ui.Context, string) bool { return false }
+			_, ok = copyNow()
+			if ok || !ctrl.diagFeedbackErr || ctrl.diagFeedback != m.CopyDiagFailed {
+				t.Fatalf("failure feedback mismatch: ok=%v text=%q err=%v", ok, ctrl.diagFeedback, ctrl.diagFeedbackErr)
+			}
+			tt := ui.NewTester(w.view(a), 1200, 860)
+			tt.Frame()
+			if !tt.HasText(m.CopyDiagFailed) {
+				t.Fatalf("missing visible failure feedback %q", m.CopyDiagFailed)
+			}
+			ctrl.writeClipboardFn = nil
+			w.do(func() {
+				prev := a.inView
+				a.inView = true
+				defer func() { a.inView = prev }()
+				if a.GR53CaptureCopyDiagnostics(nil) {
+					t.Fatal("nil context without a clipboard hook must not report success")
+				}
+			})
+			if !ctrl.diagFeedbackErr {
+				t.Fatal("nil context copy did not record failure feedback")
+			}
+			ctrl.writeClipboardFn = recordClipboard
+
+			// Clear and draft mode/egress switches must not erase the last
+			// session's first cause.
+			w.do(func() { a.GR53CaptureClear() })
+			text, ok = copyNow()
+			if !ok {
+				t.Fatal("cleared-session diagnostics were not copied")
+			}
+			assertContains(text, "session.state=failed", "cause.primary_error=unknown", "cleanup.state=ok")
+			w.do(func() {
+				a.GR53CaptureSetMode(capture.ModeProxy)
+				a.GR53CaptureSetExit(capture.Direct)
+			})
+			text, ok = copyNow()
+			if !ok {
+				t.Fatal("switched-draft diagnostics were not copied")
+			}
+			assertContains(text, "session.state=failed", "cause.primary_error=unknown")
+			assertSanitized(text)
+
+			// A new synchronous validation failure replaces the retained record.
+			w.do(func() {
+				ctrl.listenPortText = "0"
+				a.GR53CaptureStart()
+			})
+			text, ok = copyNow()
+			if !ok {
+				t.Fatal("validation-failure diagnostics were not copied")
+			}
+			assertContains(text, "session.state=failed", "cause.primary_stage=validate", "cause.primary_error=listen")
+			if strings.Contains(text, "cause.primary_error=unknown") {
+				t.Fatalf("stale session record survived a new validation failure:\n%s", text)
+			}
+			assertSanitized(text)
+
+			// The header button itself copies and shows success feedback.
+			tt.Frame()
+			if err := tt.Click(m.CopyDiagnostics); err != nil {
+				t.Fatalf("click copy diagnostics: %v", err)
+			}
+			tt.Frame()
+			if ctrl.diagFeedbackErr || ctrl.diagFeedback != m.CopyDiagSuccess {
+				t.Fatalf("button success feedback = %q err=%v", ctrl.diagFeedback, ctrl.diagFeedbackErr)
+			}
+			if !tt.HasText(m.CopyDiagSuccess) {
+				t.Fatalf("missing visible success feedback %q", m.CopyDiagSuccess)
+			}
+			assertSanitized(written)
+		})
+	}
+}
+
+func TestGR58CaptureActiveFlowsAndAllPublicScope(t *testing.T) {
+	a, _, w := openGR53CaptureTestProject(t, "Capture Active Flows")
+	m := a.gr53CaptureMsg()
+	a.GR53OpenCapture()
+	ctrl := a.gr53Capture(false)
+	ctrl.refreshInterval = 15 * time.Millisecond
+
+	now := time.Now()
+	activeOld := capture.Record{
+		Started: now.Add(-3 * time.Second), Duration: 3 * time.Second,
+		Mode: capture.ModeProxy, Exit: capture.Direct, Protocol: capture.HTTP,
+		Target: "api-old.example:80", UpBytes: 10, DownBytes: 20, Active: true,
+	}
+	activeNew := capture.Record{
+		Started: now.Add(-time.Second), Duration: time.Second,
+		Mode: capture.ModeProxy, Exit: capture.Direct, Protocol: capture.HTTP,
+		Target: "api-new.example:80", UpBytes: 30, DownBytes: 40, Active: true,
+	}
+	ended := capture.Record{
+		Started: now.Add(-9 * time.Second), Duration: 50 * time.Millisecond,
+		Mode: capture.ModeProxy, Exit: capture.Direct, Protocol: capture.HTTP,
+		Target: "api-done.example:80", UpBytes: 1, DownBytes: 2, StatusCode: 200,
+	}
+
+	var startCount atomic.Int32
+	var stub *gr53CaptureTestStubSession
+	ctrl.startFn = func(parent context.Context, cfg capture.Config) (gr53CaptureSession, error) {
+		startCount.Add(1)
+		stub = newGR53CaptureTestStubSession(parent, cfg, capture.Snapshot{
+			State:       capture.Running,
+			Active:      2,
+			ActiveFlows: []capture.Record{activeOld, activeNew},
+			Records:     []capture.Record{ended},
+		})
+		return stub, nil
+	}
+	w.do(func() { a.GR53CaptureStart() })
+	if startCount.Load() != 1 {
+		t.Fatalf("startCount = %d, want 1", startCount.Load())
+	}
+
+	tt := ui.NewTester(w.view(a), 1200, 860)
+	tt.Frame()
+	if !tt.HasText(m.ActiveTag) {
+		t.Fatalf("active flow status tag missing; texts=%v", tt.Texts())
+	}
+	for _, target := range []string{activeOld.Target, activeNew.Target, ended.Target} {
+		if !tt.HasText(target) {
+			t.Fatalf("missing flow target %q; texts=%v", target, tt.Texts())
+		}
+	}
+	newRect, okNew := tt.Find(activeNew.Target)
+	oldRect, okOld := tt.Find(activeOld.Target)
+	doneRect, okDone := tt.Find(ended.Target)
+	if !okNew || !okOld || !okDone {
+		t.Fatalf("flow rows not found: new=%v old=%v done=%v", okNew, okOld, okDone)
+	}
+	if !(newRect.Y < oldRect.Y && oldRect.Y < doneRect.Y) {
+		t.Fatalf("active flows must be newest-first above records: new=%+v old=%+v done=%+v", newRect, oldRect, doneRect)
+	}
+
+	// The target filter applies to live flows and retained records alike.
+	w.do(func() { ctrl.filterText = "api-new" })
+	tt.Frame()
+	if !tt.HasText(activeNew.Target) {
+		t.Fatal("matching active flow hidden by filter")
+	}
+	if tt.HasText(activeOld.Target) || tt.HasText(ended.Target) {
+		t.Fatal("filter did not apply to active flows and records")
+	}
+	w.do(func() { ctrl.filterText = "" })
+	tt.Frame()
+
+	// Live flows alone must not show the "no records yet" empty state.
+	stub.setSnapshot(capture.Snapshot{
+		State:       capture.Running,
+		Active:      1,
+		ActiveFlows: []capture.Record{activeNew},
+	})
+	gr53CaptureWaitCond(t, w, "active-only snapshot", func() bool {
+		return len(ctrl.snapshot.Records) == 0 && len(ctrl.snapshot.ActiveFlows) == 1
+	})
+	tt.Frame()
+	if tt.HasText(m.NoRecords) {
+		t.Fatal("active-only session showed the no-records empty state")
+	}
+	if !tt.HasText(m.ActiveTag) || !tt.HasText(activeNew.Target) {
+		t.Fatal("active-only session did not render its live flow")
+	}
+
+	w.do(func() { a.GR53CaptureStop() })
+	gr53CaptureWaitCond(t, w, "stopped active-flow session", func() bool {
+		return ctrl.session == nil && ctrl.displayState() == capture.Stopped
+	})
+
+	// TUN scope defaults to a single IPv4 target and keeps the target input.
+	w.do(func() {
+		a.GR53CaptureSetMode(capture.ModeTUN)
+		ctrl.targetIPv4Text = "192.0.2.10"
+	})
+	tt.Frame()
+	for _, want := range []string{m.ScopeLabel, m.ScopeSingleLabel, m.ScopeAllPublicLabel, m.TargetIPv4Label} {
+		if !tt.HasText(want) {
+			t.Fatalf("single-IPv4 scope missing %q", want)
+		}
+	}
+	if ctrl.selectedScope() != capture.ScopeSingleIPv4 {
+		t.Fatalf("default scope = %s, want %s", ctrl.selectedScope(), capture.ScopeSingleIPv4)
+	}
+
+	// All-public scope hides the target input, explains DNS/UDP behavior, and
+	// builds a config without a single target.
+	w.do(func() {
+		a.GR53CaptureSetScope(capture.ScopeAllPublicIPv4)
+		a.GR53CaptureSetExit(capture.HTTPProxy)
+		ctrl.upstreamText = "192.0.2.2:3128"
+	})
+	tt.Frame()
+	if ctrl.selectedScope() != capture.ScopeAllPublicIPv4 {
+		t.Fatalf("scope = %s, want %s", ctrl.selectedScope(), capture.ScopeAllPublicIPv4)
+	}
+	if tt.HasText(m.TargetIPv4Label) {
+		t.Fatal("all-public scope must hide the single target input")
+	}
+	for _, want := range []string{m.ScopeTUNAllPublicNotice, m.ScopeAllPublicUDPProxyNotice, m.TUNTargetAllPublicHint} {
+		if !tt.HasText(want) {
+			t.Fatalf("all-public scope missing %q", want)
+		}
+	}
+	cfg, err := ctrl.buildConfig()
+	if err != nil {
+		t.Fatalf("all-public buildConfig: %v", err)
+	}
+	if cfg.EffectiveScope() != capture.ScopeAllPublicIPv4 || cfg.TargetIPv4 != "" || !cfg.BypassSystemDNS() {
+		t.Fatalf("all-public config = %+v (bypassDNS=%v)", cfg, cfg.BypassSystemDNS())
+	}
+
+	// Starting freezes the scope; switching must be ignored and never start.
+	var startedCfg capture.Config
+	startCount.Store(0)
+	ctrl.startFn = func(parent context.Context, cfg capture.Config) (gr53CaptureSession, error) {
+		startCount.Add(1)
+		startedCfg = cfg
+		stub = newGR53CaptureTestStubSession(parent, cfg, capture.Snapshot{State: capture.Running})
+		return stub, nil
+	}
+	w.do(func() { a.GR53CaptureStart() })
+	if startCount.Load() != 1 {
+		t.Fatalf("startCount = %d, want 1", startCount.Load())
+	}
+	if startedCfg.EffectiveScope() != capture.ScopeAllPublicIPv4 || startedCfg.TargetIPv4 != "" || !startedCfg.BypassSystemDNS() {
+		t.Fatalf("started all-public config = %+v", startedCfg)
+	}
+	w.do(func() { a.GR53CaptureSetScope(capture.ScopeSingleIPv4) })
+	if ctrl.selectedScope() != capture.ScopeAllPublicIPv4 {
+		t.Fatal("scope changed while the session was frozen")
+	}
+	if startCount.Load() != 1 {
+		t.Fatal("scope switch implicitly started a session")
+	}
+	tt.Frame()
+	if tt.HasText(m.TargetIPv4Label) {
+		t.Fatal("frozen all-public session showed the single target input")
+	}
+
+	w.do(func() { a.GR53CaptureStop() })
+	gr53CaptureWaitCond(t, w, "stopped all-public session", func() bool {
+		return ctrl.session == nil
+	})
+	w.do(func() { a.GR53CaptureSetScope(capture.ScopeSingleIPv4) })
+	if ctrl.selectedScope() != capture.ScopeSingleIPv4 {
+		t.Fatal("scope did not unfreeze after the session stopped")
+	}
+	if startCount.Load() != 1 {
+		t.Fatal("post-stop scope switch implicitly started a session")
 	}
 }
 

@@ -41,11 +41,16 @@ type gr53CaptureMessages struct {
 	HelperFailed        string
 
 	// Actions
-	Start       string
-	Stop        string
-	Clear       string
-	CopyAddr    string
-	ClearFilter string
+	Start           string
+	Stop            string
+	Clear           string
+	CopyAddr        string
+	ClearFilter     string
+	CopyDiagnostics string
+
+	// Diagnostics copy feedback (never raw error or address text)
+	CopyDiagSuccess string
+	CopyDiagFailed  string
 
 	// States
 	StateIdle     string
@@ -56,22 +61,26 @@ type gr53CaptureMessages struct {
 	StateFailed   string
 
 	// Configuration fields
-	ModeLabel             string
-	ModeProxy             string
-	ModeTUN               string
-	ListenPortLabel       string
-	ListenPortPlaceholder string
-	ListenLoopbackPrefix  string
-	TargetIPv4Label       string
-	TargetIPv4Placeholder string
-	ExitLabel             string
-	ExitDirect            string
-	ExitHTTPProxy         string
-	ExitSOCKS5            string
-	UpstreamLabel         string
-	UpstreamProxyHolder   string
-	UpstreamTUNHolder     string
-	ConfigFrozenHint      string
+	ModeLabel              string
+	ModeProxy              string
+	ModeTUN                string
+	ListenPortLabel        string
+	ListenPortPlaceholder  string
+	ListenLoopbackPrefix   string
+	TargetIPv4Label        string
+	TargetIPv4Placeholder  string
+	ScopeLabel             string
+	ScopeSingleLabel       string
+	ScopeAllPublicLabel    string
+	TUNTargetAllPublicHint string
+	ExitLabel              string
+	ExitDirect             string
+	ExitHTTPProxy          string
+	ExitSOCKS5             string
+	UpstreamLabel          string
+	UpstreamProxyHolder    string
+	UpstreamTUNHolder      string
+	ConfigFrozenHint       string
 
 	// Active address / target summary
 	ListenAddrActiveFmt string
@@ -80,18 +89,21 @@ type gr53CaptureMessages struct {
 	TUNTargetUnset      string
 
 	// Scope, permissions & boundary notices
-	ScopeTitle             string
-	ScopeCommonNotice      string
-	ScopeProxyNotice       string
-	ScopeTUNNotice         string
-	ScopeHTTPSNotice       string
-	ScopeUpstreamNotice    string
-	ScopeTUNUDPProxyNotice string
-	StopTimeoutNotice      string
-	CleanupFailedNotice    string
+	ScopeTitle                   string
+	ScopeCommonNotice            string
+	ScopeProxyNotice             string
+	ScopeTUNNotice               string
+	ScopeTUNAllPublicNotice      string
+	ScopeAllPublicUDPProxyNotice string
+	ScopeHTTPSNotice             string
+	ScopeUpstreamNotice          string
+	ScopeTUNUDPProxyNotice       string
+	StopTimeoutNotice            string
+	CleanupFailedNotice          string
 
 	// Results section
 	ResultsTitle       string
+	ActiveTag          string
 	FilterPlaceholder  string
 	ActiveFlowsFmt     string
 	RecordsSummaryFmt  string
@@ -180,11 +192,15 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	HelperSteps:         "In System Settings → General → Login Items & Extensions, allow GoRequest to run in the background. Return here and refresh the status.",
 	HelperFailed:        "The Helper action failed. Check permissions and refresh the status.",
 
-	Start:       "Start",
-	Stop:        "Stop",
-	Clear:       "Clear",
-	CopyAddr:    "Copy Address",
-	ClearFilter: "Reset",
+	Start:           "Start",
+	Stop:            "Stop",
+	Clear:           "Clear",
+	CopyAddr:        "Copy Address",
+	ClearFilter:     "Reset",
+	CopyDiagnostics: "Copy Diagnostics",
+
+	CopyDiagSuccess: "Diagnostics copied to clipboard.",
+	CopyDiagFailed:  "Could not copy diagnostics. Try again or check clipboard access.",
 
 	StateIdle:     "Idle",
 	StateStarting: "Starting…",
@@ -193,22 +209,26 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	StateStopped:  "Stopped",
 	StateFailed:   "Failed",
 
-	ModeLabel:             "Capture Mode",
-	ModeProxy:             "Local Proxy",
-	ModeTUN:               "TUN (IPv4)",
-	ListenPortLabel:       "Listen Port (1–65535)",
-	ListenPortPlaceholder: "8080",
-	ListenLoopbackPrefix:  "127.0.0.1:",
-	TargetIPv4Label:       "Target IPv4 (single host)",
-	TargetIPv4Placeholder: "192.0.2.10",
-	ExitLabel:             "Egress",
-	ExitDirect:            "Direct",
-	ExitHTTPProxy:         "HTTP Proxy",
-	ExitSOCKS5:            "SOCKS5",
-	UpstreamLabel:         "Upstream Proxy (host:port)",
-	UpstreamProxyHolder:   "127.0.0.1:3128",
-	UpstreamTUNHolder:     "192.0.2.2:1080",
-	ConfigFrozenHint:      "Configuration is locked while active. Stop the session to change mode or egress.",
+	ModeLabel:              "Capture Mode",
+	ModeProxy:              "Local Proxy",
+	ModeTUN:                "TUN (IPv4)",
+	ListenPortLabel:        "Listen Port (1–65535)",
+	ListenPortPlaceholder:  "8080",
+	ListenLoopbackPrefix:   "127.0.0.1:",
+	TargetIPv4Label:        "Target IPv4 (single host)",
+	TargetIPv4Placeholder:  "192.0.2.10",
+	ScopeLabel:             "TUN Scope",
+	ScopeSingleLabel:       "Single IPv4",
+	ScopeAllPublicLabel:    "All Public IPv4",
+	TUNTargetAllPublicHint: "All public IPv4 destinations are captured; the single-target field is hidden in this scope.",
+	ExitLabel:              "Egress",
+	ExitDirect:             "Direct",
+	ExitHTTPProxy:          "HTTP Proxy",
+	ExitSOCKS5:             "SOCKS5",
+	UpstreamLabel:          "Upstream Proxy (host:port)",
+	UpstreamProxyHolder:    "127.0.0.1:3128",
+	UpstreamTUNHolder:      "192.0.2.2:1080",
+	ConfigFrozenHint:       "Configuration is locked while active. Stop the session to change mode or egress.",
 
 	ListenAddrActiveFmt: "Listening on %s",
 	ListenAddrIdle:      "Not listening (binds 127.0.0.1:<port> only while Running).",
@@ -222,13 +242,16 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 		"TUN routes one IPv4 address. UDP requires Direct. Only the signed Helper manages the device and route.",
 		"TUN routes one IPv4 address. UDP requires Direct. On Windows, starting TUN requires signed components and may prompt for UAC approval.",
 	),
-	ScopeHTTPSNotice:       "HTTPS CONNECT tunnels record metadata only — no HTTPS decryption, no root certificate, and no request or response body.",
-	ScopeUpstreamNotice:    "When HTTP Proxy or SOCKS5 egress is selected, upstream failures return an error and never fall back to Direct.",
-	ScopeTUNUDPProxyNotice: "UDP requires Direct egress: under HTTP Proxy or SOCKS5 egress, TUN UDP packets to the target are explicitly blocked and logged.",
-	StopTimeoutNotice:      "Cleanup is still pending after 5 s. Keep waiting while the session exits; do not assume routes are restored yet.",
-	CleanupFailedNotice:    "Capture cleanup failed. System routes or device state may not be fully restored — inspect your host routing table manually.",
+	ScopeTUNAllPublicNotice:      "All-public IPv4 capture splits non-conflicting public prefixes for this Mac's public IPv4 traffic and keeps the original default route. Loopback, LAN, gateway, and upstream traffic stay outside the capture. IPv4 only; IPv6 is not captured.",
+	ScopeAllPublicUDPProxyNotice: "With HTTP Proxy or SOCKS5 egress, system DNS resolvers bypass the TUN routes automatically; non-DNS UDP traffic is still explicitly blocked and logged.",
+	ScopeHTTPSNotice:             "HTTPS CONNECT tunnels record metadata only — no HTTPS decryption, no root certificate, and no request or response body.",
+	ScopeUpstreamNotice:          "When HTTP Proxy or SOCKS5 egress is selected, upstream failures return an error and never fall back to Direct.",
+	ScopeTUNUDPProxyNotice:       "UDP requires Direct egress: under HTTP Proxy or SOCKS5 egress, TUN UDP packets to the target are explicitly blocked and logged.",
+	StopTimeoutNotice:            "Cleanup is still pending after 5 s. Keep waiting while the session exits; do not assume routes are restored yet.",
+	CleanupFailedNotice:          "Capture cleanup failed. System routes or device state may not be fully restored — inspect your host routing table manually.",
 
 	ResultsTitle:       "Captured Traffic",
+	ActiveTag:          "Active",
 	FilterPlaceholder:  "Filter by target host or port…",
 	ActiveFlowsFmt:     "Active flows: %d",
 	RecordsSummaryFmt:  "Records: %d / %d",
@@ -313,11 +336,15 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	HelperSteps:         "前往“系统设置 → 通用 → 登录项与扩展”，在“允许在后台运行”中启用 GoRequest。返回此处后点击“刷新状态”。",
 	HelperFailed:        "Helper 操作失败，请检查权限后刷新状态。",
 
-	Start:       "开始",
-	Stop:        "停止",
-	Clear:       "清空",
-	CopyAddr:    "复制地址",
-	ClearFilter: "重置",
+	Start:           "开始",
+	Stop:            "停止",
+	Clear:           "清空",
+	CopyAddr:        "复制地址",
+	ClearFilter:     "重置",
+	CopyDiagnostics: "复制诊断信息",
+
+	CopyDiagSuccess: "诊断信息已复制到剪贴板。",
+	CopyDiagFailed:  "复制诊断信息失败，请重试或检查剪贴板权限。",
 
 	StateIdle:     "未启动",
 	StateStarting: "启动中…",
@@ -326,22 +353,26 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	StateStopped:  "已停止",
 	StateFailed:   "失败",
 
-	ModeLabel:             "接入模式",
-	ModeProxy:             "本机代理",
-	ModeTUN:               "TUN (IPv4)",
-	ListenPortLabel:       "监听端口 (1–65535)",
-	ListenPortPlaceholder: "8080",
-	ListenLoopbackPrefix:  "127.0.0.1:",
-	TargetIPv4Label:       "目标 IPv4（单个主机）",
-	TargetIPv4Placeholder: "192.0.2.10",
-	ExitLabel:             "出口方式",
-	ExitDirect:            "直连",
-	ExitHTTPProxy:         "HTTP 代理",
-	ExitSOCKS5:            "SOCKS5",
-	UpstreamLabel:         "上游代理地址 (host:port)",
-	UpstreamProxyHolder:   "127.0.0.1:3128",
-	UpstreamTUNHolder:     "192.0.2.2:1080",
-	ConfigFrozenHint:      "会话活动期间已冻结配置，请先显式停止后再切换模式或出口。",
+	ModeLabel:              "接入模式",
+	ModeProxy:              "本机代理",
+	ModeTUN:                "TUN (IPv4)",
+	ListenPortLabel:        "监听端口 (1–65535)",
+	ListenPortPlaceholder:  "8080",
+	ListenLoopbackPrefix:   "127.0.0.1:",
+	TargetIPv4Label:        "目标 IPv4（单个主机）",
+	TargetIPv4Placeholder:  "192.0.2.10",
+	ScopeLabel:             "TUN 范围",
+	ScopeSingleLabel:       "单个 IPv4",
+	ScopeAllPublicLabel:    "全部公网 IPv4",
+	TUNTargetAllPublicHint: "当前范围捕获全部公网 IPv4 目标，单目标输入已隐藏。",
+	ExitLabel:              "出口方式",
+	ExitDirect:             "直连",
+	ExitHTTPProxy:          "HTTP 代理",
+	ExitSOCKS5:             "SOCKS5",
+	UpstreamLabel:          "上游代理地址 (host:port)",
+	UpstreamProxyHolder:    "127.0.0.1:3128",
+	UpstreamTUNHolder:      "192.0.2.2:1080",
+	ConfigFrozenHint:       "会话活动期间已冻结配置，请先显式停止后再切换模式或出口。",
 
 	ListenAddrActiveFmt: "实际监听地址：%s",
 	ListenAddrIdle:      "未监听（仅运行中绑定 127.0.0.1:<端口>）。",
@@ -355,13 +386,16 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 		"TUN 仅接管一个 IPv4 地址，UDP 仅支持直连。设备与路由由签名 Helper 管理。",
 		"TUN 仅接管一个 IPv4 地址，UDP 仅支持直连。Windows 需要签名组件，启动时可能弹出 UAC 授权提示。",
 	),
-	ScopeHTTPSNotice:       "HTTPS 隧道（CONNECT）仅记录连接元数据，不解密 HTTPS，不包含请求或响应正文。",
-	ScopeUpstreamNotice:    "选择 HTTP 代理或 SOCKS5 出口时，指定上游不可用将直接失败，禁止静默降级为直连。",
-	ScopeTUNUDPProxyNotice: "当前 TUN 模式使用代理出口：UDP 仅支持直连，发往目标的 UDP 流量将被显式阻断并记录。",
-	StopTimeoutNotice:      "停止清理已超过 5 秒仍在进行中，将继续等待会话退出；尚未确认路由已恢复。",
-	CleanupFailedNotice:    "停止清理失败：系统路由或虚拟网卡状态可能未完全恢复，请手动核查本机路由表，切勿视为已恢复。",
+	ScopeTUNAllPublicNotice:      "全部公网 IPv4 范围通过无冲突公网前缀分流捕获本机全部公网 IPv4 流量，保留原默认路由；回环、局域网、网关与上游地址不进入抓包。仅覆盖 IPv4，不含 IPv6。",
+	ScopeAllPublicUDPProxyNotice: "选择 HTTP 代理或 SOCKS5 出口时，本机系统 DNS 自动绕过 TUN 路由；非 DNS 的 UDP 流量仍会被显式阻断并记录。",
+	ScopeHTTPSNotice:             "HTTPS 隧道（CONNECT）仅记录连接元数据，不解密 HTTPS，不包含请求或响应正文。",
+	ScopeUpstreamNotice:          "选择 HTTP 代理或 SOCKS5 出口时，指定上游不可用将直接失败，禁止静默降级为直连。",
+	ScopeTUNUDPProxyNotice:       "当前 TUN 模式使用代理出口：UDP 仅支持直连，发往目标的 UDP 流量将被显式阻断并记录。",
+	StopTimeoutNotice:            "停止清理已超过 5 秒仍在进行中，将继续等待会话退出；尚未确认路由已恢复。",
+	CleanupFailedNotice:          "停止清理失败：系统路由或虚拟网卡状态可能未完全恢复，请手动核查本机路由表，切勿视为已恢复。",
 
 	ResultsTitle:       "抓包记录",
+	ActiveTag:          "进行中",
 	FilterPlaceholder:  "按目标主机或端口过滤…",
 	ActiveFlowsFmt:     "活动流：%d",
 	RecordsSummaryFmt:  "记录：%d / %d",

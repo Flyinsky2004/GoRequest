@@ -39,7 +39,9 @@ func (a *App) captureWorkspace(c *ui.Context, p uikit.Palette) {
 		a.gr53RenderCaptureScopeCard(c, p, m, ctrl)
 	}
 	ui.Column(c).Key("capture-workspace").FillWidth().Grow(1).MinHeight(0).Background(p.BG).Children(func() {
-		a.gr53RenderCaptureHeader(c, p, m, ctrl, width < 500)
+		// Narrow windows stack title and the four header actions on separate
+		// rows so Start/Stop/Clear/Copy Diagnostics stay inside the viewport.
+		a.gr53RenderCaptureHeader(c, p, m, ctrl, width < 680)
 		if width < 840 {
 			ui.Scroll(c).Key("capture-page").Grow(1).MinHeight(0).FillWidth().TrackScroll(&ctrl.pageScroll).Children(func() {
 				ui.Column(c).FillWidth().Gap(14).Padding(14).Children(func() {
@@ -80,6 +82,9 @@ func (a *App) gr53RenderCaptureHeader(c *ui.Context, p uikit.Palette, m *gr53Cap
 		}
 		if uikit.ActionCursor(ui.Button(c, m.Clear).Disabled(!canClear)).Clicked() {
 			a.GR53CaptureClear()
+		}
+		if uikit.ActionCursor(ui.Button(c, m.CopyDiagnostics)).Clicked() {
+			a.GR53CaptureCopyDiagnostics(c)
 		}
 	}
 	ui.Column(c).FillWidth().Shrink(0).Padding(10, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(p.Hairline).Children(func() {
@@ -162,15 +167,30 @@ func (a *App) gr53RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr5
 				ui.Text(c, m.ListenAddrIdle).FontSize(12).TextColor(p.Muted)
 			}
 		} else {
-			field(m.TargetIPv4Label, func() {
-				input(&ctrl.targetIPv4Text, ctrl.displayTargetIPv4(), m.TargetIPv4Placeholder, m.TargetIPv4Label)
+			field(m.ScopeLabel, func() {
+				idx := ctrl.selectedScopeIndex()
+				seg, changed := uikit.Segments(c, p, &idx, []uikit.TabEntry{
+					{Label: m.ScopeSingleLabel, Disabled: frozen},
+					{Label: m.ScopeAllPublicLabel, Disabled: frozen},
+				})
+				seg.FillWidth()
+				if changed && !frozen {
+					a.GR53CaptureSetScope([]capture.Scope{capture.ScopeSingleIPv4, capture.ScopeAllPublicIPv4}[idx])
+				}
 			})
-			target := strings.TrimSpace(ctrl.displayTargetIPv4())
-			cfg := capture.Config{Mode: capture.ModeTUN, TargetIPv4: target, Exit: capture.Direct}
-			if cfg.Validate() == nil {
-				ui.Text(c, fmt.Sprintf(m.TUNTargetActiveFmt, target)).FontSize(12).FontWeight(600).TextColor(p.Info)
+			if ctrl.selectedScope() == capture.ScopeAllPublicIPv4 {
+				ui.Text(c, m.TUNTargetAllPublicHint).FontSize(11).TextColor(p.Muted)
 			} else {
-				ui.Text(c, m.TUNTargetUnset).FontSize(12).TextColor(p.Muted)
+				field(m.TargetIPv4Label, func() {
+					input(&ctrl.targetIPv4Text, ctrl.displayTargetIPv4(), m.TargetIPv4Placeholder, m.TargetIPv4Label)
+				})
+				target := strings.TrimSpace(ctrl.displayTargetIPv4())
+				cfg := capture.Config{Mode: capture.ModeTUN, TargetIPv4: target, Exit: capture.Direct}
+				if cfg.Validate() == nil {
+					ui.Text(c, fmt.Sprintf(m.TUNTargetActiveFmt, target)).FontSize(12).FontWeight(600).TextColor(p.Info)
+				} else {
+					ui.Text(c, m.TUNTargetUnset).FontSize(12).TextColor(p.Muted)
+				}
 			}
 		}
 		field(m.ExitLabel, func() {
@@ -210,6 +230,13 @@ func (a *App) gr53RenderCaptureBanners(c *ui.Context, p uikit.Palette, m *gr53Ca
 	if err := ctrl.displayError(); err != nil && !errors.Is(err, capture.ErrCleanup) {
 		uikit.NoticeBanner(c, p, uikit.NoticeDanger, gr53CaptureErrorText(m, err))
 	}
+	if ctrl.diagFeedback != "" {
+		tone := uikit.NoticeSuccess
+		if ctrl.diagFeedbackErr {
+			tone = uikit.NoticeDanger
+		}
+		uikit.NoticeBanner(c, p, tone, ctrl.diagFeedback)
+	}
 }
 
 func (a *App) gr53RenderCaptureScopeCard(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController) {
@@ -218,13 +245,21 @@ func (a *App) gr53RenderCaptureScopeCard(c *ui.Context, p uikit.Palette, m *gr53
 
 	ui.Column(c).FillWidth().Gap(4).Padding(10).Background(p.Sidebar).Radius(8).BorderWidth(1).BorderColor(p.Hairline).Children(func() {
 		ui.Text(c, m.ScopeTitle).FontSize(12).FontWeight(700).TextColor(p.Text)
-		if mode == capture.ModeProxy {
+		allPublic := mode == capture.ModeTUN && ctrl.selectedScope() == capture.ScopeAllPublicIPv4
+		switch {
+		case mode == capture.ModeProxy:
 			ui.Text(c, m.ScopeProxyNotice).FontSize(11).TextColor(p.Muted)
-		} else {
+		case allPublic:
+			ui.Text(c, m.ScopeTUNAllPublicNotice).FontSize(11).TextColor(p.Muted)
+		default:
 			ui.Text(c, m.ScopeTUNNotice).FontSize(11).TextColor(p.Muted)
 		}
 		if mode == capture.ModeTUN && exit != capture.Direct {
-			uikit.NoticeBanner(c, p, uikit.NoticeWarning, m.ScopeTUNUDPProxyNotice)
+			notice := m.ScopeTUNUDPProxyNotice
+			if allPublic {
+				notice = m.ScopeAllPublicUDPProxyNotice
+			}
+			uikit.NoticeBanner(c, p, uikit.NoticeWarning, notice)
 		}
 		ui.Text(c, m.ScopeCommonNotice).FontSize(11).TextColor(p.Muted)
 		ui.Text(c, m.ScopeHTTPSNotice).FontSize(11).TextColor(p.Muted)
@@ -232,6 +267,9 @@ func (a *App) gr53RenderCaptureScopeCard(c *ui.Context, p uikit.Palette, m *gr53
 }
 
 func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, narrow bool) {
+	// ActiveFlows arrive oldest-first; the shared helper walks from the end so
+	// live rows show newest-first above the retained records.
+	visibleActive, activeMatched := gr53CaptureVisibleRecords(ctrl.snapshot.ActiveFlows, ctrl.filterText, gr53CaptureMaxRenderRows)
 	visible, matched := gr53CaptureVisibleRecords(ctrl.snapshot.Records, ctrl.filterText, gr53CaptureMaxRenderRows)
 	filtering := strings.TrimSpace(ctrl.filterText) != ""
 
@@ -250,7 +288,7 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			uikit.TextInput(c, &ctrl.filterText).Grow(1).MinWidth(0).Placeholder(m.FilterPlaceholder).Label(m.FilterPlaceholder)
 			if filtering {
-				ui.Text(c, fmt.Sprintf(m.FilteredSummaryFmt, matched)).FontSize(11).TextColor(p.Muted).SingleLine().Shrink(0)
+				ui.Text(c, fmt.Sprintf(m.FilteredSummaryFmt, activeMatched+matched)).FontSize(11).TextColor(p.Muted).SingleLine().Shrink(0)
 			}
 			if ctrl.filterText != "" {
 				if uikit.ActionCursor(ui.Button(c, m.ClearFilter)).Clicked() {
@@ -263,16 +301,21 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 		}
 
 		rows := func() {
-			if len(visible) == 0 {
+			if len(visibleActive) == 0 && len(visible) == 0 {
 				hint := m.NoMatchingRecords
-				if len(ctrl.snapshot.Records) == 0 {
+				if !filtering && len(ctrl.snapshot.Records) == 0 && len(ctrl.snapshot.ActiveFlows) == 0 {
 					hint = m.NoRecords
 				}
 				ui.Text(c, hint).FontSize(12).TextColor(p.Muted).Padding(12, 0)
 				return
 			}
+			// Live flows render first (newest first) above finished records;
+			// they are never hidden behind the "no records yet" empty state.
+			for i, rec := range visibleActive {
+				gr53RenderCaptureRecordRow(c, p, m, i, rec, narrow, true)
+			}
 			for i, rec := range visible {
-				gr53RenderCaptureRecordRow(c, p, m, i, rec, narrow)
+				gr53RenderCaptureRecordRow(c, p, m, len(visibleActive)+i, rec, narrow, false)
 			}
 		}
 		if narrow {
@@ -284,7 +327,7 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 	})
 }
 
-func gr53RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, idx int, rec capture.Record, narrow bool) {
+func gr53RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, idx int, rec capture.Record, narrow, active bool) {
 	timeText := m.TimeUnknown
 	if !rec.Started.IsZero() {
 		timeText = rec.Started.Local().Format("15:04:05")
@@ -306,6 +349,11 @@ func gr53RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMe
 			ui.Row(c).Padding(1, 6).Radius(4).Background(p.Hover).Shrink(0).Children(func() {
 				ui.Text(c, protoText).Font("monospace").FontSize(11).FontWeight(700).TextColor(p.Text).SingleLine()
 			})
+			if active {
+				ui.Row(c).Padding(1, 6).Radius(4).Background(p.Hover).Shrink(0).Children(func() {
+					ui.Text(c, m.ActiveTag).FontSize(11).FontWeight(700).TextColor(p.Info).SingleLine()
+				})
+			}
 			ui.Text(c, targetText).Font("monospace").FontSize(12).FontWeight(600).TextColor(p.Text).
 				SingleLine().Grow(1).Shrink(1).MinWidth(0).Ellipsis("…").Tooltip(targetText)
 			if !narrow {

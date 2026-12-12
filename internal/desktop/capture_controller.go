@@ -51,13 +51,22 @@ type gr53CaptureController struct {
 
 	// Editable draft inputs (frozen while session != nil).
 	modeIndex      int    // 0 = ModeProxy, 1 = ModeTUN
+	tunScopeIndex  int    // 0 = ScopeSingleIPv4, 1 = ScopeAllPublicIPv4
 	listenPortText string // used only in ModeProxy
-	targetIPv4Text string // used only in ModeTUN
+	targetIPv4Text string // used only in ModeTUN + ScopeSingleIPv4
 	exitIndex      int    // 0 = Direct, 1 = HTTPProxy, 2 = SOCKS5
 	upstreamText   string // used only in HTTPProxy / SOCKS5
 
 	// Target filter applied to rendered results (always editable).
 	filterText string
+
+	// Most recent redacted diagnostics record, retained across stop, failure,
+	// Clear, and draft mode/egress/scope switches until the next real session
+	// start or synchronous validation/start failure replaces it.
+	lastDiag        capture.Diagnostics
+	hasLastDiag     bool
+	diagFeedback    string
+	diagFeedbackErr bool
 
 	// Active session lifecycle state.
 	generation     uint64
@@ -80,8 +89,9 @@ type gr53CaptureController struct {
 	destroyed bool
 
 	// Test-only hooks; always nil / zero in production.
-	startFn         func(context.Context, capture.Config) (gr53CaptureSession, error)
-	refreshInterval time.Duration
+	startFn          func(context.Context, capture.Config) (gr53CaptureSession, error)
+	refreshInterval  time.Duration
+	writeClipboardFn func(*ui.Context, string) bool
 }
 
 func newGR53CaptureController() *gr53CaptureController {
@@ -151,6 +161,29 @@ func (c *gr53CaptureController) selectedExit() capture.Exit {
 	default:
 		return capture.Direct
 	}
+}
+
+// selectedScope reports the TUN routing scope currently shown. While a session
+// is active the frozen scope wins so the UI cannot imply a scope change that
+// the running session did not take.
+func (c *gr53CaptureController) selectedScope() capture.Scope {
+	if c != nil && c.hasFrozenCfg && c.session != nil && c.frozenCfg.Mode == capture.ModeTUN {
+		if c.frozenCfg.EffectiveScope() == capture.ScopeAllPublicIPv4 {
+			return capture.ScopeAllPublicIPv4
+		}
+		return capture.ScopeSingleIPv4
+	}
+	if c != nil && c.tunScopeIndex == 1 {
+		return capture.ScopeAllPublicIPv4
+	}
+	return capture.ScopeSingleIPv4
+}
+
+func (c *gr53CaptureController) selectedScopeIndex() int {
+	if c.selectedScope() == capture.ScopeAllPublicIPv4 {
+		return 1
+	}
+	return 0
 }
 
 func (c *gr53CaptureController) displayListenPort() string {
@@ -232,7 +265,13 @@ func (c *gr53CaptureController) buildConfig() (capture.Config, error) {
 		cfg.ListenPort = port
 	case 1:
 		cfg.Mode = capture.ModeTUN
-		cfg.TargetIPv4 = strings.TrimSpace(c.targetIPv4Text)
+		if c.selectedScope() == capture.ScopeAllPublicIPv4 {
+			cfg.Scope = capture.ScopeAllPublicIPv4
+			cfg.TargetIPv4 = ""
+		} else {
+			cfg.Scope = capture.ScopeSingleIPv4
+			cfg.TargetIPv4 = strings.TrimSpace(c.targetIPv4Text)
+		}
 	default:
 		return capture.Config{}, capture.ErrMode
 	}
@@ -344,6 +383,29 @@ func (a *App) GR53CaptureSetExit(exit capture.Exit) {
 	}
 }
 
+// GR53CaptureSetScope switches the draft TUN routing scope when no session is
+// active. Switching never starts a session and never discards the retained
+// diagnostics record of the previous session.
+func (a *App) GR53CaptureSetScope(scope capture.Scope) {
+	c := a.gr53Capture(true)
+	if c == nil || c.isFrozen() {
+		return
+	}
+	var next int
+	switch scope {
+	case capture.ScopeSingleIPv4:
+		next = 0
+	case capture.ScopeAllPublicIPv4:
+		next = 1
+	default:
+		return
+	}
+	if c.tunScopeIndex != next {
+		c.tunScopeIndex = next
+		c.startErr = nil
+	}
+}
+
 // GR53CaptureStart validates and freezes the current configuration, calls
 // capture.Start with a cancelable parent context, and observes the session off
 // the UI thread. Re-entrant calls while a session is active are ignored.
@@ -358,6 +420,9 @@ func (a *App) GR53CaptureStart() {
 	cfg, err := c.buildConfig()
 	if err != nil {
 		c.startErr = err
+		// A new synchronous validation failure replaces the retained record;
+		// only sanitized booleans/tokens from the draft enter Diagnostics.
+		c.recordDiag(capture.NewDiagnostics(c.diagDraftConfig(), capture.Failed, capture.StageValidate, err, "validate"))
 		return
 	}
 
@@ -373,6 +438,7 @@ func (a *App) GR53CaptureStart() {
 			err = capture.ErrService
 		}
 		c.startErr = err
+		c.recordDiag(capture.NewDiagnostics(cfg, capture.Failed, capture.StageValidate, err, "start_failed"))
 		return
 	}
 
@@ -396,6 +462,7 @@ func (a *App) GR53CaptureStart() {
 		snap.ListenAddr = ""
 	}
 	c.snapshot = snap
+	c.adoptSnapshotDiag(snap)
 
 	ownerKey := weak.Make(a)
 	win := a.win
@@ -465,6 +532,162 @@ func (a *App) GR53CaptureClear() {
 	c.snapshot.Records = nil
 }
 
+// GR53CaptureCopyDiagnostics copies the most recent redacted diagnostics
+// record, using an idle draft record before the first session. It reports
+// success only after the text reached the clipboard hook or ui.Context, and
+// records localized feedback for both outcomes so failure is never silent or
+// misreported as success.
+func (a *App) GR53CaptureCopyDiagnostics(c *ui.Context) bool {
+	if a == nil {
+		return false
+	}
+	m := a.gr53CaptureMsg()
+	ctrl := a.gr53Capture(false)
+	text := ""
+	if ctrl != nil {
+		text = ctrl.diagnosticsReport()
+	}
+	ok := false
+	if text != "" {
+		switch {
+		case ctrl != nil && ctrl.writeClipboardFn != nil:
+			ok = ctrl.writeClipboardFn(c, text)
+		case c != nil:
+			c.WriteClipboard(text)
+			ok = true
+		}
+	}
+	if ctrl != nil {
+		ctrl.diagFeedbackErr = !ok
+		if ok {
+			ctrl.diagFeedback = m.CopyDiagSuccess
+		} else {
+			ctrl.diagFeedback = m.CopyDiagFailed
+		}
+	}
+	if ok {
+		a.notifySuccess(m.CopyDiagSuccess)
+	} else {
+		a.notifyError(m.CopyDiagFailed, "")
+	}
+	return ok
+}
+
+// recordDiag stores a sanitized diagnostics record as the retained last
+// session summary.
+func (c *gr53CaptureController) recordDiag(d capture.Diagnostics) {
+	if c == nil {
+		return
+	}
+	c.lastDiag = d
+	c.hasLastDiag = true
+}
+
+// adoptSnapshotDiag keeps the controller's retained record in step with the
+// active session. Test stubs may return a zero-value Diagnostics (OS empty);
+// those are synthesized from the frozen config and snapshot instead so the
+// report still carries state, cause, cleanup, and counters.
+func (c *gr53CaptureController) adoptSnapshotDiag(snap capture.Snapshot) {
+	if c == nil {
+		return
+	}
+	d := snap.Diagnostics
+	if d.OS == "" {
+		d = c.synthesizeDiag(snap)
+	}
+	c.recordDiag(d)
+}
+
+// synthesizeDiag builds a redacted record for a session that did not provide
+// Diagnostics. It only copies fixed tokens, booleans, and counters.
+func (c *gr53CaptureController) synthesizeDiag(snap capture.Snapshot) capture.Diagnostics {
+	cfg := c.diagDraftConfig()
+	if c.hasFrozenCfg {
+		cfg = c.frozenCfg
+	}
+	stage := capture.StageIdle
+	switch snap.State {
+	case capture.Starting:
+		stage = capture.StageValidate
+	case capture.Running:
+		stage = capture.StageRunning
+	case capture.Stopping:
+		stage = capture.StageStopping
+	case capture.Stopped, capture.Failed:
+		stage = capture.StageFinished
+	}
+	d := capture.NewDiagnostics(cfg, snap.State, stage, snap.Error, "")
+	d.FlowsActive = max(0, snap.Active)
+	if d.FlowsActive == 0 && len(snap.ActiveFlows) > 0 {
+		d.FlowsActive = len(snap.ActiveFlows)
+	}
+	d.RecordsStored = len(snap.Records)
+	switch {
+	case snap.State == capture.Stopping:
+		d.CleanupState = capture.CleanupPending
+	case snap.State == capture.Failed && errors.Is(snap.Error, capture.ErrCleanup):
+		d.CleanupState = capture.CleanupFailed
+	case snap.State == capture.Stopped || snap.State == capture.Failed:
+		d.CleanupState = capture.CleanupOK
+	}
+	if c.stopTimedOut {
+		d.StopTimedOut = true
+	}
+	return d
+}
+
+// diagDraftConfig mirrors buildConfig's mode/scope/egress selection without
+// any editable address, port, or upstream text.
+func (c *gr53CaptureController) diagDraftConfig() capture.Config {
+	cfg := capture.Config{Mode: capture.ModeProxy, Exit: capture.Direct}
+	if c == nil {
+		return cfg
+	}
+	if c.modeIndex == 1 {
+		cfg.Mode = capture.ModeTUN
+		cfg.Scope = c.selectedScope()
+	}
+	switch c.exitIndex {
+	case 1:
+		cfg.Exit = capture.HTTPProxy
+	case 2:
+		cfg.Exit = capture.SOCKS5
+	}
+	return cfg
+}
+
+// diagnosticsReport renders the retained session record with the current
+// Helper status refreshed, or an idle draft record before the first session.
+// It never contains raw IPs, ports, hostnames, paths, payloads, or err.Error().
+func (c *gr53CaptureController) diagnosticsReport() string {
+	if c == nil {
+		return ""
+	}
+	var d capture.Diagnostics
+	if c.hasLastDiag {
+		d = c.lastDiag
+		if c.session != nil {
+			d.State = c.displayState()
+			d.FlowsActive = max(0, c.snapshot.Active)
+			if d.FlowsActive == 0 && len(c.snapshot.ActiveFlows) > 0 {
+				d.FlowsActive = len(c.snapshot.ActiveFlows)
+			}
+			d.RecordsStored = len(c.snapshot.Records)
+		}
+	} else {
+		cfg := c.diagDraftConfig()
+		d = capture.NewDiagnostics(cfg, "", capture.StageIdle, nil, "")
+		d.TargetConfigured = cfg.Mode == capture.ModeTUN &&
+			cfg.EffectiveScope() == capture.ScopeSingleIPv4 &&
+			strings.TrimSpace(c.displayTargetIPv4()) != ""
+		d.UpstreamConfigured = c.selectedExit() != capture.Direct &&
+			strings.TrimSpace(c.displayUpstream()) != ""
+	}
+	d.HelperState = c.helper.state
+	d.HelperError = capture.ErrorCode(c.helper.err)
+	return d.Format()
+}
+
 // GR53CaptureClose returns to Requests. Only Stop or window teardown owns
 // session cancellation. The helper probe belongs to the visible TUN page.
 func (a *App) GR53CaptureClose() {
@@ -529,6 +752,7 @@ func (c *gr53CaptureController) applySnapshotOnUI(owner *App, snap capture.Snaps
 			snap.ListenAddr = ""
 		}
 		c.snapshot = snap
+		c.adoptSnapshotDiag(snap)
 		return
 	}
 
@@ -546,6 +770,7 @@ func (c *gr53CaptureController) applySnapshotOnUI(owner *App, snap capture.Snaps
 		snap.ListenAddr = ""
 	}
 	c.snapshot = snap
+	c.adoptSnapshotDiag(snap)
 	if errors.Is(snap.Error, capture.ErrCleanup) {
 		c.cleanupFailed = true
 		if owner != nil && !owner.captureSelected() {
