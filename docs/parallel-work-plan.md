@@ -133,13 +133,14 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
+| GR56 | Codex | 主工作区 / `main` | 已集成并清理，待实机验收 | `fd826a8`、`4a53dfc`、`61acd5e` | 直接提交到主线，验证范围见 §56 |
 | GR55-K | Claude Code | `../.worktrees/gr55-k` / `claude/gr55-k` | 已合并并清理 | `6455859` / `9c8388d` | 公共接口及双语帮助，Herdr t1n3，构建级通过 |
 | GR55-R | Codex | `../.worktrees/gr55-r` / `codex/gr55-r` | 已合并并清理 | `ca022cc` / `b01ef6d` | macOS 受信通信，Herdr t1n4，构建级通过 |
 | GR55-B | Codex | `../.worktrees/gr55-b` / `codex/gr55-b` | 已合并并清理 | `2b195fa` / `c094d39` | macOS 打包，Herdr t1n5，构建级通过 |
 | GR55-U | Codex | `../.worktrees/gr55-u` / `codex/gr55-u` | 已合并并清理 | `77a4a6f` / `84d4da7` | 主界面和安装引导，Herdr t1n6、t1n8，构建级通过 |
 | GR55-M | Codex | `../.worktrees/gr55-m` / `codex/gr55-m` | 已合并并清理 | `17ff86c` / `6773e16` | macOS 服务管理，Herdr t1n7，构建级通过 |
 | GR54-M | Codex | 主工作区 / main | 代理通过，受信 TUN 待验 | `32ce127` | macOS arm64 打包、启动、代理与 TUN 边界，见 §54 |
-| GR54-C | Claude Code | `../.worktrees/gr54-check` / `claude/gr54-check` | 已完成只读核验 | 基线 `ea324df` | Herdr t1n1，macOS helper、TestMac、doccheck 通过，未创建 utun |
+| GR54-C | Claude Code | `../.worktrees/gr54-check` / `claude/gr54-check` | 已完成只读核验并清理 | 基线 `ea324df` | Herdr t1n1，macOS helper、TestMac、doccheck 通过，未创建 utun |
 | GR53 | 主会话编排 | 主工作区 / main | 已合并并清理，macOS 部分实测 | 产品基线 `1f1489c` | 见 §53，分卡独立验收 |
 | GR53-K | Codex | `../.worktrees/gr53-k` / `codex/gr53-k` | 已合并并清理 | `741f95d` / `f13e7e6` | Herdr t1mq 已关闭，构建级通过，测试未跑 |
 | GR53-D | Claude Code | `../.worktrees/gr53-d` / `claude/gr53-d` | 已合并并清理 | `02bab6e` / `ae3009d` | Herdr t1mr 已关闭，构建级通过，测试未跑 |
@@ -1667,7 +1668,7 @@ D 初稿 `efe9d90` 按实际平台限制、记录口径与异常退出语义修�
 
 ## 54. GR54 macOS 实机验证（2026-12-12）
 
-从 `ea324df` 开始，GR54-C 由 Herdr 中的 Claude Code 以默认模型独立执行 8 项只读检查，均通过。在专用工作区仅生成 result.txt，无代码提交或待合并内容。本轮复用 §53 的代理权限设置，待确认清理项为 claude/gr54-check、对应 worktree、Herdr t1n1 和专用 space。
+从 `ea324df` 开始，GR54-C 由 Herdr 中的 Claude Code 以默认模型独立执行 8 项只读检查，均通过。在专用工作区仅生成 result.txt，无代码提交或待合并内容。本轮复用 §53 的代理权限设置，2026-12-13 清理时确认该分支无独立提交。已关闭 Herdr t1n1 和专用空间，测试报告和工具缓存移入废纸篓，移除对应工作树及分支。
 
 GR54-M 由主会话负责运行窗口、打包、网络验证和修复。首轮暴露的逐跳响应头、CONNECT 半关闭、写端重复关闭和窗口测试竞态问题见 `32ce127` 与 LESSONS.md。macOS 提示按预授权机制修订。全量测试、静态检查、抓包专项竞态及两个架构下的 TLS 重复检查通过。
 
