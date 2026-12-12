@@ -133,11 +133,11 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR55-K | Claude Code | `../.worktrees/gr55-k` / `claude/gr55-k` | 待集成 | `6455859` | 公共接口及双语帮助，Herdr t1n3，构建级通过 |
-| GR55-R | Codex | `../.worktrees/gr55-r` / `codex/gr55-r` | 待集成 | `ca022cc` | macOS 受信通信，Herdr t1n4，构建级通过 |
-| GR55-B | Codex | `../.worktrees/gr55-b` / `codex/gr55-b` | 待集成 | `2b195fa` | macOS 打包，Herdr t1n5，构建级通过 |
-| GR55-U | Codex | `../.worktrees/gr55-u` / `codex/gr55-u` | 待集成 | `77a4a6f` | 主界面和安装引导，Herdr t1n6、t1n8，构建级通过 |
-| GR55-M | Codex | `../.worktrees/gr55-m` / `codex/gr55-m` | 待集成 | `17ff86c` | macOS 服务管理，Herdr t1n7，构建级通过 |
+| GR55-K | Claude Code | `../.worktrees/gr55-k` / `claude/gr55-k` | 已合并并清理 | `6455859` / `9c8388d` | 公共接口及双语帮助，Herdr t1n3，构建级通过 |
+| GR55-R | Codex | `../.worktrees/gr55-r` / `codex/gr55-r` | 已合并并清理 | `ca022cc` / `b01ef6d` | macOS 受信通信，Herdr t1n4，构建级通过 |
+| GR55-B | Codex | `../.worktrees/gr55-b` / `codex/gr55-b` | 已合并并清理 | `2b195fa` / `c094d39` | macOS 打包，Herdr t1n5，构建级通过 |
+| GR55-U | Codex | `../.worktrees/gr55-u` / `codex/gr55-u` | 已合并并清理 | `77a4a6f` / `84d4da7` | 主界面和安装引导，Herdr t1n6、t1n8，构建级通过 |
+| GR55-M | Codex | `../.worktrees/gr55-m` / `codex/gr55-m` | 已合并并清理 | `17ff86c` / `6773e16` | macOS 服务管理，Herdr t1n7，构建级通过 |
 | GR54-M | Codex | 主工作区 / main | 代理通过，受信 TUN 待验 | `32ce127` | macOS arm64 打包、启动、代理与 TUN 边界，见 §54 |
 | GR54-C | Claude Code | `../.worktrees/gr54-check` / `claude/gr54-check` | 已完成只读核验 | 基线 `ea324df` | Herdr t1n1，macOS helper、TestMac、doccheck 通过，未创建 utun |
 | GR53 | 主会话编排 | 主工作区 / main | 已合并并清理，macOS 部分实测 | 产品基线 `1f1489c` | 见 §53，分卡独立验收 |
@@ -1686,3 +1686,11 @@ K、R、B 的共同基线为 `3399f63`。K 提交 `6455859` 后，U 与 M 从该
 合并前以 R 的 go.mod 为基础，映射 K、M、U 的 18 份 Go 源文件并核对实际纳入文件。对 darwin/arm64、darwin/amd64、windows/arm64、windows/amd64 设置 CGO_ENABLED=0，使用同一 overlay 执行 go build、go vet 和测试包仅编译，均退出 0。B 的 plist、程序路径、参数及 Listener 与注册、通信两端已对照。
 
 **构建级通过，测试未跑。** 未实际运行窗口、制作 DMG、注册服务、请求管理员授权、改路由或验证 TUN 收发。macOS 13+ 安装依赖位于应用程序目录的同团队签名完整包和系统实际审批，临时签名包仍只支持代理。macOS 12 保留预部署，Windows 保留原 UAC 机制。§3 功能验收保持未勾选。
+
+### 55.2 主线集成与清理（2026-12-13）
+
+用户确认合并、清理后，从 `22ef9b0` 开始，按 K → R → B → M → U 逐个变基并快进到 `84d4da7`。§6 保留原提交和合入后的提交。冲突仅涉及 LESSONS.md 末尾的新增记录，保留各卡内容，合并 R 和 U 中关于按符号查找源码的两次记录。逐卡比对其余交付文件与原提交相同，合入后分别执行 go build、go vet、测试包仅编译，均退出 0。
+
+在 main 上复核 macOS 和 Windows 的 arm64、amd64 四目标，CGO_ENABLED=0 下 build、vet 和空执行器编译测试全部通过。6 个脚本语法、plist、工作流 YAML、Go 格式和 git diff --check 均通过。**构建级通过，测试未跑**。本轮未启动应用、制作安装包、安装 Helper 或调整系统网络。受信签名、审批、真实收发与窗口交互仍待实机验证。
+
+已关闭 GR55 专用空间和 7 个终端，移除 5 个已合并的工作树、分支和临时任务文件。已复查仅保留主工作区与上轮的 `claude/gr54-check` 工作树，既有 stash 未动。未推送。
