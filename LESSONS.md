@@ -375,3 +375,9 @@
 - 修复 commit：无独立拆分，随 GR53-B 返修提交一并修复（哈希见 result.txt）。
 - Done right: 在 macOS 宿主暂存 `gorequest-tun-mac` 时先执行 `codesign --verify --strict`，未签名则调用 `codesign --force --sign -`，随后重新设置 `chmod 0755` 并复核 Mach-O 架构、执行位与 `codesign --verify --strict`，并在 `staged` / `macos-dev-app` / `release` 校验路径保持一致。
 - Seen 1× (2026-12-12).
+
+**合并或删除章节标题后，必须立即重排并复查后续编号的连续性。**
+- GR53-D 文档工作区（无引入 commit）：为压缩行数合并“协议行为”与“状态区分”两节时删掉了原第七节标题，却未同步重排后续“八、九、十、十一”，标题一度从六直接跳到八；交付前用标题清单检查发现并修正，未进入提交。
+- 修复 commit：无（工作区当场修正，修正随本卡文档提交交付）。
+- Done right: 合并或删除章节后立刻用 `rg -n '^#{1,3} '` 列出全部标题，核对中英文编号连续；压缩行数与结构调整分开执行，完成后统一复查。
+- Seen 1× (2026-12-12).
