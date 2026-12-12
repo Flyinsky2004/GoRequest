@@ -327,3 +327,21 @@
 - 修复 commit：无独立提交，随本卡首次交付。按接口 IPv4 掩码排除本机、网络与广播目标，保留 /31 的对端语义。
 - Done right: 用 /24、非整字节前缀、/31 和 /32 做边界回归，明确区分地址类别检查与接口相关限制。本轮仅编译测试源码。
 - Seen 1× (2026-12-12).
+
+**Windows IP Helper 的初始化函数可能写入非法占位值或开启额外标志，创建路由前必须明确覆盖。**
+- 2026-12-12 GR53-W 提交前静态复核发现，`internal/capture/win_route.go` 初稿调用 `InitializeIpForwardEntry` 后只填写接口、目标、下一跳、度量和协议，遗漏 `SitePrefixLength` 和四个布尔标志。按 [Microsoft 说明](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-initializeipforwardentry)，初值包括非法站点前缀和开启的 Publish 等标志，不能直接用作本机临时 /32。未实际改动路由。
+- 修复 commit：无独立提交，GR53-W 首次提交前已在 `winHostRoute` 显式设置合法前缀并清除 Loopback、AutoconfigureAddress、Publish 和 Immortal。
+- Done right: 对照初始化和创建两个 API 的字段约束，检查传入系统的完整行。回归只构造内存行并检查接口、/32、下一跳和标志。本轮仅编译，不以构建证明实机路由生效。
+- Seen 1× (2026-12-12).
+
+**创建虚拟适配器前应检查驱动包兼容性，不能只排查是否调用卸载 API。**
+- 2026-12-12 GR53-W 首轮静态审查发现，只调用 WintunCreateAdapter、从不调用 WintunDeleteDriver 仍有风险。[Wintun 上游 DriverInstall](https://github.com/WireGuard/wintun/blob/master/api/driver.c) 在发现旧版兼容驱动时有停用适配器及移除旧包的路径。初稿遗漏此检查，未实际运行。
+- 修复 commit：无独立提交，GR53-W 提交前在 `internal/capture/win_ring.go` 增加 `winCheckDrivers`，通过未注册的设备信息项枚举兼容包，拒绝与已校验 DLL 内嵌 INF 不同或无法核对的包。
+- Done right: 沿创建接口核对驱动存储区的隐式操作，先校验再创建，保留多版本共存、检查后并发变化和真实驱动安装路径为实机验收项，不凭 API 名称断言无副作用。
+- Seen 1× (2026-12-12).
+
+**读取外部文档工具结果前先核对实际返回类型。**
+- 2026-12-12 GR53-W 查阅公开 API 资料时，临时查询脚本假设返回对象带 content 数组，对未定义值调用 map 抛出 TypeError，首次查询未能展示资料。
+- 修复 commit：无，查询脚本未进仓库。改为读取工具原始返回值，随后取得 Wintun 与 IP Helper 的文本资料。
+- Done right: 对类型未固定的查询先检查返回值，再按实际结构提取文本，区分脚本报错与来源不可用。未取得正文时继续核对可访问的上游资料。
+- Seen 1× (2026-12-12).
