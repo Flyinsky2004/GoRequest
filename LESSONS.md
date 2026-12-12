@@ -435,3 +435,15 @@
 - 修复 commit：无独立提交，随 GR55-B 首次提交修正。记录挂载前的设备号，检查私有目录未变成符号链接且设备号已变化后才读取镜像和执行卸载，卸载失败时报错。
 - Done right: 分开核对挂载失败、内容验证失败和正常退出三条路径。只对本次挂载点执行 detach，空目录使用 rmdir，禁止递归删除挂载目录。
 - Seen 1× (2026-12-13).
+
+**解释系统注册错误前应先核对 NSError 的 domain。**
+- 2026-12-13 GR55-M 提交前静态复核发现，`internal/capture/helper_darwin.go` 初稿直接把 NSError.code 映射为 SMErrors.h 的枚举，其他错误域的同值错误可能被误报为签名不合格或缺组件。未调用注册接口。
+- 修复 commit：无独立提交，随 GR55-M 首次交付。动态读取 ServiceManagement 的错误域常量，未知域保留实际查询状态并返回 ErrService。
+- Done right: 对照本机 SMAppService.h 的版本约束，不能在 macOS 13/14 强制解析 macOS 15 才导出的错误域。以相同错误码、不同错误域做内存回归，核对注册失败与刷新状态分开处理。本轮仅编译。
+- Seen 1× (2026-12-13).
+
+**验证 launchd plist 的整数时要核对 NSNumber 的类型。**
+- 2026-12-13 GR55-M 提交前静态复核发现，`internal/capture/mac_registration_bundle_darwin.go` 初稿只用 isEqualToNumber: 比较 SockPathMode，无法区分整数 438 和实数 438.0。launchd.plist(5) 要求整数。未实机注册。
+- 修复 commit：无独立提交，随 GR55-M 首次交付。先限定整数编码，再核对 438。
+- Done right: 解析属性列表时同时核对容器结构、字段类型与值。用仅修改数值类型的内存 plist 覆盖回归，本轮仅编译。
+- Seen 1× (2026-12-13).
