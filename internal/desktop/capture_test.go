@@ -319,13 +319,13 @@ func TestGR53CaptureMenuReachabilityAndBilingual(t *testing.T) {
 				t.Fatalf("click capture menu item: %v", err)
 			}
 			tt.Frame()
-			for _, want := range []string{m.Title, m.Start, m.Stop, m.Clear, m.Close, m.ScopeHTTPSNotice} {
+			for _, want := range []string{m.Title, m.Start, m.Stop, m.Clear, m.CaptureTab, m.ScopeHTTPSNotice} {
 				if !tt.HasText(want) {
-					t.Fatalf("capture modal missing %q; texts=%v", want, tt.Texts())
+					t.Fatalf("capture page missing %q; texts=%v", want, tt.Texts())
 				}
 			}
-			if a.capture == nil || !a.capture.open || a.capture.session != nil {
-				t.Fatalf("opening modal must not implicitly start a session: %+v", a.capture)
+			if a.capture == nil || !a.captureSelected() || a.capture.session != nil {
+				t.Fatalf("opening page must not implicitly start a session: %+v", a.capture)
 			}
 		})
 	}
@@ -493,7 +493,7 @@ func TestGR53CaptureCancelStartEscapeWindowDestroyAndIsolation(t *testing.T) {
 		}
 	})
 
-	t.Run("escape-dismisses-and-stops", func(t *testing.T) {
+	t.Run("escape-and-page-switch-preserve-session", func(t *testing.T) {
 		a, _, w := openGR53CaptureTestProject(t, "Capture Escape")
 		a.GR53OpenCapture()
 		ctrl := a.gr53Capture(false)
@@ -514,17 +514,37 @@ func TestGR53CaptureCancelStartEscapeWindowDestroyAndIsolation(t *testing.T) {
 		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
 
-		if ctrl.open {
-			t.Fatal("Escape did not close the capture workspace modal")
+		m := a.gr53CaptureMsg()
+		tt.ClickAt(1090, 805)
+		if !a.captureSelected() || !tt.HasText(m.Title) {
+			t.Fatal("Escape or a background click dismissed the capture page")
 		}
-		select {
-		case <-stub.parentCtx.Done():
-		case <-time.After(2 * time.Second):
-			t.Fatal("Escape did not cancel the capture session parent context")
+		if err := tt.Click(a.msg().RequestsGroup); err != nil {
+			t.Fatal(err)
 		}
-		gr53CaptureWaitCond(t, w, "escape stop completion", func() bool {
+		if a.captureSelected() || !tt.HasText(m.StateRunning) || tt.HasText(m.Title) {
+			t.Fatal("request page lost the running indicator or still draws the capture page")
+		}
+		if stub.parentCtx.Err() != nil || stub.stopCalls.Load() != 0 {
+			t.Fatal("page switch canceled the running session")
+		}
+		if err := tt.Click(m.CaptureTab); err != nil {
+			t.Fatal(err)
+		}
+		w.do(func() {
+			if ctrl.session != stub || !a.captureSelected() {
+				t.Fatal("returning did not preserve the original session")
+			}
+		})
+		if err := tt.Click(m.Stop); err != nil {
+			t.Fatal(err)
+		}
+		gr53CaptureWaitCond(t, w, "explicit stop", func() bool {
 			return ctrl.session == nil && ctrl.displayState() == capture.Stopped
 		})
+		if stub.parentCtx.Err() == nil || stub.stopCalls.Load() != 1 {
+			t.Fatal("explicit stop did not cancel and release the session exactly once")
+		}
 	})
 
 	t.Run("window-destroy-and-multi-window-isolation", func(t *testing.T) {
@@ -554,7 +574,11 @@ func TestGR53CaptureCancelStartEscapeWindowDestroyAndIsolation(t *testing.T) {
 			appB.GR53CaptureStart()
 		})
 
-		// Destroy window A; only A's session stops while B keeps running.
+		// Even while Requests is visible, destroying A stops only its session.
+		winA.do(appA.GR53CaptureClose)
+		if stubA.parentCtx.Err() != nil {
+			t.Fatal("selecting Requests stopped session A")
+		}
 		winA.Close()
 		select {
 		case <-stubA.parentCtx.Done():
@@ -753,7 +777,7 @@ func TestGR53CaptureRecordsFilterCapClearNarrowAndThemes(t *testing.T) {
 			tt.Frame()
 
 			// Pinned header buttons must remain reachable inside the narrow viewport.
-			for _, label := range []string{m.Start, m.Stop, m.Clear, m.Close} {
+			for _, label := range []string{m.Start, m.Stop, m.Clear, m.CaptureTab, a.msg().RequestsGroup} {
 				r, ok := tt.Find(label)
 				if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.X+r.W > 540 || r.Y < 0 || r.Y+r.H > 680 {
 					t.Fatalf("dark=%v control %q outside narrow viewport: %+v", dark, label, r)

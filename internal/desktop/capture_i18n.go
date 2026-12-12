@@ -13,15 +13,34 @@ import (
 // capture/context sentinel errors so raw OS, helper, or network diagnostics are
 // never displayed.
 type gr53CaptureMessages struct {
-	MenuLabel string
-	Title     string
-	Subtitle  string
+	MenuLabel  string
+	Title      string
+	CaptureTab string
+	TreeTab    string
+
+	// macOS TUN service registration, separate from the capture session.
+	HelperTitle         string
+	InstallHelper       string
+	RefreshHelper       string
+	OpenSettings        string
+	HelperChecking      string
+	HelperInstalling    string
+	HelperOpening       string
+	HelperLegacy        string
+	HelperUntrusted     string
+	HelperMisplaced     string
+	HelperMissing       string
+	HelperNotRegistered string
+	HelperNeedsApproval string
+	HelperEnabled       string
+	HelperUnavailable   string
+	HelperSteps         string
+	HelperFailed        string
 
 	// Actions
 	Start       string
 	Stop        string
 	Clear       string
-	Close       string
 	CopyAddr    string
 	ClearFilter string
 
@@ -122,8 +141,7 @@ type gr53CaptureMessages struct {
 	RowErrUnknown  string
 }
 
-// macOS uses a preauthorized helper. Only the Windows backend can prompt
-// for elevation when the user starts a session.
+// Keep service registration guidance separate from Windows device startup.
 func gr53TUNText(mac, other string) string {
 	if runtime.GOOS == "darwin" {
 		return mac
@@ -132,14 +150,32 @@ func gr53TUNText(mac, other string) string {
 }
 
 var gr53CaptureMessagesEn = gr53CaptureMessages{
-	MenuLabel: "Traffic Capture…",
-	Title:     "Traffic Capture",
-	Subtitle:  "Explicit loopback HTTP/CONNECT proxy or single-IPv4 TUN with explicit egress.",
+	MenuLabel:  "Traffic Capture…",
+	Title:      "Traffic Capture",
+	CaptureTab: "Capture",
+	TreeTab:    "Files",
+
+	HelperTitle:         "macOS TUN Helper",
+	InstallHelper:       "Install Helper",
+	RefreshHelper:       "Refresh Status",
+	OpenSettings:        "Open System Settings",
+	HelperChecking:      "Checking Helper status…",
+	HelperInstalling:    "Registering the Helper with macOS…",
+	HelperOpening:       "Opening System Settings…",
+	HelperLegacy:        "On macOS 12, an administrator must deploy and preauthorize the signed Helper. In-app installation requires macOS 13 or later.",
+	HelperUntrusted:     "This signature is not trusted. Ad hoc builds cannot install the Helper. Use a trusted, signed build or switch to Local Proxy.",
+	HelperMisplaced:     "Move the complete app to the Applications folder, then reopen it.",
+	HelperMissing:       "Helper components are missing. Reinstall the complete signed app or use Local Proxy.",
+	HelperNotRegistered: "The Helper is not installed. Choose Install Helper, then approve it if macOS asks.",
+	HelperNeedsApproval: "The Helper is registered and awaits your approval.",
+	HelperEnabled:       "macOS has approved the Helper. Check the session status to see whether TUN is running.",
+	HelperUnavailable:   "Helper status unavailable. Refresh to retry or use Local Proxy.",
+	HelperSteps:         "In System Settings → General → Login Items & Extensions, allow GoRequest to run in the background. Return here and refresh the status.",
+	HelperFailed:        "The Helper action failed. Check permissions and refresh the status.",
 
 	Start:       "Start",
 	Stop:        "Stop",
 	Clear:       "Clear",
-	Close:       "Close",
 	CopyAddr:    "Copy Address",
 	ClearFilter: "Reset",
 
@@ -176,8 +212,8 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	ScopeCommonNotice: "System proxy, DNS, and default route stay unchanged. The desktop GUI runs without administrator privileges and never installs a root CA or collects credentials.",
 	ScopeProxyNotice:  "Local proxy listens on 127.0.0.1 only. Configure target clients explicitly to use the active listening address.",
 	ScopeTUNNotice: gr53TUNText(
-		"TUN routes one IPv4 address. UDP requires Direct. On macOS an administrator must install and authorize the signed helper first.",
-		"TUN routes only the single target IPv4 address. UDP is supported on Direct egress only. Starting TUN may trigger a system authorization prompt for the isolated helper.",
+		"TUN routes one IPv4 address. UDP requires Direct. Only the signed Helper manages the device and route.",
+		"TUN routes one IPv4 address. UDP requires Direct. On Windows, starting TUN requires signed components and may prompt for UAC approval.",
 	),
 	ScopeHTTPSNotice:       "HTTPS CONNECT tunnels record metadata only — no HTTPS decryption, no root certificate, and no request or response body.",
 	ScopeUpstreamNotice:    "When HTTP Proxy or SOCKS5 egress is selected, upstream failures return an error and never fall back to Direct.",
@@ -212,7 +248,7 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	ErrStackUnavailable:  "TUN user-space network stack is not available in this build or failed to start.",
 	ErrDeviceUnavailable: "TUN device backend is not available on this platform or failed to open.",
 	ErrPermission: gr53TUNText(
-		"Ask an administrator to authorize the TUN helper, then retry. You can also use Local Proxy.",
+		"TUN authorization failed. Check the Helper status or switch to Local Proxy.",
 		"System authorization was denied or insufficient permissions to start TUN capture.",
 	),
 	ErrConflict: "Route or local address conflict detected; existing system configuration was preserved.",
@@ -243,14 +279,32 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 }
 
 var gr53CaptureMessagesZh = gr53CaptureMessages{
-	MenuLabel: "抓包与出口…",
-	Title:     "抓包与出口",
-	Subtitle:  "本机显式 HTTP/CONNECT 代理或单目标 IPv4 TUN 会话，显式指定出口。",
+	MenuLabel:  "抓包与出口…",
+	Title:      "抓包与出口",
+	CaptureTab: "抓包",
+	TreeTab:    "文件",
+
+	HelperTitle:         "macOS TUN Helper",
+	InstallHelper:       "安装 Helper",
+	RefreshHelper:       "刷新状态",
+	OpenSettings:        "打开系统设置",
+	HelperChecking:      "正在检查 Helper 状态…",
+	HelperInstalling:    "正在向 macOS 注册 Helper…",
+	HelperOpening:       "正在打开系统设置…",
+	HelperLegacy:        "macOS 12 需要管理员预先部署并授权签名 Helper。应用内安装需要 macOS 13 或更高版本。",
+	HelperUntrusted:     "签名不受信任，临时签名版无法安装 Helper。请使用受信签名版，或切换到本机代理。",
+	HelperMisplaced:     "请将完整应用移至“应用程序”文件夹后重新打开。",
+	HelperMissing:       "缺少 Helper 组件。请重新安装完整签名版，或切换到本机代理。",
+	HelperNotRegistered: "尚未安装。点击“安装 Helper”，如系统要求审批，请按提示操作。",
+	HelperNeedsApproval: "Helper 已注册，等待你在系统设置中批准。",
+	HelperEnabled:       "系统已批准 Helper。TUN 是否已启动请查看会话状态。",
+	HelperUnavailable:   "暂时无法确认 Helper 状态。请刷新重试，或切换到本机代理。",
+	HelperSteps:         "前往“系统设置 → 通用 → 登录项与扩展”，在“允许在后台运行”中启用 GoRequest。返回此处后点击“刷新状态”。",
+	HelperFailed:        "Helper 操作失败，请检查权限后刷新状态。",
 
 	Start:       "开始",
 	Stop:        "停止",
 	Clear:       "清空",
-	Close:       "关闭",
 	CopyAddr:    "复制地址",
 	ClearFilter: "重置",
 
@@ -287,8 +341,8 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	ScopeCommonNotice: "系统代理、DNS 与默认路由保持原样；桌面端以普通权限运行，不安装系统根证书，也不采集凭据。",
 	ScopeProxyNotice:  "代理模式仅监听本机 127.0.0.1，请将目标客户端显式指向当前实际监听地址。",
 	ScopeTUNNotice: gr53TUNText(
-		"TUN 仅接管一个 IPv4 地址，UDP 仅支持直连。请先让管理员安装并预授权签名助手。此版本不会弹出密码框。",
-		"TUN 模式仅接管指定的单个 IPv4 目标；UDP 仅支持直连出口；启动时可能触发系统授权弹窗（隔离权限组件），GUI 本身保持普通权限。",
+		"TUN 仅接管一个 IPv4 地址，UDP 仅支持直连。设备与路由由签名 Helper 管理。",
+		"TUN 仅接管一个 IPv4 地址，UDP 仅支持直连。Windows 需要签名组件，启动时可能弹出 UAC 授权提示。",
 	),
 	ScopeHTTPSNotice:       "HTTPS 隧道（CONNECT）仅记录连接元数据，不解密 HTTPS，不包含请求或响应正文。",
 	ScopeUpstreamNotice:    "选择 HTTP 代理或 SOCKS5 出口时，指定上游不可用将直接失败，禁止静默降级为直连。",
@@ -323,7 +377,7 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	ErrStackUnavailable:  "TUN 用户态协议栈当前构建不可用或启动失败。",
 	ErrDeviceUnavailable: "TUN 设备后端当前平台不可用或打开失败。",
 	ErrPermission: gr53TUNText(
-		"请让管理员为 TUN 助手配置执行授权后重试，或切换到本机代理。",
+		"TUN 授权失败。请检查 Helper 状态，或切换到本机代理。",
 		"系统授权被拒绝或权限不足，无法启动 TUN 抓包。",
 	),
 	ErrConflict: "检测到路由或本机地址冲突，已保留原有系统配置并中止。",
@@ -386,7 +440,7 @@ func gr53CaptureExitLabel(m *gr53CaptureMessages, exit capture.Exit) string {
 	case capture.SOCKS5:
 		return m.ExitSOCKS5
 	default:
-		return string(exit)
+		return "—"
 	}
 }
 

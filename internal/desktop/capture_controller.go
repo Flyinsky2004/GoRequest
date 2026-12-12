@@ -10,6 +10,8 @@ import (
 	"time"
 	"weak"
 
+	"github.com/egoist/mygo/ui"
+
 	"gorequest/internal/capture"
 )
 
@@ -44,8 +46,8 @@ func gr53CaptureDefaultStart(ctx context.Context, cfg capture.Config) (gr53Captu
 // project mutation) and its fields are mutated exclusively on the owning
 // window's UI thread.
 type gr53CaptureController struct {
-	open    bool
-	visible bool // bound to ui.Modal; MyGo sets false on Escape / outside click
+	helper                                  captureHelper
+	configScroll, recordsScroll, pageScroll ui.ScrollState
 
 	// Editable draft inputs (frozen while session != nil).
 	modeIndex      int    // 0 = ModeProxy, 1 = ModeTUN
@@ -271,18 +273,25 @@ func gr53CaptureParsePort(raw string) (int, error) {
 	return p, nil
 }
 
-// GR53OpenCapture opens the capture workspace modal for this window without
-// starting any capture session implicitly.
+func (a *App) captureSelected() bool {
+	return a.capture != nil && !a.capture.destroyed && a.pages.Location() == "/capture"
+}
+
+// GR53OpenCapture selects this window's capture page without starting a session.
 func (a *App) GR53OpenCapture() {
 	if a == nil || a.closed {
 		return
 	}
 	c := a.gr53Capture(true)
-	if c == nil || c.destroyed {
+	if c == nil || c.destroyed || a.captureSelected() {
 		return
 	}
-	c.open = true
-	c.visible = true
+	if a.pages.CanGoForward() {
+		a.pages.Forward()
+	} else {
+		a.pages.Push("/capture")
+	}
+	a.capturePageChanged()
 }
 
 // GR53CaptureSetMode switches the draft capture mode when no session is active.
@@ -300,6 +309,7 @@ func (a *App) GR53CaptureSetMode(mode capture.Mode) {
 	}
 	if c.modeIndex != next {
 		c.modeIndex = next
+		a.capturePageChanged()
 		c.startErr = nil
 		if c.session == nil && !errors.Is(c.snapshot.Error, capture.ErrCleanup) {
 			c.snapshot.Error = nil
@@ -455,21 +465,14 @@ func (a *App) GR53CaptureClear() {
 	c.snapshot.Records = nil
 }
 
-// GR53CaptureClose dismisses the capture workspace modal and stops any active
-// session owned by this window.
+// GR53CaptureClose returns to Requests. Only Stop or window teardown owns
+// session cancellation. The helper probe belongs to the visible TUN page.
 func (a *App) GR53CaptureClose() {
-	if a == nil {
+	if a == nil || !a.captureSelected() {
 		return
 	}
-	c := a.gr53Capture(false)
-	if c == nil {
-		return
-	}
-	c.open = false
-	c.visible = false
-	if c.session != nil {
-		a.GR53CaptureStop()
-	}
+	a.pages.Back()
+	a.capturePageChanged()
 }
 
 // gr53CaptureOnWindowClosed cancels and tears down this window's capture
@@ -483,8 +486,7 @@ func (a *App) gr53CaptureOnWindowClosed() {
 		return
 	}
 	c.destroyed = true
-	c.open = false
-	c.visible = false
+	c.helper.leave()
 	c.generation++
 	c.closeStopPolling()
 	c.closeAbortWatch()
@@ -546,7 +548,7 @@ func (c *gr53CaptureController) applySnapshotOnUI(owner *App, snap capture.Snaps
 	c.snapshot = snap
 	if errors.Is(snap.Error, capture.ErrCleanup) {
 		c.cleanupFailed = true
-		if owner != nil && !c.open {
+		if owner != nil && !owner.captureSelected() {
 			owner.status = owner.gr53CaptureMsg().CleanupFailedNotice
 		}
 	}
@@ -733,7 +735,7 @@ func gr53CaptureStopWorker(sess gr53CaptureSession, gen uint64, ownerKey weak.Po
 				c.snapshot.Error = capture.ErrCleanup
 				c.snapshot.State = capture.Failed
 			}
-			if !c.open {
+			if !owner.captureSelected() {
 				owner.status = owner.gr53CaptureMsg().CleanupFailedNotice
 			}
 		}

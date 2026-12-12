@@ -17,7 +17,7 @@ func TestWindowDragWiredViews(t *testing.T) {
 	}
 	a := m.workspaces[0]
 	tt := ui.NewTester(a.View, 1200, 820)
-	if !windowDragTarget(tt, 200, 10) {
+	if !windowDragTarget(tt, 500, 10) {
 		t.Fatal("brand drag registration missing; apply UI04-integration.patch")
 	}
 	for _, width := range []int{1024, 1200, 1600} {
@@ -32,7 +32,7 @@ func TestWindowDragWiredViews(t *testing.T) {
 			if windowDragTarget(tt, 20, 15) {
 				t.Fatal("traffic lights covered")
 			}
-			for _, label := range []string{"中文项目", "New Request", a.ps.envSel, "Settings"} {
+			for _, label := range []string{a.msg().RequestsGroup, a.gr53CaptureMsg().CaptureTab, "中文项目", "New Request", a.ps.envSel, "Settings"} {
 				if windowDragAtLabel(t, tt, label) {
 					t.Fatalf("control %q drags", label)
 				}
@@ -40,14 +40,18 @@ func TestWindowDragWiredViews(t *testing.T) {
 			if err := tt.Click("中文项目"); err != nil {
 				t.Fatal(err)
 			}
-			if len(tt.Menu()) == 0 {
-				t.Fatal("project menu no longer opens")
+			if tt.Menu() != nil || !hasExactLabel(tt, a.gr53CaptureMsg().MenuLabel) {
+				t.Fatal("drawn project menu did not expose the capture workspace")
 			}
-			tt.CloseMenu()
+			tt.Key(0, ui.KeyEscape)
+			if hasExactLabel(tt, a.gr53CaptureMsg().MenuLabel) {
+				t.Fatal("project menu did not close")
+			}
 			project, _ := tt.Find("中文项目")
 			env, _ := tt.Find("Env")
 			x := (project.X + project.W + env.X) / 2
-			if !windowDragTarget(tt, x, 2) || !windowDragTarget(tt, x, 43) {
+			toolbarY := project.Y + project.H/2 - 23
+			if !windowDragTarget(tt, x, toolbarY+2) || !windowDragTarget(tt, x, toolbarY+43) {
 				t.Fatal("toolbar padding does not drag")
 			}
 			a.sidebarHidden = true

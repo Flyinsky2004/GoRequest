@@ -15,7 +15,7 @@ func (a *App) workspace(c *ui.Context, t *ui.Theme) {
 	ps := a.ps
 	m := a.msg()
 	p := uikit.PaletteFor(t)
-	ui.Column(c).Grow(1).FillHeight().MinWidth(0).Background(p.BG).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Background(p.BG).Children(func() {
 		if ps == nil {
 			ui.Column(c).Grow(1).Center().Children(func() {
 				ui.Text(c, m.NoProjectLoaded).TextColor(p.Muted)
@@ -38,8 +38,8 @@ func (a *App) workspace(c *ui.Context, t *ui.Theme) {
 func (a *App) workspaceHeader(c *ui.Context, t *ui.Theme, ps *projectState) {
 	m := a.msg()
 	p := uikit.PaletteFor(t)
-	left, right := windowDragInsets(c, a.sidebarHidden)
-	ui.Row(c).Padding(8, right, 8, left).Gap(6).AlignItems(ui.Center).Height(46).
+	// The window controls now sit above both pages in the shared brand bar.
+	ui.Row(c).Padding(8, 12).Gap(6).AlignItems(ui.Center).Height(46).
 		Background(p.BG).BorderWidth(0, 0, 1, 0).BorderColor(p.Hairline).Children(func() {
 		// Left: project name + switch dropdown, followed immediately by the
 		// active request/document path (U32). Fixed chrome controls refuse to

@@ -130,6 +130,10 @@ type App struct {
 	feedbackPending *feedbackToast
 	inView          bool
 
+	// Keep exactly two page identities. MyGo retains hidden controls' local
+	// scroll and editor state without building them on the active page.
+	pages ui.Router
+
 	// capture holds this project window's independent GR53 capture workspace
 	// state and active session handle (never persisted or shared across windows).
 	capture *gr53CaptureController
@@ -188,38 +192,42 @@ func (a *App) View(c *ui.Context) {
 	}
 	a.applyTheme(c)
 	t := c.Theme()
-	a.registerShortcuts(c)
 	// The rail keeps its workspace range (220–380 DIPs) even while dragged.
 	if a.navWidth < 220 {
 		a.navWidth = 220
 	} else if a.navWidth > 380 {
 		a.navWidth = 380
 	}
-	// §9: ⌘F searches the response when one is shown, else focuses the sidebar
-	// filter. (The response editor's own ⌘F covers the focused-editor case.)
-	c.OnShortcut(ui.Cmd, ui.KeyF, func() {
-		if ps := a.ps; ps != nil {
-			if tab := ps.activeTab(); tab != nil && tab.Kind == "request" &&
-				tab.Resp != nil && tab.RespSection == 0 {
-				tab.respFindOpen = true
-				tab.respFindFocus = true
+	ui.Column(c).Fill().Children(func() {
+		p := uikit.PaletteFor(t)
+		a.navHeader(c, p)
+		ui.Box(c).Height(1).Shrink(0).FillWidth().Background(p.Hairline)
+		wasCapture := a.captureSelected()
+		a.pages.Transition = ui.TransitionNone
+		a.pages.View(c, func(_ *ui.Route) {
+			// Router also handles native Back/Forward navigation.
+			if wasCapture != a.captureSelected() {
+				a.capturePageChanged()
+			}
+			if a.captureSelected() {
+				a.captureWorkspace(c, p)
 				return
 			}
-		}
-		a.filterFocus = true
+			if a.sidebarHidden {
+				a.workspace(c, t)
+			} else {
+				ui.Split(c, &a.navWidth, func() { a.nav(c, t) }, func() { a.workspace(c, t) }).Grow(1).FillWidth()
+			}
+			if a.status != "" {
+				ui.Row(c).Padding(5, 12).Clip().BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+					ui.Text(c, a.status).FontSize(12).TextColor(t.TextMuted).SingleLine()
+				})
+			}
+		})
 	})
-	ui.Column(c).Fill().Children(func() {
-		if a.sidebarHidden {
-			a.workspace(c, t)
-		} else {
-			ui.Split(c, &a.navWidth, func() { a.nav(c, t) }, func() { a.workspace(c, t) }).Grow(1).FillWidth()
-		}
-		if a.status != "" {
-			ui.Row(c).Padding(5, 12).Clip().BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-				ui.Text(c, a.status).FontSize(12).TextColor(t.TextMuted).SingleLine()
-			})
-		}
-	})
+	if !a.captureSelected() {
+		a.registerShortcuts(c)
+	}
 	a.expireUndo()
 	a.envEditorModal(c, t)
 	a.settingsModal(c, t)
@@ -241,7 +249,6 @@ func (a *App) View(c *ui.Context) {
 	a.RunnerModals(c, t)
 	a.MockModals(c, t)
 	a.PerformanceModals(c, t)
-	a.GR53CaptureModals(c, t)
 	a.IdentityManagementModals(c, t)
 	if a.git != nil {
 		a.git.modals(c, t)

@@ -1,0 +1,176 @@
+package desktop
+
+import (
+	"context"
+	"runtime"
+	"time"
+	"weak"
+
+	"github.com/egoist/mygo/ui"
+
+	"gorequest/internal/capture"
+	"gorequest/internal/desktop/uikit"
+)
+
+// Only the UI thread reads and writes this state. A request pointer also
+// identifies the visit, so a queued completion cannot update a later visit.
+type captureHelper struct {
+	state   capture.HelperState
+	err     error
+	pending *captureHelperRequest
+}
+
+type captureHelperRequest struct {
+	action capture.HelperAction
+	cancel context.CancelFunc
+}
+
+func (h *captureHelper) leave() {
+	if h.pending != nil {
+		h.pending.cancel()
+	}
+	*h = captureHelper{}
+}
+
+func (h *captureHelper) allows(action capture.HelperAction) bool {
+	if h.pending != nil {
+		return false
+	}
+	switch action {
+	case capture.HelperInspect:
+		return true
+	case capture.HelperInstall:
+		return h.state == capture.HelperNotRegistered
+	case capture.HelperOpenSettings:
+		return h.state == capture.HelperNeedsApproval
+	default:
+		return false
+	}
+}
+
+func (h *captureHelper) begin(action capture.HelperAction) (context.Context, *captureHelperRequest) {
+	if !h.allows(action) {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	h.pending = &captureHelperRequest{action: action, cancel: cancel}
+	h.err = nil
+	return ctx, h.pending
+}
+
+func (h *captureHelper) finish(req *captureHelperRequest, state capture.HelperState, err error) {
+	if req == nil || req != h.pending {
+		return
+	}
+	req.cancel()
+	h.pending = nil
+	h.state, h.err = state, err
+}
+
+// Check once per entry into the TUN page, never on a periodic repaint.
+func (a *App) capturePageChanged() {
+	if a.captureSelected() && a.capture.selectedMode() == capture.ModeTUN {
+		a.manageCaptureHelper(capture.HelperInspect)
+	} else if a.capture != nil {
+		a.capture.helper.leave()
+	}
+}
+
+func (a *App) manageCaptureHelper(action capture.HelperAction) {
+	if runtime.GOOS != "darwin" || a.closed || !a.captureSelected() || a.win == nil || a.win.IsDestroyed() {
+		return
+	}
+	ctrl := a.capture
+	if ctrl.destroyed || ctrl.selectedMode() != capture.ModeTUN || (ctrl.isFrozen() && action != capture.HelperInspect) {
+		return
+	}
+	ctx, req := ctrl.helper.begin(action)
+	if req == nil {
+		return
+	}
+	key, win := weak.Make(a), a.win
+	go func() {
+		state, err := capture.ManageHelper(ctx, action)
+		if ctx.Err() == context.Canceled || win.IsDestroyed() {
+			return
+		}
+		if ctx.Err() == context.DeadlineExceeded {
+			state, err = capture.HelperUnavailable, context.DeadlineExceeded
+		}
+		win.Update(func() {
+			owner := key.Value()
+			if owner == nil || owner.closed || owner.win != win || win.IsDestroyed() || !owner.captureSelected() {
+				return
+			}
+			owner.capture.helper.finish(req, state, err)
+		})
+	}()
+}
+
+func (h *captureHelper) ready() bool {
+	return h.pending == nil && h.err == nil && (h.state == capture.HelperEnabled || h.state == capture.HelperLegacy)
+}
+
+func (h *captureHelper) message(m *gr53CaptureMessages) string {
+	if h.pending != nil {
+		switch h.pending.action {
+		case capture.HelperInstall:
+			return m.HelperInstalling
+		case capture.HelperOpenSettings:
+			return m.HelperOpening
+		default:
+			return m.HelperChecking
+		}
+	}
+	switch h.state {
+	case capture.HelperLegacy:
+		return m.HelperLegacy
+	case capture.HelperUntrusted:
+		return m.HelperUntrusted
+	case capture.HelperMisplaced:
+		return m.HelperMisplaced
+	case capture.HelperMissing:
+		return m.HelperMissing
+	case capture.HelperNotRegistered:
+		return m.HelperNotRegistered
+	case capture.HelperNeedsApproval:
+		return m.HelperNeedsApproval
+	case capture.HelperEnabled:
+		if h.err == nil {
+			return m.HelperEnabled
+		}
+	}
+	return m.HelperUnavailable
+}
+
+func (a *App) captureHelperPanel(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController) {
+	h := &ctrl.helper
+	ui.Column(c).FillWidth().Gap(7).Padding(12).Background(p.Sidebar).Radius(8).Children(func() {
+		ui.Text(c, m.HelperTitle).TextColor(p.Text).FontSize(13).FontWeight(600)
+		ui.Text(c, h.message(m)).FontSize(12).TextColor(p.Text)
+		if h.err != nil {
+			uikit.HintText(c, p, uikit.NoticeDanger, m.HelperFailed)
+		}
+		button := func(label string, action capture.HelperAction) {
+			disabled := !h.allows(action) || (ctrl.isFrozen() && action != capture.HelperInspect)
+			b := uikit.ActionCursor(ui.Button(c, label).Disabled(disabled))
+			if b.Clicked() {
+				a.manageCaptureHelper(action)
+			}
+		}
+		ui.Row(c).Gap(6).Children(func() {
+			// Wait for an in-app registration state before showing Install.
+			// macOS 12 uses only the administrator-provisioned helper.
+			switch h.state {
+			case capture.HelperUntrusted, capture.HelperMisplaced, capture.HelperMissing,
+				capture.HelperNotRegistered, capture.HelperNeedsApproval, capture.HelperEnabled:
+				button(m.InstallHelper, capture.HelperInstall)
+			}
+			button(m.RefreshHelper, capture.HelperInspect)
+		})
+		if h.state == capture.HelperNeedsApproval {
+			ui.Text(c, m.HelperSteps).FontSize(12).TextColor(p.Muted)
+			button(m.OpenSettings, capture.HelperOpenSettings)
+		}
+	})
+}

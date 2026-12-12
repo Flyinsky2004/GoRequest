@@ -424,11 +424,11 @@
 - Done right: 分别审查轮询超时、空载荷、附加权利及多段读取的失败出口。用本地 socketpair 覆盖异常描述符和非 utun 句柄拒绝，本轮仅编译。
 - Seen 1× (2026-12-13).
 
-**核对本地 API 和校验规则前，先枚举实际文件名和手册格式。**
-- 2026-12-13 GR55-R 只读排查期间，按猜测指定了不存在的 SDK 头文件、压缩版 codesign.1.gz 和带 less 的 doccheck 文件名。部分查询报缺失或触发 zsh 的 no matches found，管道后续输出容易遮住前面的失败。
-- 修复 commit：无，查询未进入产品。改读实际的 SecCode.h、未压缩的 codesign.1 和 internal/doccheck/doccheck_test.go。
-- Done right: 先列目录或对目录执行 rg，再按找到的路径读取声明。遇到空结果，区分文件名未匹配、文件不可读和声明本身不存在。
-- Seen 1× (2026-12-13).
+**核对本地 API 和源码前，先按符号查找定义并核实文件名与手册格式。**
+- 2026-12-13 GR55-R 只读排查期间，按猜测指定了不存在的 SDK 头文件、压缩版 codesign.1.gz 和带 less 的 doccheck 文件名。部分查询报缺失或触发 zsh 的 no matches found，管道后续输出容易遮住前面的失败。 2026-12-13 GR55-U 查阅提示条、记录和标签控件时按名称猜测文件，读取 notice.go、record.go、tab_item.go 报文件不存在。组合命令的后续输出正常，不能据此判断每段源码都已读到。
+- 修复 commit：无，查询未进入产品。改读实际的 SecCode.h、未压缩的 codesign.1 和 internal/doccheck/doccheck_test.go。 GR55-U 使用 rg 核实 uikit/components.go、capture/records.go 和 uikit/tab.go 后完成查阅。
+- Done right: 先列目录或对目录执行 rg，再按找到的路径读取声明。遇到空结果，区分文件名未匹配、文件不可读和声明本身不存在。 组合查询逐项核对输出与错误。
+- Seen 2× (2026-12-13, 2026-12-13).
 
 **镜像校验清理时，应确认挂载点确实切换到了新设备。**
 - GR55-B 提交前静态复核发现，`scripts/gr55-verify-macos.sh` 初稿在 attach 前就创建临时目录，退出时只按目录是否存在决定是否调用 detach。挂载失败时目录依然存在，会对普通目录尝试卸载并忽略错误。本轮未实际挂载。
@@ -446,4 +446,22 @@
 - 2026-12-13 GR55-M 提交前静态复核发现，`internal/capture/mac_registration_bundle_darwin.go` 初稿只用 isEqualToNumber: 比较 SockPathMode，无法区分整数 438 和实数 438.0。launchd.plist(5) 要求整数。未实机注册。
 - 修复 commit：无独立提交，随 GR55-M 首次交付。先限定整数编码，再核对 438。
 - Done right: 解析属性列表时同时核对容器结构、字段类型与值。用仅修改数值类型的内存 plist 覆盖回归，本轮仅编译。
+- Seen 1× (2026-12-13).
+
+**切换 MyGo 主页面时需保留控件内部的滚动状态。**
+- 2026-12-13 GR55-U 提交前静态检查发现，初稿在 App.View 中按条件替换两个带 Key 的容器，仅保留了显式 TrackScroll 的位置。MyGo v0.7.4 的 runtime.go 中 prune 会清理未构建且不属于保留页面的状态，导致 uikit/tab_scroll.go 用 ui.Local 保存的请求标签栏横向位置丢失。未实跑窗口。
+- 修复 commit：无独立提交，随本卡首次提交改为每个 App 使用 ui.Router，固定复用两个页面，以 TransitionNone 只构建当前页。
+- Done right: 对照控件的状态所有权检查切页，分别覆盖显式 ScrollState 和 ui.Local。TestGR55RequestStripKeepsLocalScroll 先滚动真实标签栏，再往返两次比较同一标签的位置；按本轮要求仅编译。
+- Seen 1× (2026-12-13).
+
+**MyGo 的 HasText 会匹配子串，判断某个导航项是否存在时要匹配完整标签。**
+- 2026-12-13 GR55-U 静态核对发现，TestGR55WorkspaceSwitchAndShortcuts 初稿用 HasText 检查“文件”标签是否隐藏，抓包空态的“本地文件”也会命中。MyGo v0.7.4 的 headless.go 使用 strings.Contains，直接断言会误报侧栏仍在显示。
+- 修复 commit：无独立提交，本卡首次提交前改为使用 i18n_test.go 的 hasExactLabel。
+- Done right: 将控件标签与说明文案分开判断，检查导航项时使用完整标签或可见几何，同时检查切回后控件确实出现。中英文用例仅编译，未运行。
+- Seen 1× (2026-12-13).
+
+**助手安装按钮的可见性和操作权限要分别检查。**
+- 2026-12-13 GR55-U 返修静态核对发现，captureHelperPanel 无条件绘制安装按钮，allows 只禁用了点击。macOS 12 的 HelperLegacy 仅支持管理员预部署，初次探测时也无法确定是否支持应用内安装。原测试对所有状态都要求显示按钮。
+- 修复 commit：无独立提交，随 GR55-U 首次提交按探测结果显示按钮，保留临时签名时的禁用按钮与原因。
+- Done right: 在 TestGR55HelperStatesAndActions 中分别检查首次探测、各状态的完整按钮标签与动作权限，HelperLegacy 保留预部署说明和刷新，只有 HelperNotRegistered 可申请安装。本轮仅编译，未实跑。
 - Seen 1× (2026-12-13).

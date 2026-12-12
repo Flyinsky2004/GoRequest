@@ -3,7 +3,6 @@ package desktop
 import (
 	"fmt"
 	"math"
-	"runtime"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -38,22 +37,19 @@ func TestBrandChromeGeometry(t *testing.T) {
 						if !ok {
 							t.Fatal("missing separator")
 						}
-						safe := float32(0)
-						if runtime.GOOS == "darwin" {
-							safe = band
-						}
+						safe := band
 						above, below := r.Y-safe, line.Y-r.Y-r.H
 						if above < 2*zoom || below < 2*zoom {
 							t.Fatalf("wordmark overlaps/presses safe band or separator: text=%+v line=%+v safe=%g gaps=%g/%g", r, line, safe, above, below)
 						}
-						if runtime.GOOS == "darwin" && float32(math.Abs(float64(above-below))) > 1.1*zoom {
+						if float32(math.Abs(float64(above-below))) > 1.1*zoom {
 							t.Fatalf("unbalanced wordmark: above=%g below=%g", above, below)
 						}
 						if r.X < 11*zoom || r.X+r.W > float32(width-12)*zoom+0.1 {
 							t.Fatalf("wordmark outside sidebar: %+v width=%d zoom=%g", r, width, zoom)
 						}
 						// A compact band must not displace Requests/search below the old header.
-						if (runtime.GOOS != "darwin" || band/zoom <= 22) && math.Abs(float64(line.Y-52*zoom)) > 0.1 {
+						if band/zoom <= 22 && math.Abs(float64(line.Y-52*zoom)) > 0.1 {
 							t.Fatalf("compact header moved downstream content: separator=%+v", line)
 						}
 						if width == 220 && band == 22 && zoom == 1 && !dark {
@@ -81,12 +77,13 @@ func TestBrandChromeSidebarControls(t *testing.T) {
 				a := m.workspaces[0]
 				a.navWidth = width
 				a.filterFocus = true
-				tt := ui.NewTester(func(c *ui.Context) { a.nav(c, c.Theme()) }, int(width), 640)
+				tt := ui.NewTester(a.View, 1024, 640)
 				tt.SetTitleBar(ui.TitleBar{Height: 22, Left: 70})
-				brand, _ := tt.Find("GoRequest")
+				brand, found := tt.Find("GoRequest")
 				requests, ok := tt.Find(a.msg().RequestsGroup)
-				if !ok || requests.Y <= brand.Y+brand.H {
-					t.Fatalf("Requests obscured: brand=%+v requests=%+v found=%v", brand, requests, ok)
+				tree, visible := tt.Find(a.gr53CaptureMsg().TreeTab)
+				if !found || !ok || !visible || requests.X < brand.X+brand.W || tree.Y <= brand.Y+brand.H || tree.Y <= requests.Y+requests.H || tree.X+tree.W > width {
+					t.Fatalf("overlapping workspace and sidebar controls: brand=%+v requests=%+v tree=%+v", brand, requests, tree)
 				}
 				tt.Type("中文")
 				if a.filterQuery != "中文" {

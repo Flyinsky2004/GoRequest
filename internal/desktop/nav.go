@@ -1,18 +1,15 @@
 package desktop
 
 import (
-	"runtime"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
 
+	"gorequest/internal/capture"
 	"gorequest/internal/desktop/uikit"
 )
 
-// nav draws the project work window's left rail. It shows the GoRequest
-// wordmark below the traffic-light safe area, a filter box, the current project's
-// Requests and Documents trees, and a Settings entry. Project switching lives in
-// the top bar's project menu, so the rail stays about this project's contents.
+// nav belongs to the Requests page. Its tree includes both requests and docs.
 func (a *App) nav(c *ui.Context, t *ui.Theme) {
 	m := a.msg()
 	p := uikit.PaletteFor(t)
@@ -23,10 +20,7 @@ func (a *App) nav(c *ui.Context, t *ui.Theme) {
 		rail.Background(p.Sidebar)
 	}
 	rail.Children(func() {
-		a.navHeader(c, p)
-		ui.Box(c).Height(1).Background(p.Hairline)
-
-		// Requests / History / Git switch (§3): a small segmented view toggle.
+		// Keep the tree distinct from the top-level Requests workspace.
 		ui.Column(c).Padding(6, 10, 6, 10).Children(func() {
 			idx := 0
 			if a.historyView {
@@ -35,7 +29,7 @@ func (a *App) nav(c *ui.Context, t *ui.Theme) {
 			if a.gitView {
 				idx = 2
 			}
-			seg, changed := uikit.SimpleSegmented(c, p, &idx, []string{m.RequestsGroup, m.HistoryLabel, a.gitMsg().NavLabel})
+			seg, changed := uikit.SimpleSegmented(c, p, &idx, []string{a.gr53CaptureMsg().TreeTab, m.HistoryLabel, a.gitMsg().NavLabel})
 			seg.FillWidth()
 			if changed {
 				a.historyView = idx == 1
@@ -78,22 +72,81 @@ func (a *App) nav(c *ui.Context, t *ui.Theme) {
 	})
 }
 
-// navHeader centers the wordmark between the macOS window-control band and
-// the separator below. TitleBar reports AppKit's actual reserved band (and is
-// zero in full screen); do not infer the controls' position from an x inset.
-// Keep the usual 52-DIP header, allowing 30 DIPs below taller control bands
-// for the existing 17-point wordmark and balanced breathing room.
+// navHeader stays outside the split. Reserve the whole native control band
+// above the buttons, including on Windows and when the sidebar is hidden.
 func (a *App) navHeader(c *ui.Context, p uikit.Palette) {
-	top, bottom, height := float32(8), float32(6), float32(52)
-	left, right := float32(14), float32(12)
-	if runtime.GOOS == "darwin" {
-		top, bottom = c.TitleBar().Height, 0
-		left, right = 12, 14
-		height = max(height, top+30)
+	bar := c.TitleBar()
+	width, _ := c.Size()
+	m := a.gr53CaptureMsg()
+	tabWidth := float32(84)
+	if m == &gr53CaptureMessagesZh {
+		tabWidth = 62
+		if width < 260 {
+			tabWidth = 44
+		}
 	}
-	ui.Column(c).Padding(top, right, bottom, left).Gap(1).Height(height).Justify(ui.Center).Children(func() {
-		ui.Text(c, "GoRequest").Bold().FontSize(17).TextColor(p.Text).SingleLine()
-		windowDragBrand(c, left)
+	stack := width < 132+2*tabWidth
+	height := max(float32(52), bar.Height+30)
+	ui.Column(c).FillWidth().Shrink(0).Background(p.Sidebar).Children(func() {
+		if bar.Height > 0 {
+			ui.Box(c).Height(bar.Height).FillWidth().Children(func() {
+				windowDragBrand(c, 0)
+			})
+		}
+		ui.Row(c).Height(height-bar.Height).Padding(0, 12).FillWidth().AlignItems(ui.Center).Children(func() {
+			windowDragRegion(c).FillHeight().Justify(ui.Center).Padding(0, 8, 0, 0).Children(func() {
+				ui.Text(c, "GoRequest").Bold().FontSize(17).TextColor(p.Text).SingleLine()
+			})
+			if !stack {
+				a.workspaceTabs(c, p, m, tabWidth)
+			}
+			windowDragSpacer(c, 0)
+		})
+		if stack {
+			ui.Row(c).Padding(0, 12, 6, 12).Children(func() {
+				a.workspaceTabs(c, p, m, min(tabWidth, (width-28)/2))
+			})
+		}
+	})
+}
+
+func (a *App) workspaceTabs(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, width float32) {
+	selected := a.captureSelected()
+	ui.Row(c).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Height(28).
+		Padding(2).Radius(7).Background(p.Hover).Children(func() {
+		for i, label := range []string{a.msg().RequestsGroup, m.CaptureTab} {
+			active := (i == 1) == selected
+			b := uikit.ActionCursor(ui.ButtonBase(c)).Role(ui.RoleTab).Checked(active).
+				Label(label).Width(width).FillHeight().Radius(5).Gap(4)
+			fg, weight := p.Muted, 500
+			switch {
+			case active:
+				fg, weight = p.Text, 600
+				b.Background(p.BG).BorderWidth(1).BorderColor(p.Hairline)
+			case b.Hovered():
+				fg = p.Text
+				b.Background(p.Hover)
+			}
+			b.Children(func() {
+				ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(fg).SingleLine()
+				if i == 1 && a.capture != nil && a.capture.session != nil {
+					state := a.capture.displayState()
+					dot := p.Warning
+					if state == capture.Running {
+						dot = p.Success
+					}
+					ui.Box(c).Size(6, 6).Radius(3).Background(dot).Label(gr53CaptureStateLabel(m, state))
+					b.Tooltip(gr53CaptureStateLabel(m, state))
+				}
+			})
+			if b.Clicked() && !active {
+				if i == 1 {
+					a.GR53OpenCapture()
+				} else {
+					a.GR53CaptureClose()
+				}
+			}
+		}
 	})
 }
 

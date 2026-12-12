@@ -12,6 +12,19 @@ import "github.com/egoist/mygo/ui"
 // disabled shortcut is not registered at all, so it also does not swallow the
 // key from a focused editor.
 func (a *App) registerShortcuts(c *ui.Context) {
+	// §9: ⌘F searches the response when one is shown, else focuses the sidebar
+	// filter. (The response editor's own ⌘F covers the focused-editor case.)
+	c.OnShortcut(ui.Cmd, ui.KeyF, func() {
+		if ps := a.ps; ps != nil {
+			if tab := ps.activeTab(); tab != nil && tab.Kind == "request" &&
+				tab.Resp != nil && tab.RespSection == 0 {
+				tab.respFindOpen = true
+				tab.respFindFocus = true
+				return
+			}
+		}
+		a.filterFocus = true
+	})
 	on := a.shortcutOn
 	// New request tab.
 	if on(shortcutNewRequest) {
