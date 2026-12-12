@@ -38,6 +38,7 @@
 
 ## 3. Worktree 分组与完成清单
 
+- [ ] **GR55 主界面与 Helper。** 请求和抓包切换、安装与授权状态、受信服务与发行包，见 §55。
 - [ ] **GR53 抓包与出口。** 本地代理与 TUN，直连或指定上游；实际平台验证分开记录。macOS 部分结果见 [GR54](task-results/gr54/README.md)。
 
 分支统一建议 `cc/<任务ID>-<slug>`，路径建议仓库同级 `GoRequest-<任务ID>`。**这些是待创建的建议名称**；若同级目录无写权限，创建时按实际权限流程处理。一个 CC 同时只领一张卡，任务过大可在自己的 worktree 内拆连续提交，不另开相互覆盖的副本。
@@ -132,6 +133,11 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
+| GR55-K | Claude Code | `../.worktrees/gr55-k` / `claude/gr55-k` | 待集成 | `6455859` | 公共接口及双语帮助，Herdr t1n3，构建级通过 |
+| GR55-R | Codex | `../.worktrees/gr55-r` / `codex/gr55-r` | 待集成 | `ca022cc` | macOS 受信通信，Herdr t1n4，构建级通过 |
+| GR55-B | Codex | `../.worktrees/gr55-b` / `codex/gr55-b` | 待集成 | `2b195fa` | macOS 打包，Herdr t1n5，构建级通过 |
+| GR55-U | Codex | `../.worktrees/gr55-u` / `codex/gr55-u` | 待集成 | `77a4a6f` | 主界面和安装引导，Herdr t1n6、t1n8，构建级通过 |
+| GR55-M | Codex | `../.worktrees/gr55-m` / `codex/gr55-m` | 待集成 | `17ff86c` | macOS 服务管理，Herdr t1n7，构建级通过 |
 | GR54-M | Codex | 主工作区 / main | 代理通过，受信 TUN 待验 | `32ce127` | macOS arm64 打包、启动、代理与 TUN 边界，见 §54 |
 | GR54-C | Claude Code | `../.worktrees/gr54-check` / `claude/gr54-check` | 已完成只读核验 | 基线 `ea324df` | Herdr t1n1，macOS helper、TestMac、doccheck 通过，未创建 utun |
 | GR53 | 主会话编排 | 主工作区 / main | 已合并并清理，macOS 部分实测 | 产品基线 `1f1489c` | 见 §53，分卡独立验收 |
@@ -1666,3 +1672,17 @@ D 初稿 `efe9d90` 按实际平台限制、记录口径与异常退出语义修�
 GR54-M 由主会话负责运行窗口、打包、网络验证和修复。首轮暴露的逐跳响应头、CONNECT 半关闭、写端重复关闭和窗口测试竞态问题见 `32ce127` 与 LESSONS.md。macOS 提示按预授权机制修订。全量测试、静态检查、抓包专项竞态及两个架构下的 TLS 重复检查通过。
 
 [验收记录与窗口快照](task-results/gr54/README.md)对应[矩阵](gr53-acceptance.md)。Apple Silicon 原生代理、三出口、活动隧道关窗与临时签名副本 TUN 拒绝已验证。Intel 仅 Rosetta 验证。受信 TUN、Intel 实机与 Windows 实机仍待验，§3 保留未勾选。
+
+## 55. GR55 主界面切换与 Helper 安装（2026-12-13）
+
+用户指定简单任务交 Claude Code，复杂任务交 Codex。两者均默认模型，跳过本轮代理工具权限确认。构建级检查，测试不运行，不安装系统服务。Herdr 专用空间 GR55，逐卡 worktree 根 SPEC.md 与 result.txt，限时 30 分钟。K、R、B 从 `3399f63` 并行，U、M 从 K 交付点并行。§6 记录文件归属与交付。
+
+### 55.1 派工与构建级验收
+
+派工命令探测到 Claude Code 2.1.346 和 Codex 0.177.1，复用 §53 同版本落盘校准。Claude 的原生工作树位于仓库内，Codex 的托管目录不能满足同级目录要求。由主会话用 git worktree add 建立同级工作树并逐一检查注册。Herdr 的新 tab 内经登录 shell 核对 git、go、node、npm、python3 和目标 CLI，构建全部包并仅编译测试后启动。Claude 使用 --dangerously-skip-permissions，未显式配置 Bash 沙箱和 autoAllowBashIfSandboxed。Codex 使用 --no-daemon exec 和 --dangerously-bypass-approvals-and-sandbox，沙箱关闭。U 首次退出 1，终端报告工作区额度不足，已写入代码但未提交和交付。按约定在原工作树重试一次，保留改动、修正 macOS 12 安装按钮显示并重新自检，提交 `77a4a6f`。
+
+K、R、B 的共同基线为 `3399f63`。K 提交 `6455859` 后，U 与 M 从该提交起步。主会话逐卡核对 result.txt、白名单、提交与基线差异、未跟踪文件、敏感信息和依赖。五卡 git diff --check、go build -p 2 ./...、go vet -p 2 ./...、go test -p 2 -exec=/usr/bin/true -run '^$' ./... 均退出 0。最后一条用空执行器仅编译测试。R、M 增验 darwin/amd64 构建，M 额外验该目标 capture 静态检查，U 增验 windows/amd64 构建。B 用 sh -n 或 bash -n 核对 6 份脚本，plutil -lint 校验 plist，Ruby YAML 解析工作流，均成功。
+
+合并前以 R 的 go.mod 为基础，映射 K、M、U 的 18 份 Go 源文件并核对实际纳入文件。对 darwin/arm64、darwin/amd64、windows/arm64、windows/amd64 设置 CGO_ENABLED=0，使用同一 overlay 执行 go build、go vet 和测试包仅编译，均退出 0。B 的 plist、程序路径、参数及 Listener 与注册、通信两端已对照。
+
+**构建级通过，测试未跑。** 未实际运行窗口、制作 DMG、注册服务、请求管理员授权、改路由或验证 TUN 收发。macOS 13+ 安装依赖位于应用程序目录的同团队签名完整包和系统实际审批，临时签名包仍只支持代理。macOS 12 保留预部署，Windows 保留原 UAC 机制。§3 功能验收保持未勾选。
