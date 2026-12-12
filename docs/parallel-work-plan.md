@@ -133,7 +133,8 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR56 | Codex | 主工作区 / `main` | 已集成并清理，待实机验收 | `fd826a8`、`4a53dfc`、`61acd5e` | 直接提交到主线，验证范围见 §56 |
+| GR57 | Codex | 主工作区 / `main` | 已修复 Helper 激活，稳定性待查 | `18b5164` | macOS arm64 实机收发与回收见 §57 |
+| GR56 | Codex | 主工作区 / `main` | 已集成，实机部分验证见 §57 | `fd826a8`、`4a53dfc`、`61acd5e` | 直接提交到主线，验证范围见 §56 |
 | GR55-K | Claude Code | `../.worktrees/gr55-k` / `claude/gr55-k` | 已合并并清理 | `6455859` / `9c8388d` | 公共接口及双语帮助，Herdr t1n3，构建级通过 |
 | GR55-R | Codex | `../.worktrees/gr55-r` / `codex/gr55-r` | 已合并并清理 | `ca022cc` / `b01ef6d` | macOS 受信通信，Herdr t1n4，构建级通过 |
 | GR55-B | Codex | `../.worktrees/gr55-b` / `codex/gr55-b` | 已合并并清理 | `2b195fa` / `c094d39` | macOS 打包，Herdr t1n5，构建级通过 |
@@ -1703,3 +1704,11 @@ K、R、B 的共同基线为 `3399f63`。K 提交 `6455859` 后，U 与 M 从该
 - 已通过 macOS arm64、amd64 及 Windows amd64、arm64 的构建和 vet，macOS arm64 全量 Go 测试、相关竞态检测与两种 macOS 架构的应用打包校验。
 - 隔离验证使用临时应用和最终 arm64 Helper。通过 Go overlay 仅对测试副本调整位置判断并接入探针，验证检查状态、本机包生成与解包、预检、脚本语法、plist、文件权限和二进制一致性，错配哈希及篡改副本均被拒绝。
 - 未替换已安装 App，未运行安装器或 postinstall，未提权或修改路由。管理员授权、后台审批、launchd 握手、utun 实际收发与回收待验，见 [H-12、H-13](gr53-acceptance.md)。
+
+## 57. macOS TUN Helper 激活与实机收发（2026-12-13）
+
+`18b5164` 修复 launchd 监听描述符校验并区分 Helper 超时。macOS 27.2.1 arm64，原服务重复退出 73。用户级临时 LaunchAgent 复现 launchd 内部路径及 SO_ACCEPTCONN 不可用，探针已卸载。并排启动修复版后，由用户授权安装本地 Helper，已核对安装文件与应用内 Helper 一致，服务空闲退出码为 0。
+
+在用户确认的单地址测试中，目标 `192.0.2.1:18080` 经 utun6 到本机模拟 HTTP 上游。模拟服务收到 CONNECT 与合成 GET 并回复，客户端收到 `gr57-pass`，应用显示一条 TCP 成功记录。路由事件确认同一接口增删目标主机路由，停止后目标恢复经 en0，接口列表、默认接口与网关和测试前一致。已恢复原页面目标与直连选项，未验证直连业务流量。
+
+此前两次尝试在接口挂载约 15 毫秒后异常退出，原因待查。按用户选择保留当前版本，不继续重复启停。全量 Go 测试、相关竞态测试、macOS arm64 静态检查和 macOS、Windows 的 arm64、amd64 构建均通过。其他平台实机、UDP、SOCKS5 与长期稳定性不在本次通过范围。
