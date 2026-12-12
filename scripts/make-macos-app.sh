@@ -3,10 +3,12 @@
 #
 # This wires the generated icon as a real bundle resource (CFBundleIconFile +
 # Contents/Resources/gorequest.icns) next to the built executable, and when
-# cmd/gorequest-tun-mac is present it also compiles and bundles the GR53 macOS
-# TUN helper at Contents/Resources/gorequest-tun-mac (mode 0755). It is NOT a
-# signed/notarized release or an installer/DMG: it is the smallest reproducible
-# .app that lets Finder / the Dock pick up the app icon for local runs.
+# cmd/gorequest-tun-mac is present it also compiles, ad-hoc signs (including
+# darwin/amd64 where go build leaves binaries unsigned), and bundles the GR53
+# macOS TUN helper at Contents/Resources/gorequest-tun-mac (mode 0755). It is
+# NOT a signed/notarized release or an installer/DMG: it is the smallest
+# reproducible .app that lets Finder / the Dock pick up the app icon for local
+# runs.
 #
 # Requirements: Go, macOS stock tools, and a .icns from make-macos-icon.sh.
 #   sh scripts/make-macos-icon.sh
@@ -88,6 +90,14 @@ trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gorequest-app-XXXXXX")
+
+for p in "$APP" "$APP/Contents" "$APP/Contents/MacOS" "$APP/Contents/Resources" \
+  "$APP/Contents/MacOS/gorequest-desktop" "$APP/Contents/Resources/gorequest-tun-mac"; do
+  if [ -L "$p" ]; then
+    echo "refusing symlink path inside app bundle: $p" >&2
+    exit 1
+  fi
+done
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 rm -f "$APP/Contents/MacOS/gorequest-desktop" "$APP/Contents/Resources/gorequest-tun-mac"

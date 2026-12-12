@@ -87,7 +87,7 @@ read_default_version() {
   elif command -v python3 >/dev/null 2>&1; then
     ver=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("version", ""))' "$(to_mixed_path "$cfg")")
   else
-    ver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cfg" | head -n 1)
+    ver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cfg" | awk 'NR==1 {v=$0} END {print v}')
   fi
   [ -n "$ver" ] || die "cannot determine application version from $cfg (pass --version)"
   printf '%s\n' "$ver"
@@ -114,7 +114,7 @@ verify_macho_64() {
     *) die "unsupported macOS arch: $arch" ;;
   esac
 
-  got=$(od -v -An -tx1 -j 0 -N 8 "$file" 2>/dev/null | tr -cd '0-9a-fA-F' | tr '[:upper:]' '[:lower:]')
+  got=$(od -v -An -tx1 -j 0 -N 8 "$file" 2>/dev/null | tr -cd '0-9a-fA-F' | tr '[:upper:]' '[:lower:]') || got=""
   [ "$got" = "$want" ] || die "$label ($file): unexpected Mach-O header '$got' (expected '$want' for darwin/$arch)"
 }
 
@@ -125,10 +125,10 @@ verify_pe_file() {
   label=$4
   require_regular_file "$file" "$label"
 
-  mz=$(od -v -An -tx1 -j 0 -N 2 "$file" 2>/dev/null | tr -cd '0-9a-fA-F' | tr '[:upper:]' '[:lower:]')
+  mz=$(od -v -An -tx1 -j 0 -N 2 "$file" 2>/dev/null | tr -cd '0-9a-fA-F' | tr '[:upper:]' '[:lower:]') || mz=""
   [ "$mz" = "4d5a" ] || die "$label ($file): not a PE image (missing MZ signature)"
 
-  lfanew_bytes=$(od -v -An -tx1 -j 60 -N 4 "$file" 2>/dev/null | tr '\t\r\n' '   ' | tr -cd '0-9a-fA-F ' | tr '[:upper:]' '[:lower:]')
+  lfanew_bytes=$(od -v -An -tx1 -j 60 -N 4 "$file" 2>/dev/null | tr '\t\r\n' '   ' | tr -cd '0-9a-fA-F ' | tr '[:upper:]' '[:lower:]') || lfanew_bytes=""
   old_ifs=$IFS
   IFS=' '
   set -f
@@ -141,7 +141,7 @@ verify_pe_file() {
   pe_off=$(( 0x$1 + (0x$2 << 8) + (0x$3 << 16) ))
   [ "$pe_off" -ge 64 ] && [ "$pe_off" -le 1048576 ] || die "$label ($file): out-of-range PE header offset ($pe_off)"
 
-  pe_bytes=$(od -v -An -tx1 -j "$pe_off" -N 26 "$file" 2>/dev/null | tr '\t\r\n' '   ' | tr -cd '0-9a-fA-F ' | tr '[:upper:]' '[:lower:]')
+  pe_bytes=$(od -v -An -tx1 -j "$pe_off" -N 26 "$file" 2>/dev/null | tr '\t\r\n' '   ' | tr -cd '0-9a-fA-F ' | tr '[:upper:]' '[:lower:]') || pe_bytes=""
   old_ifs=$IFS
   IFS=' '
   set -f
@@ -185,7 +185,7 @@ verify_pe_file() {
     [ "$opt_magic" = "0b02" ] || die "$label ($file): signed DLL check requires PE32+"
     [ "$opt_size" -ge 152 ] || die "$label ($file): PE optional header too small for Security Directory ($opt_size)"
 
-    count_bytes=$(od -v -An -tx1 -j $(( pe_off + 132 )) -N 4 "$file" 2>/dev/null | tr '\t\r\n' '   ' | tr -cd '0-9a-fA-F ' | tr '[:upper:]' '[:lower:]')
+    count_bytes=$(od -v -An -tx1 -j $(( pe_off + 132 )) -N 4 "$file" 2>/dev/null | tr '\t\r\n' '   ' | tr -cd '0-9a-fA-F ' | tr '[:upper:]' '[:lower:]') || count_bytes=""
     old_ifs=$IFS
     IFS=' '
     set -f
@@ -198,7 +198,7 @@ verify_pe_file() {
     num_dirs=$(( 0x$1 + (0x$2 << 8) ))
     [ "$num_dirs" -gt 4 ] || die "$label ($file): missing PE Security Directory entry (count=$num_dirs)"
 
-    sec_bytes=$(od -v -An -tx1 -j $(( pe_off + 168 )) -N 8 "$file" 2>/dev/null | tr '\t\r\n' '   ' | tr -cd '0-9a-fA-F ' | tr '[:upper:]' '[:lower:]')
+    sec_bytes=$(od -v -An -tx1 -j $(( pe_off + 168 )) -N 8 "$file" 2>/dev/null | tr '\t\r\n' '   ' | tr -cd '0-9a-fA-F ' | tr '[:upper:]' '[:lower:]') || sec_bytes=""
     old_ifs=$IFS
     IFS=' '
     set -f
@@ -213,9 +213,11 @@ verify_pe_file() {
       die "$label ($file): missing Authenticode certificate table"
 
     file_size=$(wc -c < "$file" | tr -d ' \t\r\n')
+    [ -n "$file_size" ] && [ "$file_size" -gt 0 ] || die "$label ($file): could not determine file size"
     sec_off=$(( 0x$1 + (0x$2 << 8) + (0x$3 << 16) + (0x$4 << 24) ))
     sec_size=$(( 0x$5 + (0x$6 << 8) + (0x$7 << 16) + (0x$8 << 24) ))
-    [ "$sec_off" -gt 0 ] && [ "$sec_size" -gt 0 ] && [ $(( sec_off + sec_size )) -le "$file_size" ] || \
+    [ "$sec_off" -gt 0 ] && [ "$sec_size" -gt 0 ] && \
+      [ "$sec_off" -le "$file_size" ] && [ "$sec_size" -le $(( file_size - sec_off )) ] || \
       die "$label ($file): PE Security Directory exceeds file bounds"
 
     # On Windows hosts, also verify the Authenticode signature via PowerShell.
@@ -310,10 +312,15 @@ verify_staged() {
   arch=$2
   dir=$3
   validate_target "$platform" "$arch"
+  [ ! -L "$dir" ] || die "staged directory must not be a symlink: $dir"
   [ -d "$dir" ] || die "missing staged directory for $platform/$arch: $dir"
 
   if [ "$platform" = "darwin" ]; then
     verify_macho_64 "$dir/gorequest-tun-mac" "$arch" "staged macOS TUN helper"
+    if [ "$(uname -s)" = "Darwin" ]; then
+      codesign --verify --strict "$dir/gorequest-tun-mac" || \
+        die "staged macOS TUN helper failed codesign verification: $dir/gorequest-tun-mac"
+    fi
   else
     verify_pe_file "$dir/gorequest-tun-win.exe" "$arch" 0 "staged Windows TUN helper"
     verify_pe_file "$dir/wintun.dll" "$arch" 1 "staged Wintun DLL"
@@ -359,10 +366,12 @@ verify_release_target() {
   portable_zip=$5
 
   validate_target "$platform" "$arch"
+  [ ! -L "$out_dir" ] || die "release output directory must not be a symlink: $out_dir"
   [ -d "$out_dir" ] || die "missing release output directory for $platform/$arch: $out_dir"
 
   if [ "$platform" = "darwin" ]; then
     app="$out_dir/GoRequest.app"
+    [ ! -L "$app" ] || die "macOS application bundle must not be a symlink: $app"
     [ -d "$app" ] || die "missing macOS application bundle: $app"
     require_regular_file "$app/Contents/Info.plist" "macOS Info.plist"
     verify_macho_64 "$app/Contents/MacOS/GoRequest" "$arch" "macOS main executable"
@@ -401,6 +410,7 @@ verify_release_target() {
 verify_macos_dev_app() {
   app=$1
   arch=$2
+  [ ! -L "$app" ] || die "macOS dev app bundle must not be a symlink: $app"
   [ -d "$app" ] || die "missing macOS dev app bundle: $app"
   require_regular_file "$app/Contents/Info.plist" "dev Info.plist"
   require_regular_file "$app/Contents/Resources/gorequest.icns" "dev gorequest.icns"
@@ -409,6 +419,8 @@ verify_macos_dev_app() {
 
   if [ "$(uname -s)" = "Darwin" ]; then
     plutil -lint "$app/Contents/Info.plist" >/dev/null || die "invalid Info.plist: $app/Contents/Info.plist"
+    codesign --verify --strict "$app/Contents/Resources/gorequest-tun-mac" || \
+      die "dev macOS TUN helper failed codesign verification: $app/Contents/Resources/gorequest-tun-mac"
   fi
   printf 'verified macos-dev-app darwin/%s manifest (%s)\n' "$arch" "$app"
 }

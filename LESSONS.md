@@ -363,3 +363,15 @@
 - 修复 commit：无（本地验证命令修正，未修改产品代码）；改为嵌套 `for os in darwin windows; do for arch in arm64 amd64` 后，全部四目标均输出真实的缺失 `cmd/gorequest-tun-*` 与缺失输出目录错误。
 - Done right: 负向检查不仅断言退出码非零，还要目视或断言具体报错关键字指向预期的业务守卫分支；在 zsh/sh 中拆分参数使用独立变量或显式循环，不依赖未加引号的变量分词。
 - Seen 1× (2026-12-12).
+
+**暂存与清理脚本不得对共享资源目录整目录 `rm -rf`，也不得用整目录 `.gitignore` 遮蔽无关资源。**
+- `4700040`（GR53-B 首轮交付）被独立验收退回：`scripts/gr53-stage-capture.sh` 在 stage/clean 及失败回滚（`PARTIAL_DIR`）直接整目录 `rm -rf resources/<platform>-<arch>`，且 `.gitignore` 忽略整层 `/resources/<platform>-<arch>/`；既会误删或遮蔽非本卡资源，也未拦截已有同名组件与符号链接边界。
+- 修复 commit：无独立拆分，随 GR53-B 返修提交一并修复（哈希见 result.txt）。
+- Done right: 严禁对共享或目标目录执行 `rm -rf`；暂存前检查目录、祖先、清单及目标路径均非符号链接且无既有同名文件，以 `set -C` 原子新建并写入含文件名与 SHA-256 的 `.gr53-staged-manifest`；失败回滚与 `clean` 仅删除本次清单拥有且哈希未变的文件，空目录仅在本次创建时 `rmdir`，保持 `clean` 幂等，并将 `.gitignore` 缩小到具体生成文件。
+- Seen 1× (2026-12-12).
+
+**macOS Intel（`darwin/amd64`）经 `go build` 产出的辅助程序默认无 ad-hoc 签名，须在打包前完成签名并保留执行位。**
+- `4700040`（GR53-B 首轮交付）被独立验收指出：Go 1.27 链接器仅对 `darwin/arm64` 自动写入 ad-hoc 签名（`cmd/link/internal/ld/lib.go` 的 `NeedCodeSign`），`darwin/amd64` 产出的 `gorequest-tun-mac` 默认未签名；`scripts/gr53-verify-manifest.sh` 要求 `codesign --verify --strict`，需保证打包前即具合法签名且不丢可执行位。
+- 修复 commit：无独立拆分，随 GR53-B 返修提交一并修复（哈希见 result.txt）。
+- Done right: 在 macOS 宿主暂存 `gorequest-tun-mac` 时先执行 `codesign --verify --strict`，未签名则调用 `codesign --force --sign -`，随后重新设置 `chmod 0755` 并复核 Mach-O 架构、执行位与 `codesign --verify --strict`，并在 `staged` / `macos-dev-app` / `release` 校验路径保持一致。
+- Seen 1× (2026-12-12).
