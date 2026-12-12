@@ -472,10 +472,12 @@ func TestGR53CaptureCancelStartEscapeWindowDestroyAndIsolation(t *testing.T) {
 			return stub, nil
 		}
 
-		w.do(func() { a.GR53CaptureStart() })
-		if ctrl.displayState() != capture.Starting || ctrl.snapshot.ListenAddr != "" {
-			t.Fatalf("unexpected starting state: state=%s addr=%q", ctrl.displayState(), ctrl.snapshot.ListenAddr)
-		}
+		w.do(func() {
+			a.GR53CaptureStart()
+			if ctrl.displayState() != capture.Starting || ctrl.snapshot.ListenAddr != "" {
+				t.Fatalf("unexpected starting state: state=%s addr=%q", ctrl.displayState(), ctrl.snapshot.ListenAddr)
+			}
+		})
 
 		w.do(func() { a.GR53CaptureStop() })
 		select {
@@ -769,10 +771,12 @@ func TestGR53CaptureRecordsFilterCapClearNarrowAndThemes(t *testing.T) {
 			}
 
 			// Clear empties records immediately and invokes Session.Clear.
-			w.do(func() { a.GR53CaptureClear() })
-			if stub.clearCalls.Load() != 1 || len(ctrl.snapshot.Records) != 0 {
-				t.Fatalf("clearCalls=%d records=%d", stub.clearCalls.Load(), len(ctrl.snapshot.Records))
-			}
+			w.do(func() {
+				a.GR53CaptureClear()
+				if stub.clearCalls.Load() != 1 || len(ctrl.snapshot.Records) != 0 {
+					t.Fatalf("clearCalls=%d records=%d", stub.clearCalls.Load(), len(ctrl.snapshot.Records))
+				}
+			})
 
 			winClose := func() { w.Close() }
 			winClose()

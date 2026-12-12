@@ -108,8 +108,11 @@ func (f *Flow) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 		}
 	}
+	// Finish closes this flow's one connection. Forcing Connection: close
+	// on the wire can replace a peer's Connection header and lose the list
+	// of hop-by-hop fields that the proxy needs to remove.
 	tr := &http.Transport{
-		DisableCompression: true, DisableKeepAlives: true,
+		DisableCompression:    true,
 		ResponseHeaderTimeout: 30 * time.Second, MaxResponseHeaderBytes: 64 << 10,
 		DialContext: func(context.Context, string, string) (net.Conn, error) {
 			return f.dial(out.Context())

@@ -3,8 +3,10 @@ package capture
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net"
+	"syscall"
 	"time"
 )
 
@@ -34,6 +36,12 @@ func Relay(ctx context.Context, client, upstream net.Conn, clientReader *bufio.R
 		n, err := io.Copy(dst, src)
 		if err == nil {
 			err = closeWrite(dst)
+			// On macOS a peer may already have disconnected when we
+			// forward FIN after EOF. Preserve all copy errors, including
+			// resets, and only ignore this redundant shutdown.
+			if errors.Is(err, syscall.ENOTCONN) {
+				err = nil
+			}
 		}
 		results <- result{upload, n, err}
 	}

@@ -201,8 +201,8 @@ func proxyTestStartHTTPUpstream(t *testing.T, earlyConnectPayload string, reject
 				req.RequestURI = ""
 				tr := &http.Transport{
 					DisableCompression: true,
-					DisableKeepAlives:  true,
 				}
+				defer tr.CloseIdleConnections()
 				resp, err := tr.RoundTrip(req.WithContext(ctx))
 				if err != nil {
 					_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -1396,5 +1396,56 @@ func TestProxyFlowLimitReturnsBusy(t *testing.T) {
 		if !errors.Is(rec.Error, ErrBusy) || rec.StatusCode != 0 {
 			t.Fatalf("expected ErrBusy refusal record, got %+v", rec)
 		}
+	}
+}
+
+// Exercise the CONNECT tunnel with a verified TLS handshake. The proxy can
+// observe the tunnel but must not report the status of the encrypted response.
+func TestProxyTLSViaConnect(t *testing.T) {
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, "tls-response")
+	}))
+	defer origin.Close()
+	for _, exit := range []Exit{Direct, HTTPProxy, SOCKS5} {
+		t.Run(string(exit), func(t *testing.T) {
+			cfg := Config{Mode: ModeProxy, ListenPort: proxyTestFreePort(t), Exit: exit}
+			var hits *atomic.Int64
+			switch exit {
+			case HTTPProxy:
+				u := proxyTestStartHTTPUpstream(t, "", false)
+				cfg.Upstream, hits = u.addr, &u.hits
+			case SOCKS5:
+				u := proxyTestStartSOCKS5Upstream(t, "", false)
+				cfg.Upstream, hits = u.addr, &u.hits
+			}
+			s, err := Start(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Stop()
+			client := proxyTestClient(proxyTestWaitRunning(t, s))
+			tr := client.Transport.(*http.Transport)
+			tr.TLSClientConfig = origin.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+			tr.DisableKeepAlives = false
+			res, err := client.Get(origin.URL + "/private?test=marker")
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			client.CloseIdleConnections()
+			if err != nil || res.StatusCode != http.StatusCreated || string(body) != "tls-response" {
+				t.Fatalf("TLS response %d %q: %v", res.StatusCode, body, err)
+			}
+			if hits != nil && hits.Load() != 1 {
+				t.Fatalf("upstream hits = %d", hits.Load())
+			}
+			rec := proxyTestWaitRecords(t, s, 1)[0]
+			if rec.Protocol != CONNECT || rec.Exit != exit || rec.Target != origin.Listener.Addr().String() ||
+				rec.StatusCode != 0 || rec.Error != nil || rec.UpBytes == 0 || rec.DownBytes == 0 {
+				t.Fatalf("unexpected TLS tunnel record: %+v", rec)
+			}
+		})
 	}
 }

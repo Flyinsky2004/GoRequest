@@ -116,9 +116,10 @@ func (p *proxyService) handleConnect(reqCtx context.Context, w http.ResponseWrit
 		_ = client.SetWriteDeadline(time.Time{})
 	}
 
-	// Relay takes ownership of both connections and preserves any client bytes
-	// already buffered inside rw.Reader during Hijack.
-	upBytes, downBytes, finishErr = Relay(reqCtx, client, remote, rw.Reader)
+	// After Hijack, EOF on the HTTP reader can cancel r.Context() even
+	// when the client only half-closed its write side. Let Relay drain the
+	// reply, while keeping shutdown tied to the owning proxy.
+	upBytes, downBytes, finishErr = Relay(p.ctx, client, remote, rw.Reader)
 }
 
 func (p *proxyService) handleHTTP(reqCtx context.Context, w http.ResponseWriter, r *http.Request) {

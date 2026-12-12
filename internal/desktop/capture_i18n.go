@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"runtime"
 
 	"gorequest/internal/capture"
 )
@@ -121,6 +122,15 @@ type gr53CaptureMessages struct {
 	RowErrUnknown  string
 }
 
+// macOS uses a preauthorized helper. Only the Windows backend can prompt
+// for elevation when the user starts a session.
+func gr53TUNText(mac, other string) string {
+	if runtime.GOOS == "darwin" {
+		return mac
+	}
+	return other
+}
+
 var gr53CaptureMessagesEn = gr53CaptureMessages{
 	MenuLabel: "Traffic Capture…",
 	Title:     "Traffic Capture",
@@ -162,10 +172,13 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	TUNTargetActiveFmt:  "Scoped single IPv4 target: %s",
 	TUNTargetUnset:      "Enter a single unicast IPv4 target before starting TUN.",
 
-	ScopeTitle:             "Scope & Permissions",
-	ScopeCommonNotice:      "System proxy, DNS, and default route stay unchanged. The desktop GUI runs without administrator privileges and never installs a root CA or collects credentials.",
-	ScopeProxyNotice:       "Local proxy listens on 127.0.0.1 only. Configure target clients explicitly to use the active listening address.",
-	ScopeTUNNotice:         "TUN routes only the single target IPv4 address. UDP is supported on Direct egress only. Starting TUN may trigger a system authorization prompt for the isolated helper.",
+	ScopeTitle:        "Scope & Permissions",
+	ScopeCommonNotice: "System proxy, DNS, and default route stay unchanged. The desktop GUI runs without administrator privileges and never installs a root CA or collects credentials.",
+	ScopeProxyNotice:  "Local proxy listens on 127.0.0.1 only. Configure target clients explicitly to use the active listening address.",
+	ScopeTUNNotice: gr53TUNText(
+		"TUN routes one IPv4 address. UDP requires Direct. On macOS an administrator must install and authorize the signed helper first.",
+		"TUN routes only the single target IPv4 address. UDP is supported on Direct egress only. Starting TUN may trigger a system authorization prompt for the isolated helper.",
+	),
 	ScopeHTTPSNotice:       "HTTPS CONNECT tunnels record metadata only — no HTTPS decryption, no root certificate, and no request or response body.",
 	ScopeUpstreamNotice:    "When HTTP Proxy or SOCKS5 egress is selected, upstream failures return an error and never fall back to Direct.",
 	ScopeTUNUDPProxyNotice: "UDP requires Direct egress: under HTTP Proxy or SOCKS5 egress, TUN UDP packets to the target are explicitly blocked and logged.",
@@ -198,19 +211,25 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	ErrProxyUnavailable:  "Local proxy capture backend is not available in this build or failed to bind.",
 	ErrStackUnavailable:  "TUN user-space network stack is not available in this build or failed to start.",
 	ErrDeviceUnavailable: "TUN device backend is not available on this platform or failed to open.",
-	ErrPermission:        "System authorization was denied or insufficient permissions to start TUN capture.",
-	ErrConflict:          "Route or local address conflict detected; existing system configuration was preserved.",
-	ErrComponent:         "Required platform capture component is missing or incompatible.",
-	ErrCleanup:           "Cleanup failed while stopping capture. Inspect system routes manually before retrying.",
-	ErrService:           "Capture service terminated unexpectedly.",
-	ErrStopTimeout:       "Capture cleanup is still in progress after 5 s; continuing to watch session exit.",
-	ErrBusy:              "Active flow limit reached (max 128 concurrent flows).",
-	ErrUDPBlocked:        "UDP traffic blocked: UDP is supported on Direct egress only.",
-	ErrDial:              "Outbound or upstream connection failed (no fallback to Direct).",
-	ErrTransfer:          "Traffic transfer failed.",
-	ErrCanceled:          "Capture operation was canceled.",
-	ErrDeadlineExceeded:  "Capture operation timed out.",
-	ErrUnknown:           "Capture operation failed.",
+	ErrPermission: gr53TUNText(
+		"Ask an administrator to authorize the TUN helper, then retry. You can also use Local Proxy.",
+		"System authorization was denied or insufficient permissions to start TUN capture.",
+	),
+	ErrConflict: "Route or local address conflict detected; existing system configuration was preserved.",
+	ErrComponent: gr53TUNText(
+		"Cannot verify the TUN helper. Ask an administrator to install a trusted, signed build or use Local Proxy.",
+		"Required platform capture component is missing or incompatible.",
+	),
+	ErrCleanup:          "Cleanup failed while stopping capture. Inspect system routes manually before retrying.",
+	ErrService:          "Capture service terminated unexpectedly.",
+	ErrStopTimeout:      "Capture cleanup is still in progress after 5 s; continuing to watch session exit.",
+	ErrBusy:             "Active flow limit reached (max 128 concurrent flows).",
+	ErrUDPBlocked:       "UDP traffic blocked: UDP is supported on Direct egress only.",
+	ErrDial:             "Outbound or upstream connection failed (no fallback to Direct).",
+	ErrTransfer:         "Traffic transfer failed.",
+	ErrCanceled:         "Capture operation was canceled.",
+	ErrDeadlineExceeded: "Capture operation timed out.",
+	ErrUnknown:          "Capture operation failed.",
 
 	RowErrTarget:   "Invalid target",
 	RowErrLoop:     "Loop blocked",
@@ -264,10 +283,13 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	TUNTargetActiveFmt:  "当前单个 IPv4 目标：%s",
 	TUNTargetUnset:      "启动 TUN 前请填写单个单播 IPv4 目标地址。",
 
-	ScopeTitle:             "作用范围与权限说明",
-	ScopeCommonNotice:      "系统代理、DNS 与默认路由保持原样；桌面端以普通权限运行，不安装系统根证书，也不采集凭据。",
-	ScopeProxyNotice:       "代理模式仅监听本机 127.0.0.1，请将目标客户端显式指向当前实际监听地址。",
-	ScopeTUNNotice:         "TUN 模式仅接管指定的单个 IPv4 目标；UDP 仅支持直连出口；启动时可能触发系统授权弹窗（隔离权限组件），GUI 本身保持普通权限。",
+	ScopeTitle:        "作用范围与权限说明",
+	ScopeCommonNotice: "系统代理、DNS 与默认路由保持原样；桌面端以普通权限运行，不安装系统根证书，也不采集凭据。",
+	ScopeProxyNotice:  "代理模式仅监听本机 127.0.0.1，请将目标客户端显式指向当前实际监听地址。",
+	ScopeTUNNotice: gr53TUNText(
+		"TUN 仅接管一个 IPv4 地址，UDP 仅支持直连。请先让管理员安装并预授权签名助手。此版本不会弹出密码框。",
+		"TUN 模式仅接管指定的单个 IPv4 目标；UDP 仅支持直连出口；启动时可能触发系统授权弹窗（隔离权限组件），GUI 本身保持普通权限。",
+	),
 	ScopeHTTPSNotice:       "HTTPS 隧道（CONNECT）仅记录连接元数据，不解密 HTTPS，不包含请求或响应正文。",
 	ScopeUpstreamNotice:    "选择 HTTP 代理或 SOCKS5 出口时，指定上游不可用将直接失败，禁止静默降级为直连。",
 	ScopeTUNUDPProxyNotice: "当前 TUN 模式使用代理出口：UDP 仅支持直连，发往目标的 UDP 流量将被显式阻断并记录。",
@@ -300,19 +322,25 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	ErrProxyUnavailable:  "本机代理后端当前构建不可用或监听启动失败。",
 	ErrStackUnavailable:  "TUN 用户态协议栈当前构建不可用或启动失败。",
 	ErrDeviceUnavailable: "TUN 设备后端当前平台不可用或打开失败。",
-	ErrPermission:        "系统授权被拒绝或权限不足，无法启动 TUN 抓包。",
-	ErrConflict:          "检测到路由或本机地址冲突，已保留原有系统配置并中止。",
-	ErrComponent:         "缺少必需的平台抓包组件或组件版本不兼容。",
-	ErrCleanup:           "停止抓包时清理失败，请手动核查本机路由后再重试。",
-	ErrService:           "抓包服务异常终止。",
-	ErrStopTimeout:       "停止清理超过 5 秒仍在进行中，将继续观察会话退出。",
-	ErrBusy:              "已达到并发流上限（最多 128 个活动流）。",
-	ErrUDPBlocked:        "UDP 已阻断：UDP 仅支持直连出口。",
-	ErrDial:              "出站或上游连接失败（不会降级为直连）。",
-	ErrTransfer:          "数据传输失败。",
-	ErrCanceled:          "抓包操作已取消。",
-	ErrDeadlineExceeded:  "抓包操作超时。",
-	ErrUnknown:           "抓包操作失败。",
+	ErrPermission: gr53TUNText(
+		"请让管理员为 TUN 助手配置执行授权后重试，或切换到本机代理。",
+		"系统授权被拒绝或权限不足，无法启动 TUN 抓包。",
+	),
+	ErrConflict: "检测到路由或本机地址冲突，已保留原有系统配置并中止。",
+	ErrComponent: gr53TUNText(
+		"无法验证 TUN 助手。请让管理员安装受信签名版，或切换到本机代理。",
+		"缺少必需的平台抓包组件或组件版本不兼容。",
+	),
+	ErrCleanup:          "停止抓包时清理失败，请手动核查本机路由后再重试。",
+	ErrService:          "抓包服务异常终止。",
+	ErrStopTimeout:      "停止清理超过 5 秒仍在进行中，将继续观察会话退出。",
+	ErrBusy:             "已达到并发流上限（最多 128 个活动流）。",
+	ErrUDPBlocked:       "UDP 已阻断：UDP 仅支持直连出口。",
+	ErrDial:             "出站或上游连接失败（不会降级为直连）。",
+	ErrTransfer:         "数据传输失败。",
+	ErrCanceled:         "抓包操作已取消。",
+	ErrDeadlineExceeded: "抓包操作超时。",
+	ErrUnknown:          "抓包操作失败。",
 
 	RowErrTarget:   "目标无效",
 	RowErrLoop:     "回环阻断",
