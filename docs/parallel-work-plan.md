@@ -130,10 +130,10 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR52-P | AGY | `../.worktrees/gorequest-perf-1212` / `agy/gorequest-perf-1212` | 待集成 | `0cf6dc4` / 无 | 构建级通过，测试未跑。见 §52.2 |
-| GR52-S | Claude Code | `../.worktrees/gorequest-shrink-1212` / `claude/gorequest-shrink-1212` | 待集成 | `84924e5` / 无 | 构建级通过，测试未跑。见 §52.2 |
-| GR52-B | Claude Code | `../.worktrees/gorequest-bugs-1212` / `claude/gorequest-bugs-1212` | 待集成 | `7fe80d5` / 无 | 构建级通过，测试未跑。见 §52.2 |
-| GR52-I | AGY | `../.worktrees/gorequest-invariants-1212` / `agy/gorequest-invariants-1212` | 待集成 | `7947804` / 无 | 构建级通过，测试未跑。见 §52.2 |
+| GR52-P | AGY | `../.worktrees/gorequest-perf-1212` / `agy/gorequest-perf-1212` | 已合入并清理，待回归 | `4417551` / `b134c5a` | 构建级通过，测试未跑。见 §52.4 |
+| GR52-S | Claude Code | `../.worktrees/gorequest-shrink-1212` / `claude/gorequest-shrink-1212` | 已合入并清理，待回归 | `f2fe4e0` / `f4a108d` | 构建级通过，测试未跑。见 §52.4 |
+| GR52-B | Claude Code | `../.worktrees/gorequest-bugs-1212` / `claude/gorequest-bugs-1212` | 已合入并清理，待回归 | `e3200c3` / `e3200c3` | 构建级通过，测试未跑。见 §52.4 |
+| GR52-I | AGY | `../.worktrees/gorequest-invariants-1212` / `agy/gorequest-invariants-1212` | 已合入并清理，待回归 | `3707b1f` / `6c5f6a3` | 构建级通过，测试未跑。见 §52.4 |
 | B01 | agy-B01 | `../GoRequest-B01` / `agy/B01-file-sync` | 已合并，自动化通过；平台验收待补 | `19f005c` / `a4ab037` + 本轮接线 | 基线 `be92379`；Herdr 终端 `t1j`，标签 `B01 文件保护 · agy`；优先文件刷新/冲突模型，公共壳层交接线 patch |
 | B05 | agy-B05 | `../GoRequest-B05` / `agy/B05-identity` | 已合并，部分 UI/策略未完成 | `bdca843` / `45170c4` + 本轮接线 | 基线 `be92379`；Herdr 终端 `t1k`，标签 `B05 鉴权凭据 · agy`；优先 ref/继承/API Key 保真，公共壳层交接线 patch |
 | B03 | agy-B03 | `../GoRequest-B03` / `agy/B03-http-body` | 已合并，自动化通过；人工验收待补 | `ec3d6d5` / `b9a5812` + 本轮接线 | 基线 `666ed61`；终端 `t1q`，标签 `B03 HTTP Body · agy`；复杂 Body/文件映射/编码优先，公共入口交最小接线 patch |
@@ -1539,7 +1539,7 @@ main 已从 `6a0d2a6` ff-only 合入 `38eedad`，包含四路来源提交、公�
 
 ## 52. GR52：性能、减量、历史属性与不变量（2026-12-12）
 
-共同基线 `ffa0437bb051a858a0a71a58566e112c8298607c`，开始时 main 干净。四项均在 Herdr space `GoRequest · 性能、减量与验证` 独立执行，默认模型、会话级 `--dangerously-skip-permissions`、构建级验收。分支使用 `git worktree add`，四个同级目录已校验注册和共同基线。AGY 1.5.29 无原生 worktree 参数并在 GR52-P 通过写入校准；Claude Code 2.1.345 的原生 worktree 落在 `.claude/worktrees`，本轮用同级目录并沿用该版本的写入校准。所有目录均使用 Herdr 中的登录 shell 验证 Go 1.27.4、`go build -p 2 ./...`、`go test -p 2 -run '^$' ./...`，后者编译并启动测试包，未选中回归测试。
+共同基线 `ffa0437bb051a858a0a71a58566e112c8298607c`，开始时 main 干净。四项均在 Herdr space `GoRequest · 性能、减量与验证` 独立执行，默认模型、会话级 `--dangerously-skip-permissions`、构建级验收。分支使用 `git worktree add`，创建时已校验四个同级目录的注册和共同基线。AGY 1.5.29 无原生 worktree 参数并在 GR52-P 通过写入校准；Claude Code 2.1.345 的原生 worktree 落在 `.claude/worktrees`，本轮用同级目录并沿用该版本的写入校准。所有目录均使用 Herdr 中的登录 shell 验证 Go 1.27.4、`go build -p 2 ./...`、`go test -p 2 -run '^$' ./...`，后者编译并启动测试包，未选中回归测试。
 
 | 卡 / 负责人 | 实际分支和 worktree | Herdr 终端 | 第一轮独占变更与验收 |
 | --- | --- | --- | --- |
@@ -1548,7 +1548,7 @@ main 已从 `6a0d2a6` ff-only 合入 `38eedad`，包含四路来源提交、公�
 | GR52-B / Claude Code | `claude/gorequest-bugs-1212` / `../.worktrees/gorequest-bugs-1212` | `t1mn` | 历史候选审计、独立缺陷账目与首批属性测试。只新增自有测试和报告。|
 | GR52-I / AGY | `agy/gorequest-invariants-1212` / `../.worktrees/gorequest-invariants-1212` | `t1mp` | 对 stream/协议状态写归纳证明和有限模型或反例。生产实现只读。|
 
-各卡的五段式 `SPEC.md` 和 `result.txt` 放在自己的 worktree 根目录，精确映射留在本机 `/private/tmp/gorequest-orchestrator-1212/mapping.json`。账本由集成人维护，`LESSONS.md` 仅按事故归属在各自树记录。四路均已交付，构建级通过，测试未跑。待分别确认合入和清理。
+上表为派工时的路径和终端。各卡报告中提及的 `SPEC.md` 和 `result.txt` 为临时文件，已随 worktree 清理。合入记录见 §52.4。
 
 ### 52.1 总目标与推进口径
 
@@ -1569,7 +1569,7 @@ main 已从 `6a0d2a6` ff-only 合入 `38eedad`，包含四路来源提交、公�
 | GR52-B | `7fe80d5` | 按报告的产品相关标题筛选复现 85 个候选，审计其中 18 个提交，登记 24 个事件。新增 7 个确定性属性、4 个 fuzz 入口，覆盖 4 个历史修复中的 7 个事件。67 个候选待审，词表外历史还需交叉核对。 |
 | GR52-I | `5cc6d98`，修订 `72265f4` / `7947804` | 独立执行 `python3 scripts/check-stream-invariants.py --json`，25 项检查中 8 项在给定边界内成立，17 项有预期反例，合计 9,777 次状态访问、16,396 条模型转移。已复核容量和计数的归纳证明。首条事件的序号为 0，快照过滤掉了它，生产代码待修。反例数不能直接当作缺陷数。 |
 
-**净变化预估**　四路生产文件互不重叠。GR52-P 增 289 行，GR52-S 减 15 行，其余两路无生产改动。合计净增 274 行，预计 143,508 行，距减半仍需净减 71,891 行。待集成后重计并验证兼容性。
+**集成后实测**　四路生产文件互不重叠。GR52-P 增 289 行，GR52-S 减 15 行，其余两路无生产改动。合计净增 274 行，主线 342 个生产 Go 文件共 143,508 行，距减半仍需净减 71,891 行。兼容性仍待回归验证。
 
 ### 52.3 后续批次的依赖
 
@@ -1577,3 +1577,18 @@ main 已从 `6a0d2a6` ff-only 合入 `38eedad`，包含四路来源提交、公�
 2. **GR52-S2**　减量先由 Claude Code 核对 Go 生产代码计数、重复片段与现有测试入口，AGY 再按桌面组件、Core 互操作、协议执行、生成器分拆大模块重构。跨包共享契约先冻结，同一公共文件串行。受影响特性的属性回归随重构核对，重点覆盖序列化格式、桌面入口和已有项目，兼容证据到齐后才计入已验收减量。
 3. **GR52-B2**　历史属性按 Core 导入/存储、桌面工作流、文档、Runner/协议分片。可直接编码的纯逻辑属性交 Claude Code，并发、跨平台或质量证据不明确的事件交 AGY。每条卡只新增自己包或指定新文件，先给历史来源和归并键，再给生成输入、断言和 seed；待已有功能行为确认后执行回归。无可执行属性的视觉和 IME 项仍保留事件及相应实际验收入口。
 4. **GR52-I2**　基于 GR52-I，优先由 AGY 独占事件流实现，复现并修复首条事件丢失，核对增量游标兼容性。其余证明按项目保存/外部变更、Runner 调度取消、文档投影往返、SDK 事务约束分给 AGY，各卡维护独立模型与归纳论证。先列已核对的契约，再从可追溯最短反例起草对应修复卡。修复卡独占实现，将模型断言移植为防回归测试，避免证明与生产实现脱节。
+
+### 52.4 主线集成与清理（2026-12-12）
+
+用户确认合并并清理后，从 `c000e70` 开始逐支变基并快进本地 `main`。§52.2 保留原分支哈希，以下为主线对应提交。
+
+| 交付报告 | 主线提交（按顺序） |
+| --- | --- |
+| [GR52-P](task-results/GR52-P.md) | `4417551` → `00322bb` → `b134c5a` |
+| [GR52-S](task-results/GR52-S.md) | `f2fe4e0` → `a0bf2ac` → `f4a108d` |
+| [GR52-B](task-results/GR52-B.md) | `e3200c3` |
+| [GR52-I](task-results/GR52-I.md) | `3707b1f` → `797a56d` → `6c5f6a3` |
+
+- 每次快进后主线的构建、vet、Go 测试包编译、gofmt 和 diff 检查均通过。代码和报告的 Git 对象与各支验收版本逐文件一致。两处 `LESSONS.md` 追加冲突均保留双方条目，合并后 45 条记录通过静态结构检查。
+- 主线重跑有限模型，8 项成立、17 项反例均与预期相符。Go 常规测试、属性、fuzz 和竞态检测未跑，按 §6 保留整卡未勾选状态。
+- 已核对并关闭本轮 4 个 Herdr 终端、标签及专用空间。4 个 worktree 均已注销，对应本地分支均已删除，未推送。
