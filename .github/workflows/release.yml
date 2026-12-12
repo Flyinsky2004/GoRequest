@@ -12,6 +12,10 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - scripts/gr53-*.sh
+      - scripts/gr55-*.sh
+      - scripts/local.gorequest.desktop.tun-mac.plist
+      - scripts/make-macos-app.sh
       - mygo.json
       - go.mod
       - go.sum
@@ -93,10 +97,18 @@ jobs:
           fi
           bash scripts/gr53-stage-capture.sh stage --platform "$TARGET_PLATFORM" --arch "$TARGET_ARCH"
 
-      - name: Build and package the application
+      - name: Build and package the Windows application
+        if: matrix.platform == 'windows'
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}/${{ matrix.arch }}
         run: mygo build -platform "$TARGET_PLATFORM" -skip-notarize
+
+      - name: Build, sign and verify the macOS app and final disk image
+        if: matrix.platform == 'darwin'
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          GOREQUEST_MACOS_SIGN_IDENTITY: ${{ github.event_name != 'pull_request' && vars.GOREQUEST_MACOS_SIGN_IDENTITY || '' }}
+        run: bash scripts/gr55-package-macos.sh "$TARGET_ARCH" "$APP_VERSION"
 
       - name: Clean up staged capture resources
         if: always()
@@ -111,18 +123,15 @@ jobs:
             bash scripts/gr53-stage-capture.sh clean --platform "$TARGET_PLATFORM" --arch "$TARGET_ARCH"
           fi
 
-      - name: Verify macOS bundle and collect disk image
+      - name: Collect the verified macOS disk image
         if: matrix.platform == 'darwin'
         env:
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          bash scripts/gr53-verify-manifest.sh release \
-            --platform darwin \
-            --arch "$TARGET_ARCH" \
-            --version "$APP_VERSION" \
-            --out-dir "bin/release/darwin-$TARGET_ARCH"
-          mkdir -p bin/release-assets
-          cp "bin/release/darwin-$TARGET_ARCH/gorequest-$APP_VERSION-$TARGET_ARCH.dmg" bin/release-assets/
+          image="bin/release/darwin-$TARGET_ARCH/gorequest-$APP_VERSION-$TARGET_ARCH.dmg"
+          mkdir bin/release-assets
+          cp "$image" bin/release-assets/
+          cmp "$image" "bin/release-assets/${image##*/}"
 
       - name: Collect the Windows installer and portable archive
         if: matrix.platform == 'windows'

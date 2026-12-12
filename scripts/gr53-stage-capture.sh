@@ -503,16 +503,11 @@ ensure_darwin_signed_and_executable() {
   chmod 0755 "$bin"
   verify_macho_64 "$bin" "$arch"
 
-  # Go's linker automatically emits an ad-hoc LC_CODE_SIGNATURE only on
-  # darwin/arm64 (cmd/link/internal/ld/lib.go: NeedCodeSign). On darwin/amd64
-  # (Intel), go build outputs an unsigned Mach-O binary. Ad-hoc sign it on
-  # macOS before MyGo bundles and seals GoRequest.app, and re-apply 0755 so
-  # execution permissions are guaranteed before packaging.
+  # Intel has no linker signature and arm64's linker ID is not our service
+  # ID. Stage ad-hoc on both. Only sign the final private copy for distribution.
   if [ "$(uname -s)" = "Darwin" ]; then
-    command -v codesign >/dev/null 2>&1 || die "codesign is required on macOS to verify/sign gorequest-tun-mac"
-    if ! codesign --verify --strict "$bin" >/dev/null 2>&1; then
-      codesign --force --sign - "$bin" || die "failed to ad-hoc sign $bin for darwin/$arch"
-    fi
+    /usr/bin/codesign --force --sign - --identifier local.gorequest.desktop.tun-mac "$bin" || \
+      die "failed to ad-hoc sign macOS helper for darwin/$arch"
     chmod 0755 "$bin"
     verify_macho_64 "$bin" "$arch"
     codesign --verify --strict "$bin" || die "macOS TUN helper failed codesign verification after signing: $bin"
@@ -547,7 +542,7 @@ stage_darwin() {
 
   verify_macho_64 "$out_dir/gorequest-tun-mac" "$arch"
   if [ "$(uname -s)" = "Darwin" ]; then
-    codesign --verify --strict "$out_dir/gorequest-tun-mac" || \
+    /usr/bin/codesign --verify --strict -R '=identifier "local.gorequest.desktop.tun-mac"' "$out_dir/gorequest-tun-mac" || \
       die "staged macOS TUN helper failed codesign verification: $out_dir/gorequest-tun-mac"
   fi
 

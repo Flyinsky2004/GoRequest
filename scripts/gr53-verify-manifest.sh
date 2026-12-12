@@ -318,7 +318,7 @@ verify_staged() {
   if [ "$platform" = "darwin" ]; then
     verify_macho_64 "$dir/gorequest-tun-mac" "$arch" "staged macOS TUN helper"
     if [ "$(uname -s)" = "Darwin" ]; then
-      codesign --verify --strict "$dir/gorequest-tun-mac" || \
+      /usr/bin/codesign --verify --strict -R '=identifier "local.gorequest.desktop.tun-mac"' "$dir/gorequest-tun-mac" || \
         die "staged macOS TUN helper failed codesign verification: $dir/gorequest-tun-mac"
     fi
   else
@@ -370,25 +370,14 @@ verify_release_target() {
   [ -d "$out_dir" ] || die "missing release output directory for $platform/$arch: $out_dir"
 
   if [ "$platform" = "darwin" ]; then
+    . "$ROOT/scripts/gr55-verify-macos.sh"
+    case "$version" in ''|*[!0-9A-Za-z.+-]*) die "invalid macOS release version" ;; esac
+    out_dir=$(CDPATH= cd -- "$out_dir" && pwd -P)
     app="$out_dir/GoRequest.app"
-    [ ! -L "$app" ] || die "macOS application bundle must not be a symlink: $app"
-    [ -d "$app" ] || die "missing macOS application bundle: $app"
-    require_regular_file "$app/Contents/Info.plist" "macOS Info.plist"
-    verify_macho_64 "$app/Contents/MacOS/GoRequest" "$arch" "macOS main executable"
-    require_regular_file "$app/Contents/Resources/LICENSE" "macOS LICENSE"
-    require_regular_file "$app/Contents/Resources/AppIcon.icns" "macOS AppIcon.icns"
-    verify_macho_64 "$app/Contents/Resources/gorequest-tun-mac" "$arch" "macOS TUN helper"
-
-    if [ "$(uname -s)" = "Darwin" ]; then
-      plutil -lint "$app/Contents/Info.plist" >/dev/null || die "invalid Info.plist: $app/Contents/Info.plist"
-      codesign --verify --strict "$app/Contents/Resources/gorequest-tun-mac" || \
-        die "macOS TUN helper failed codesign verification: $app/Contents/Resources/gorequest-tun-mac"
-      codesign --verify --deep --strict "$app" || \
-        die "macOS app bundle failed deep codesign verification (helper must be bundled before signing): $app"
-    fi
-
     dmg="$out_dir/gorequest-$version-$arch.dmg"
     require_regular_file "$dmg" "macOS DMG"
+    gr55_verify_app "$app" "$arch" "$version" "$dmg"
+    gr55_verify_dmg "$dmg" "$arch" "$version" "$app"
     printf 'verified release darwin/%s manifest (%s)\n' "$arch" "$out_dir"
   else
     verify_pe_file "$out_dir/GoRequest.exe" "$arch" 0 "Windows main executable"
@@ -412,16 +401,9 @@ verify_macos_dev_app() {
   arch=$2
   [ ! -L "$app" ] || die "macOS dev app bundle must not be a symlink: $app"
   [ -d "$app" ] || die "missing macOS dev app bundle: $app"
-  require_regular_file "$app/Contents/Info.plist" "dev Info.plist"
-  require_regular_file "$app/Contents/Resources/gorequest.icns" "dev gorequest.icns"
-  verify_macho_64 "$app/Contents/MacOS/gorequest-desktop" "$arch" "dev macOS executable"
-  verify_macho_64 "$app/Contents/Resources/gorequest-tun-mac" "$arch" "dev macOS TUN helper"
-
-  if [ "$(uname -s)" = "Darwin" ]; then
-    plutil -lint "$app/Contents/Info.plist" >/dev/null || die "invalid Info.plist: $app/Contents/Info.plist"
-    codesign --verify --strict "$app/Contents/Resources/gorequest-tun-mac" || \
-      die "dev macOS TUN helper failed codesign verification: $app/Contents/Resources/gorequest-tun-mac"
-  fi
+  . "$ROOT/scripts/gr55-verify-macos.sh"
+  app=$(CDPATH= cd -- "$app" && pwd -P)
+  gr55_verify_app "$app" "$arch" "" ""
   printf 'verified macos-dev-app darwin/%s manifest (%s)\n' "$arch" "$app"
 }
 
