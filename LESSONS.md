@@ -101,10 +101,16 @@
 - Seen 1× (2026-11-10).
 
 **测试和文档核对断言必须对照实际输出规则，不能凭“应该长这样”的直觉写期望值。**
-- F04（`cc/F04-sdk`，共同基线 `08eb3d66`）`model_test.go` 的 `TestCJKModelAndFieldNames` 对可选字段断言 `"类型 string"`，而 Go 后端对非必填字段渲染为 `Optional[string]`；测试首次运行即失败，需回头核对 `goPropertyType` 才定位，浪费一轮验证。详见 `docs/task-results/F04.md`。 2026-11-11 临时核对 Flova 故事板时用“请求在上”字面子串匹配实际的“请求编辑在上”，造成断言误报；这是核对脚本错误，不能据此判定故事板布局错误。
-- 修复 commit：`0859b95`（F04 本卡提交，修正与报告同次提交）。 2026-11-11 临时核对脚本按语义容纳等价描述，无独立修复 commit。
-- Done right: 写断言前先读后端映射函数（本例 `goPropertyType`/`tsType`），按必填/可空/可选三种组合各取一个真实样例；断言可执行的最小片段（`名称 string`、`类型 Optional[string]`、`fields["类型"]`）而不是整段文本。 自然语言文档核对必要事实和语义，避免无关措辞差异触发失败。
-- Seen 2× (2026-11-10, 2026-11-11).
+- F04（`cc/F04-sdk`，共同基线 `08eb3d66`）`model_test.go` 的 `TestCJKModelAndFieldNames` 对可选字段断言 `"类型 string"`，而 Go 后端对非必填字段渲染为 `Optional[string]`；测试首次运行即失败，需回头核对 `goPropertyType` 才定位，浪费一轮验证。详见 `docs/task-results/F04.md`。 2026-11-11 临时核对 Flova 故事板时用“请求在上”字面子串匹配实际的“请求编辑在上”，造成断言误报；这是核对脚本错误，不能据此判定故事板布局错误。 2026-12-13 GR59-P 的两个测试夹具同样凭直觉拼装：以太网帧把 ethertype 放到 16 字节偏移、读取合成包时把后续包算进首包长度，`TestPCAPMagicAndLinkTypes` 与 `TestPCAPWriteProxyPayloadSynthesis` 当场失败。
+- 修复 commit：`0859b95`（F04 本卡提交，修正与报告同次提交）。 2026-11-11 临时核对脚本按语义容纳等价描述，无独立修复 commit。 GR59-P 夹具修正随 `8f007da` 提交，未单独拆分修复 commit。
+- Done right: 写断言前先读后端映射函数（本例 `goPropertyType`/`tsType`），按必填/可空/可选三种组合各取一个真实样例；断言可执行的最小片段（`名称 string`、`类型 Optional[string]`、`fields["类型"]`）而不是整段文本。 自然语言文档核对必要事实和语义，避免无关措辞差异触发失败。 构造二进制夹具时按实际协议字段偏移逐字节核对，并从包头记录的 incl_len 切出单包，不假设后续字节属于同一包。
+- Seen 3× (2026-11-10, 2026-11-11, 2026-12-13).
+
+**判断记录是否已是某协议包时，不能只看版本半字节，必须校验首部长度、总长与受支持的上层协议。**
+- GR59-P 首版 `pcapEncodePacket` 以 `len >= 20 && Raw[0]>>4 == 4` 判定 IPv4；明文 HTTP 响应以 `H`（0x48）开头且长度满足条件，被原样写成 LINKTYPE_RAW，追加的响应包在重开时无法解析而丢失。本卡自测 `TestPCAPWriteProxyPayloadSynthesis` 在提交前暴露，未进入已交付版本。
+- 修复 commit：`8f007da`（`pcapLooksLikeIPv4` 同时校验 IHL、IPv4 总长与 TCP/UDP 协议，写后重开两种载荷路径均验证）。
+- Done right: 对“原始字节已是某协议包”的判定同时检查版本、首部长度、总长和本软件实际支持的上层协议；用参与方真实载荷（以 `GET `、`HTTP/1.` 开头的明文）做写入→重开往返，而不是只构造规整 IP 包。
+- Seen 1× (2026-12-13).
 
 **本机 PATH 上的工具链版本不满足生成物要求时，测试必须明确 skip 并说明“未执行”，不能报失败也不能报通过。**
 - F04 中 `TestTypeScriptTypecheckIfAvailable` 直接调用 PATH 上的 `tsc`，本机为 TypeScript 2.9.2，无法解析生成物的 `.ts` import specifier 与 `rewriteRelativeImportExtensions`；表现为编译错误，容易被误读为生成器缺陷。
