@@ -647,6 +647,14 @@ func (a *App) gr59RenderHTTPExchange(c *ui.Context, p uikit.Palette, m *gr53Capt
 				FontSize(11).TextColor(p.Warning)
 		}
 	}
+	// Keep the handoff action outside the scrolling exchange: a full exchange
+	// overflows the 210-DIP viewport and a button at the end scrolls out of
+	// reach, so the click never reaches it.
+	ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+		if uikit.ActionCursor(ui.Button(c, m.InspectOpenInRequests).Disabled(a.ps == nil || a.ps.project == nil)).Clicked() {
+			a.GR59CaptureOpenInRequests()
+		}
+	})
 	ui.Scroll(c).MaxHeight(210).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			section(m.InspectHTTPTitle)
@@ -669,11 +677,6 @@ func (a *App) gr59RenderHTTPExchange(c *ui.Context, p uikit.Palette, m *gr53Capt
 			headers(ex.ResponseHeaders)
 			section(m.InspectResponseBody)
 			body(ex.ResponseBody, ex.ResponseTruncated)
-			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-				if uikit.ActionCursor(ui.Button(c, m.InspectOpenInRequests).Disabled(a.ps == nil || a.ps.project == nil)).Clicked() {
-					a.GR59CaptureOpenInRequests()
-				}
-			})
 		})
 	})
 }

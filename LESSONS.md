@@ -525,3 +525,9 @@
 - 修复 commit：本轮返修提交（哈希见 result.txt）。
 - Done right: 草稿持有仅存在于内存的 `*core.RequestEntry`（`Request` 带 SchemaVersion、Protocol、Name、唯一 ID 与 HTTP 定义；RelPath 位于 collections/ 下并用 `Store.Exists` 避开已有文件；`BaselineDigest` 与 `Tab.Baseline` 保持空串），用 `fillTabFromRequest` 填充 Tab 字段，不调用 `NewRequest`/`SaveRequest*`、不加入 `project.Requests`；回归断言 Entry 非 nil、ID 不在 project.Requests、`Store.Exists(RelPath)` 为 false 且 `requestFromTab` 无错误。
 - Seen 1× (2026-12-13).
+
+**滚动容器内的主要操作按钮必须固定在可见区域，集成交付必须实际运行新增 UI 用例。**
+- `7ebcb8e`（GR59-U 首轮）把「在请求页打开」按钮放在 `MaxHeight(210)` 的 HTTP 交换 Scroll 内容末尾；完整交换渲染后按钮落到可视区之外，`ui.Tester.Click` 按文本找到元素但点击不触发回调。合并后首次运行 `TestGR59CaptureInspectFlowPacketsAndHex` 实测草稿标签数仍为 0、路由仍在 `/capture`。U 交付时按构建级只编译未运行该用例，因此未被发现。
+- 修复 commit：本轮集成修复提交（哈希见 [GR59 集成报告](docs/task-results/integration-GR59-2026-12-13.md)）。
+- Done right: 主操作放在滚动区外的固定行（本例移到交换内容上方的右对齐行）；集成合入后实际运行新增 UI 用例，而不是只编译；点击断言核对副作用（草稿标签数、页面路由），不能只看 `Click` 是否报错。
+- Seen 1× (2026-12-13).
