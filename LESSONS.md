@@ -549,3 +549,9 @@
 - 修复 commit：无产品代码改动。使用绝对路径，按 720000 字节分块编码并比对 Git blob，见资源提交 `575014f`。
 - Done right: 使用绝对路径并保留读错误，按 3 的倍数分块编码。核对原件长度、blob 和树对象，发布后从实际下载 URL 读回并比对 SHA-256。
 - Seen 1× (2026-12-14).
+
+**受严格依赖范围约束时不要直接跑 `go mod tidy`，它会带入无关条目并改写既有 indirect 归属。**
+- 2026-12-14 GR60-G 接入 `github.com/oschwald/maxminddb-golang v1.12.0` 后执行 `go mod tidy`，go.sum 额外加入 testify v1.12.1、arbovm/levenshtein、dgryski/trifles、go.yaml.in/yaml/v3 等与本卡无关的条目，并把既有 `golang.org/x/image` 从 indirect 移入 direct，超出 SPEC 的“仅 maxminddb 必要项”；提交前复核 `git diff -- go.mod go.sum` 发现，未进入历史提交。
+- 修复 commit：无独立修复提交（工作区 `git checkout -- go.mod go.sum` 后手写 maxminddb require 与两条 go.sum，随本卡代码提交 `ff94e5a` 交付）。
+- Done right: 依赖白名单受限时手写必要 require/go.sum，并以 `go build -mod=readonly ./...` 验证最小 go.sum 足够；不要沿用 tidy 的全仓整理结果，暂存前复查依赖 diff 只含本卡条目。
+- Seen 1× (2026-12-14).
