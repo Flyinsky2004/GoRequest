@@ -24,10 +24,11 @@ const (
 var errStackIdle = errors.New("UDP idle")
 
 type stackUDP struct {
-	ctx     context.Context
-	cancel  context.CancelCauseFunc
-	queue   chan []byte
-	onBytes func(up, down int64)
+	ctx                    context.Context
+	cancel                 context.CancelCauseFunc
+	queue                  chan []byte
+	onBytes                func(up, down int64)
+	inspectUp, inspectDown func([]byte)
 }
 
 // Handle complete, reassembled datagrams directly. A packet-count limit
@@ -54,8 +55,10 @@ func (c *stackService) handleUDP(id stack.TransportEndpointID, pkt *stack.Packet
 			// K records ErrUDPBlocked for either proxy. No dial or fallback.
 			return true
 		}
+		f.bindTuple(stackClientAddress(id))
 		ctx, cancel := context.WithCancelCause(c.ctx)
-		u = &stackUDP{ctx: ctx, cancel: cancel, queue: make(chan []byte, 8), onBytes: f.AddBytes}
+		u = &stackUDP{ctx: ctx, cancel: cancel, queue: make(chan []byte, 8), onBytes: f.AddBytes,
+			inspectUp: f.observeUDP(DirUp), inspectDown: f.observeUDP(DirDown)}
 		c.streams[id] = u
 		c.workers.Go(func() { c.forwardUDP(id, u, f) })
 	}
@@ -111,7 +114,14 @@ func (u *stackUDP) relay(remote net.Conn, reply func([]byte) error) (up, down in
 		b := make([]byte, stackUDPMax+1)
 		for u.ctx.Err() == nil {
 			n, err := remote.Read(b)
-			if err != nil || n < 0 || n > stackUDPMax || u.ctx.Err() != nil || reply(b[:n]) != nil {
+			if err != nil || n < 0 || n > stackUDPMax || u.ctx.Err() != nil {
+				u.cancel(ErrTransfer)
+				return
+			}
+			if u.inspectDown != nil {
+				u.inspectDown(b[:n])
+			}
+			if reply(b[:n]) != nil {
 				u.cancel(ErrTransfer)
 				return
 			}
@@ -127,6 +137,9 @@ func (u *stackUDP) relay(remote net.Conn, reply func([]byte) error) (up, down in
 		case b := <-u.queue:
 			if u.ctx.Err() != nil {
 				break
+			}
+			if u.inspectUp != nil {
+				u.inspectUp(b)
 			}
 			n, writeErr := remote.Write(b)
 			if writeErr != nil || n != len(b) {

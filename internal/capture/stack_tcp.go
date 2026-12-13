@@ -17,6 +17,10 @@ func stackAddress(id stack.TransportEndpointID) string {
 	return netip.AddrPortFrom(netip.AddrFrom4(id.LocalAddress.As4()), id.LocalPort).String()
 }
 
+func stackClientAddress(id stack.TransportEndpointID) string {
+	return netip.AddrPortFrom(netip.AddrFrom4(id.RemoteAddress.As4()), id.RemotePort).String()
+}
+
 func (c *stackService) installTCP() {
 	forward := tcp.NewForwarder(c.net, 64<<10, MaxFlows, c.forwardTCP)
 	c.net.SetTransportProtocolHandler(tcp.ProtocolNumber, func(id stack.TransportEndpointID, pkt *stack.PacketBuffer) bool {
@@ -39,6 +43,7 @@ func (c *stackService) installTCP() {
 		if err != nil {
 			return false
 		}
+		f.bindTuple(stackClientAddress(id))
 		// Include lingering endpoints (e.g. TIME_WAIT) in a separate cap.
 		if len(c.net.RegisteredEndpoints())+len(c.pending) >= 2*MaxFlows {
 			f.Finish(0, 0, 0, ErrTransfer)
@@ -88,5 +93,6 @@ func (c *stackService) forwardTCP(req *tcp.ForwarderRequest) {
 		return
 	}
 	// Relay owns both ends, including CloseWrite on EOF and cancellation.
-	up, down, err = relayProgress(c.ctx, gonet.NewTCPConn(&q, ep), remote, nil, f.AddBytes)
+	up, down, err = relayObserved(c.ctx, gonet.NewTCPConn(&q, ep), remote, nil, f.AddBytes,
+		f.observeTCP(DirUp, ""), f.observeTCP(DirDown, ""))
 }

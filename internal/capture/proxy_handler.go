@@ -119,7 +119,8 @@ func (p *proxyService) handleConnect(reqCtx context.Context, w http.ResponseWrit
 	// After Hijack, EOF on the HTTP reader can cancel r.Context() even
 	// when the client only half-closed its write side. Let Relay drain the
 	// reply, while keeping shutdown tied to the owning proxy.
-	upBytes, downBytes, finishErr = relayProgress(p.ctx, client, remote, rw.Reader, f.AddBytes)
+	upBytes, downBytes, finishErr = relayObserved(p.ctx, client, remote, rw.Reader, f.AddBytes,
+		f.observeTCP(DirUp, r.RemoteAddr), f.observeTCP(DirDown, r.RemoteAddr))
 }
 
 func (p *proxyService) handleHTTP(reqCtx context.Context, w http.ResponseWriter, r *http.Request) {
@@ -220,6 +221,7 @@ func (p *proxyService) handleHTTP(reqCtx context.Context, w http.ResponseWriter,
 	}
 	proxyStripHopByHop(out.Header)
 	proxyStripHopByHop(out.Trailer)
+	f.captureRequest(out, r.RemoteAddr)
 
 	// Advertise TE: trailers only when requested by the client.
 	if proxyHeaderHasToken(r.Header, "Te", "trailers") {
@@ -236,6 +238,7 @@ func (p *proxyService) handleHTTP(reqCtx context.Context, w http.ResponseWriter,
 			count:    &upBytes,
 			expected: r.ContentLength,
 			onEOF:    armHeaderTimer,
+			onData:   f.bodyObserver(DirUp),
 		}
 		out.Body = body
 		defer body.Close()
@@ -306,6 +309,7 @@ func (p *proxyService) handleHTTP(reqCtx context.Context, w http.ResponseWriter,
 	status = resp.StatusCode
 	proxyStripHopByHop(resp.Header)
 	proxyStripHopByHop(resp.Trailer)
+	f.captureResponse(resp, r.RemoteAddr)
 
 	dstHeader := w.Header()
 	proxyCopyHeader(dstHeader, resp.Header)
@@ -329,7 +333,8 @@ func (p *proxyService) handleHTTP(reqCtx context.Context, w http.ResponseWriter,
 	w.WriteHeader(resp.StatusCode)
 
 	flushEach := proxyShouldFlushImmediately(resp)
-	n, copyErr := proxyCopyResponse(rtCtx, w, resp.Body, flushEach, p.writeDeadline)
+	src := &relayProgressReader{r: resp.Body, inspect: f.bodyObserver(DirDown)}
+	n, copyErr := proxyCopyResponse(rtCtx, w, src, flushEach, p.writeDeadline)
 	downBytes = n
 	closeBodyErr := resp.Body.Close()
 
@@ -639,6 +644,7 @@ type proxyCountReadCloser struct {
 	count     *atomic.Int64
 	expected  int64
 	onEOF     func()
+	onData    func([]byte)
 	eofOnce   sync.Once
 	closeOnce sync.Once
 	closeErr  error
@@ -649,6 +655,9 @@ func (c *proxyCountReadCloser) Read(p []byte) (int, error) {
 	var total int64
 	if n > 0 {
 		total = c.count.Add(int64(n))
+		if c.onData != nil && n <= len(p) {
+			c.onData(p[:n])
+		}
 	}
 	if c.onEOF != nil && (err == io.EOF || (c.expected > 0 && total >= c.expected)) {
 		c.eofOnce.Do(c.onEOF)
