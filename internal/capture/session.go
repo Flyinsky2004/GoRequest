@@ -116,6 +116,21 @@ type Session struct {
 func (s *Session) Config() Config        { return s.cfg }
 func (s *Session) Done() <-chan struct{} { return s.done }
 
+// Packets returns captured packets belonging to flowID in sequence order.
+// Populated when the packet capture store is wired into Session.
+func (s *Session) Packets(flowID uint64) []PacketRecord { return nil }
+
+// AllPackets returns captured packets matching filter in sequence order.
+func (s *Session) AllPackets(filter PacketFilter) []PacketRecord { return nil }
+
+// HTTPExchange returns the structured plain-HTTP request/response captured for
+// flowID, or nil when unavailable (including for encrypted HTTPS/QUIC flows).
+func (s *Session) HTTPExchange(flowID uint64) *HTTPExchange { return nil }
+
+// PacketCount reports the total number of packets currently buffered in this
+// session's bounded ring buffer.
+func (s *Session) PacketCount() int { return 0 }
+
 // Start validates synchronously. Binding, authorization and rollback happen
 // off the caller's thread. Observe Snapshot for readiness and terminal errors.
 func Start(parent context.Context, cfg Config) (*Session, error) {

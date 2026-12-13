@@ -36,11 +36,16 @@ var (
 )
 
 type Record struct {
+	ID                 uint64
 	Started            time.Time
 	Duration           time.Duration
 	Mode               Mode
 	Exit               Exit
 	Protocol           Protocol
+	AppProto           AppProto
+	Sniff              *SniffInfo
+	PacketCount        int
+	HasHTTP            bool
 	Target             string
 	UpBytes, DownBytes int64
 	StatusCode         int
@@ -95,6 +100,7 @@ func (s *Session) Snapshot() Snapshot {
 			}
 			r.UpBytes = max(0, f.upBytes.Load())
 			r.DownBytes = max(0, f.downBytes.Load())
+			r.Sniff = r.Sniff.Clone()
 			items = append(items, activeItem{id: id, rec: r})
 		}
 		slices.SortFunc(items, func(a, b activeItem) int {
@@ -107,7 +113,9 @@ func (s *Session) Snapshot() Snapshot {
 	}
 	v.Records = make([]Record, s.log.count)
 	for i := range v.Records {
-		v.Records[i] = s.log.records[(s.log.next-s.log.count+i+MaxRecords)%MaxRecords]
+		rec := s.log.records[(s.log.next-s.log.count+i+MaxRecords)%MaxRecords]
+		rec.Sniff = rec.Sniff.Clone()
+		v.Records[i] = rec
 	}
 	s.mu.Unlock()
 	v.Diagnostics = s.buildDiagnostics()
@@ -135,6 +143,14 @@ type Flow struct {
 	used       bool
 	closeConn  func()
 	once       sync.Once
+}
+
+// ID returns the unique per-session flow identifier assigned in Begin.
+func (f *Flow) ID() uint64 {
+	if f == nil {
+		return 0
+	}
+	return f.id
 }
 
 // AddBytes increments live byte counters visible in Snapshot.ActiveFlows
@@ -218,6 +234,7 @@ func (s *Session) Begin(proto Protocol, address string) (*Flow, error) {
 	s.flowsStarted++
 	s.nextFlowID++
 	id := s.nextFlowID
+	r.ID = id
 	f := &Flow{session: s, id: id, ctx: ctx, cancel: cancel, address: address, record: r, generation: s.log.generation}
 	if s.activeFlows == nil {
 		s.activeFlows = make(map[uint64]*Flow)
