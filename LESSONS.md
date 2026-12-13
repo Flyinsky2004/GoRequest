@@ -495,3 +495,9 @@
 - 修复 commit：未修复，交 GR58。现有单目标模式的覆盖限制与会话异常终止应分别验收。
 - Done right: 明确显示抓包范围和记录时机。使用多个受控目的地址和独立客户端核对覆盖范围，在失败后保留可复制的脱敏诊断，不能仅凭一条成功记录判断整机捕获或稳定性。
 - Seen 1× (2026-12-13).
+
+**无 Entry 的 request 标签页不能发送或保存，内存草稿必须携带内存 Entry 与空基线。**
+- `7ebcb8e`（GR59-U 首轮）`GR59CaptureOpenInRequests` 创建 Kind=request 但 Entry==nil 的 Tab，`requestFromTab`（`internal/desktop/tab.go:141`）与 `saveTab`（`internal/desktop/project_state.go:364`）都会直接返回 “no request”，草稿无法发送、脏标签保存也失败；`forms.go:98`、`snippet_state.go:119`、`performance.go:126`、`workspace_management.go:271` 等处还对 `tab.Entry` 无判空解引用，存在空指针风险。独立验收发现，首轮测试反而断言 Entry==nil，固化了该缺陷。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 草稿持有仅存在于内存的 `*core.RequestEntry`（`Request` 带 SchemaVersion、Protocol、Name、唯一 ID 与 HTTP 定义；RelPath 位于 collections/ 下并用 `Store.Exists` 避开已有文件；`BaselineDigest` 与 `Tab.Baseline` 保持空串），用 `fillTabFromRequest` 填充 Tab 字段，不调用 `NewRequest`/`SaveRequest*`、不加入 `project.Requests`；回归断言 Entry 非 nil、ID 不在 project.Requests、`Store.Exists(RelPath)` 为 false 且 `requestFromTab` 无错误。
+- Seen 1× (2026-12-13).

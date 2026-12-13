@@ -1,8 +1,12 @@
 package desktop
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -48,30 +52,100 @@ func (a *App) GR59CaptureOpenInRequests() {
 		title = m.InspectTitle
 	}
 	title = truncateUTF8(title, 80)
+
+	// The draft owns an in-memory RequestEntry only: it is never added to
+	// ps.project.Requests and nothing is written until the user explicitly
+	// saves the tab. An empty baseline makes SaveRequestPreserving create the
+	// file only when that save happens.
+	headers := make([]core.KV, 0, len(ex.RequestHeaders))
+	for _, h := range ex.RequestHeaders {
+		headers = append(headers, core.KV{Name: h.Name, Value: h.Value})
+	}
+	entry := &core.RequestEntry{
+		Request: &core.Request{
+			SchemaVersion: core.SupportedSchemaVersion,
+			ID:            gr59CaptureDraftID(ps),
+			Name:          title,
+			Protocol:      core.ProtocolHTTP,
+			HTTP: &core.HTTPDef{
+				Method:  ex.Method,
+				URL:     ex.URL,
+				Headers: headers,
+				Body:    gr59CaptureDraftBody(ex),
+			},
+		},
+		RelPath: gr59CaptureDraftRelPath(ps, title),
+	}
 	tab := &Tab{
 		Kind:     "request",
 		Title:    title,
 		Owner:    ps,
-		Method:   ex.Method,
-		URL:      ex.URL,
-		Dirty:    true,
+		Entry:    entry,
 		RespSize: 320,
 	}
-	kvs := make([]core.KV, 0, len(ex.RequestHeaders))
-	for _, h := range ex.RequestHeaders {
-		kvs = append(kvs, core.KV{Name: h.Name, Value: h.Value})
-	}
-	tab.HeaderRows = rowsFromKV(kvs)
-	if len(ex.RequestBody) > 0 {
-		tab.BodyText = string(ex.RequestBody)
-		tab.BodyIdx = gr59DraftBodyIndex(ex)
-	}
+	fillTabFromRequest(tab, entry, ps.project)
+	tab.Dirty = true
 	ps.tabs = append(ps.tabs, tab)
 	ps.active = len(ps.tabs) - 1
 	if a.captureSelected() {
 		a.GR53CaptureClose()
 	}
 	a.status = m.InspectOpenDraftStatus
+}
+
+// gr59CaptureDraftID returns a request id shaped capture-draft-<8 hex> that
+// is not already used by the project in memory.
+func gr59CaptureDraftID(ps *projectState) string {
+	for i := 0; i < 32; i++ {
+		var raw [4]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			break
+		}
+		id := "capture-draft-" + hex.EncodeToString(raw[:])
+		if ps == nil || ps.project == nil || ps.project.Requests[id] == nil {
+			return id
+		}
+	}
+	seed := uint32(time.Now().UnixNano())
+	for i := uint32(0); i < 1<<16; i++ {
+		id := fmt.Sprintf("capture-draft-%08x", seed+i)
+		if ps == nil || ps.project == nil || ps.project.Requests[id] == nil {
+			return id
+		}
+	}
+	return fmt.Sprintf("capture-draft-%08x", seed)
+}
+
+// gr59CaptureDraftRelPath picks an unused collections/ path so an explicit
+// later save can never overwrite an existing request file.
+func gr59CaptureDraftRelPath(ps *projectState, title string) string {
+	base := core.Slug(title)
+	rel := filepath.ToSlash(filepath.Join("collections", base+".request.yaml"))
+	if ps == nil || ps.project == nil || ps.project.Store == nil {
+		return rel
+	}
+	for i := 2; ps.project.Store.Exists(rel); i++ {
+		rel = filepath.ToSlash(filepath.Join("collections", fmt.Sprintf("%s-%d.request.yaml", base, i)))
+	}
+	return rel
+}
+
+// gr59CaptureDraftBody converts the captured request body into the body type
+// selected by gr59DraftBodyIndex, falling back to text when the captured bytes
+// are not valid for that type.
+func gr59CaptureDraftBody(ex *capture.HTTPExchange) *core.Body {
+	if ex == nil || len(ex.RequestBody) == 0 {
+		return nil
+	}
+	typ := core.BodyText
+	if idx := gr59DraftBodyIndex(ex); idx >= 0 && idx < len(bodyTypes) {
+		typ = bodyTypes[idx]
+	}
+	body, err := core.ParseBodyText(typ, string(ex.RequestBody))
+	if err != nil || body == nil {
+		body, _ = core.ParseBodyText(core.BodyText, string(ex.RequestBody))
+	}
+	return body
 }
 
 func gr59DraftBodyIndex(ex *capture.HTTPExchange) int {

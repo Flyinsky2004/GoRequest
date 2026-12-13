@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"gorequest/internal/capture"
+	"gorequest/internal/core"
 )
 
 // gr53CaptureTestWindow is a race-safe headless window for capture controller
@@ -1613,8 +1614,35 @@ func TestGR59CaptureInspectFlowPacketsAndHex(t *testing.T) {
 	if tab.Kind != "request" || tab.Method != "GET" || tab.URL != exchange.URL || !tab.Dirty {
 		t.Fatalf("draft tab = %+v", tab)
 	}
-	if tab.Entry != nil {
-		t.Fatal("draft tab must not reference a stored request entry")
+	if tab.Entry == nil || tab.Entry.Request == nil {
+		t.Fatal("draft tab must own an in-memory request entry")
+	}
+	draft := tab.Entry.Request
+	const draftIDPrefix = "capture-draft-"
+	if !strings.HasPrefix(draft.ID, draftIDPrefix) || len(draft.ID) != len(draftIDPrefix)+8 {
+		t.Fatalf("draft request id = %q", draft.ID)
+	}
+	if draft.SchemaVersion != core.SupportedSchemaVersion || draft.Protocol != core.ProtocolHTTP {
+		t.Fatalf("draft request metadata = schema %d protocol %q", draft.SchemaVersion, draft.Protocol)
+	}
+	if _, exists := ps.project.Requests[draft.ID]; exists {
+		t.Fatal("draft request id was inserted into project.Requests")
+	}
+	if len(ps.project.Requests) != beforeReqs {
+		t.Fatal("Open in Requests modified the project's requests")
+	}
+	wantPrefix := "collections/"
+	if !strings.HasPrefix(tab.Entry.RelPath, wantPrefix) || !strings.HasSuffix(tab.Entry.RelPath, ".request.yaml") {
+		t.Fatalf("draft rel path = %q", tab.Entry.RelPath)
+	}
+	if tab.Entry.BaselineDigest != "" || tab.Baseline != "" {
+		t.Fatalf("draft baselines must stay empty: entry=%q tab=%q", tab.Entry.BaselineDigest, tab.Baseline)
+	}
+	if ps.project.Store != nil && ps.project.Store.Exists(tab.Entry.RelPath) {
+		t.Fatalf("draft wrote %q to disk before an explicit save", tab.Entry.RelPath)
+	}
+	if _, err := requestFromTab(tab); err != nil {
+		t.Fatalf("draft tab cannot be sent/saved: %v", err)
 	}
 	foundHeader := false
 	for _, row := range tab.HeaderRows {
@@ -1624,9 +1652,6 @@ func TestGR59CaptureInspectFlowPacketsAndHex(t *testing.T) {
 	}
 	if !foundHeader {
 		t.Fatal("draft tab lost the captured request headers")
-	}
-	if len(ps.project.Requests) != beforeReqs {
-		t.Fatal("Open in Requests modified the project's requests")
 	}
 }
 
