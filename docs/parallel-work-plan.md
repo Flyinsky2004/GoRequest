@@ -38,6 +38,7 @@
 
 ## 3. Worktree 分组与完成清单
 
+- [ ] **GR60 Windows 导入、TUN 与抓包体验。** 见 §60，按平台分别验收。
 - [ ] **GR55 主界面与 Helper。** 请求和抓包切换、安装与授权状态、受信服务与发行包，见 §55。
 - [ ] **GR53 抓包与出口。** 本地代理与 TUN，直连或指定上游；实际平台验证分开记录。macOS 部分结果见 [GR54](task-results/gr54/README.md)。
 
@@ -133,6 +134,10 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
+| GR60-C | Claude Code | `../.worktrees/gr60-c` / `claude/gr60-c` | 待集成 | `2c4b41c`、`8b44a3a`、`7593317` | Chrome CMD cURL，见 §60 |
+| GR60-W | Claude Code | `../.worktrees/gr60-w` / `claude/gr60-w` | 待集成 | `4b1c8c0`、`0d3c5e6` | Windows TUN，见 §60 |
+| GR60-G | Claude Code | `../.worktrees/gr60-g` / `claude/gr60-g` | 待集成 | `05858a2`、`ff94e5a`、`e2c08ea` | 离线国家库和资源，见 §60 |
+| GR60-U | Claude Code | `../.worktrees/gr60-u` / `claude/gr60-u` | 待集成 | `b4dd41d`、`c8cb5fe`、`8581c9f` | 工作区、历史、复制、详情与归属接入，依赖 G，见 §60 |
 | GR58 | agy（主会话编排） | 主工作区 / `main` | 代码与文档已集成，实机待验 | `ff35dad`、`ba9b2c6`、`f8fc063`、`a6e2420`、`a8566e6` | 见 §58；单测、竞态、四目标构建与 `doccheck` 通过；未替换已装 App 或实机验证 |
 | GR58-U | Claude Code | `../.worktrees/gr58-u` / `claude/gr58-u` | 已合并并清理 | `f8fc063`、`a6e2420` / `a6e2420` | Herdr `t1nd` 已关闭；合并前 YOLO 构建级通过，合入后 `desktop` 竞态定向测试通过 |
 | GR58-D | Claude Code | `../.worktrees/gr58-d` / `claude/gr58-d` | 已合并并清理 | `1949305` / `a8566e6` | Herdr `t1nf` 已关闭；合并前 YOLO 构建级通过，合入后 `doccheck` 通过 |
@@ -1775,3 +1780,24 @@ agy 在限额停摆前已合入 S/P/H/F（`e2157f4`、`3e7fd24`、`b860105`、`4
 ### 59.3 清理
 
 各 agent 的 `result.txt` 已保存为 `docs/task-results/gr59/GR59-{S,P,H,F,D,U}.txt`；六个 worktree 删除未跟踪 `SPEC.md`/`result.txt` 后以不带 `--force` 的 `git worktree remove` 移除，六个已合并分支以 `git branch -d` 删除；关闭本轮专用 Herdr space `sp5ff33cca3d45e71c659b657df5f1bdf2`（终端 `t1nk`、`t1nm`、`t1nn`、`t1np`、`t1nq`、`t1nr`，返回 `ok:true`），保留编排会话 agy `t1nc`（因额度上限停摆）与用户会话。当前仅剩主 worktree 与 `main`；未 push。
+
+## 60. GR60 Windows 导入、TUN 与抓包体验（2026-12-14）
+
+共同基线 `c8f9295`。Herdr 专用空间 `sp068383c241a1d8c8e0b870cbf4b0834d`。四个同级注册工作树各使用根目录 SPEC.md 与 result.txt。Claude Code 2.1.346 沿用 §53 落盘校准，原生 worktree 在仓库内，改用 git worktree add。未显式启用 Bash 沙箱及 autoAllowBashIfSandboxed。用户指定默认模型、跳过权限请求、构建级。登录 shell 已核对工具、Go 1.27.4、构建、vet、测试仅编译（true 替代执行）、Windows amd64 和 arm64 构建。测试未跑，保留实机与集成项。
+
+C 独占 core 的 cURL 词法，W 负责 Windows 后端、授权与说明，G 独占资源、ipgeo 和模块依赖，U 负责桌面层与偏好。G 的资源首提交单独发布，U 以 G 验收提交为依赖。主会话维护本账本，各路仅在自己工作树记录教训。合并、清理待验收后确认。
+
+### 60.1 分支验收
+
+本次构建级门槛为改动 Go 文件 `gofmt -l` 无输出、`git diff --check`、`go build -p 2 ./...`、`go vet -p 2 ./...`、`go test -p 2 -exec=/usr/bin/true -run '^$' ./...` 和 `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...`、同命令 arm64。测试二进制由 true 替代执行，含 doccheck 在内的测试未跑。单独核对差异范围、调用方、敏感值与依赖。
+
+- G（Herdr `t1nw`）在 `e2c08ea` 通过以上门槛。依赖只增加 maxminddb-golang v1.12.0。原件和压缩版经 gzip 完整性及 SHA-256 核对。通过 GitHub 连接器发布[独立资源提交](https://github.com/Flyinsky2004/GoRequest/commit/575014f9515828311c358f7b8eab504ec263c81d)，树对象与本地 `05858a2` 相同，新增内容限于 resource 三文件。公开分支 `dbip-2026-11` 的两个 raw 下载地址读回哈希均与原件一致。该分支为应用依赖，清理时保留。库内查找与应用下载安装未实跑。
+- C（Herdr `t1nx`）首版混合引号遗漏命令替换检查，返修 `8b44a3a` 同步处理未引用分号、非续行换行和引用内查询分隔符。`7593317` 通过以上门槛。用户示例以脱敏版本写入回归源码，未实跑粘贴和导入。
+- W（Herdr `t1ny`）在 `0d3c5e6` 通过以上门槛。Windows 两架构另通过 capture、winpair 与构建工具的 vet 及 capture 测试包编译，发行 YAML 解析、清单脚本 bash -n 通过。首版清理失败未向调用者返回错误，返修增加受保护 DACL、路径核实及清理错误传播。保留官方 DLL、双签或同批配对校验与 UAC。未打包，Windows 授权、收发与路由回收待实测。普通未配对的无签名源码构建仍只能使用代理。
+- U（Herdr `t1nz`）以 G 的 `e2c08ea` 为直接基线，返修时扩充范围到桌面入口的退出等待及品牌布局测试。修正历史并发写入、退出等待、复制遗漏、IP 库加载竞争及标题栏点击区。复核时发现切回代理未取消 Helper 请求，主会话在 `8581c9f` 补齐取消、回归源码和说明。通过以上门槛及 darwin/amd64 交叉构建。自动保存默认关闭，详情默认下栏，用户选择保存在本地。未实跑界面、剪贴板、历史读写或系统对话框。
+
+### 60.2 组合构建与待处理项
+
+以包含 G 的 U 提交 `8581c9f` 为底，用 Go overlay 叠加 C、W 的 14 个 Go 文件。macOS 本机构建、vet、测试包编译及 Windows amd64 和 arm64 交叉构建均成功（`COMBINED_BUILD_OK 14`）。构建级通过，测试未跑。组合构建未改动分支历史，也未生成 Windows 配对发行包。
+
+等待用户分别确认合入 main 和清理。保留 §6 四个 GR60 分支及其工作树、SPEC.md、result.txt 和专用空间的协调终端 `t1nv`、四个任务终端。集成时 G 先于 U，U 仅重放 `e2c08ea` 之后的提交。GitHub 的 `dbip-2026-11` 分支持续提供下载，不在清理范围内。
