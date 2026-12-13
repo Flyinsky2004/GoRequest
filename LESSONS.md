@@ -101,10 +101,10 @@
 - Seen 1× (2026-11-10).
 
 **测试和文档核对断言必须对照实际输出规则，不能凭“应该长这样”的直觉写期望值。**
-- F04（`cc/F04-sdk`，共同基线 `08eb3d66`）`model_test.go` 的 `TestCJKModelAndFieldNames` 对可选字段断言 `"类型 string"`，而 Go 后端对非必填字段渲染为 `Optional[string]`；测试首次运行即失败，需回头核对 `goPropertyType` 才定位，浪费一轮验证。详见 `docs/task-results/F04.md`。 2026-11-11 临时核对 Flova 故事板时用“请求在上”字面子串匹配实际的“请求编辑在上”，造成断言误报；这是核对脚本错误，不能据此判定故事板布局错误。 2026-12-13 GR59-P 的两个测试夹具同样凭直觉拼装：以太网帧把 ethertype 放到 16 字节偏移、读取合成包时把后续包算进首包长度，`TestPCAPMagicAndLinkTypes` 与 `TestPCAPWriteProxyPayloadSynthesis` 当场失败。
-- 修复 commit：`0859b95`（F04 本卡提交，修正与报告同次提交）。 2026-11-11 临时核对脚本按语义容纳等价描述，无独立修复 commit。 GR59-P 夹具修正随 `8f007da` 提交，未单独拆分修复 commit。
+- F04（`cc/F04-sdk`，共同基线 `08eb3d66`）`model_test.go` 的 `TestCJKModelAndFieldNames` 对可选字段断言 `"类型 string"`，而 Go 后端对非必填字段渲染为 `Optional[string]`；测试首次运行即失败，需回头核对 `goPropertyType` 才定位，浪费一轮验证。详见 `docs/task-results/F04.md`。 2026-11-11 临时核对 Flova 故事板时用“请求在上”字面子串匹配实际的“请求编辑在上”，造成断言误报；这是核对脚本错误，不能据此判定故事板布局错误。 2026-12-13 GR59-P 的两个测试夹具同样凭直觉拼装：以太网帧把 ethertype 放到 16 字节偏移、读取合成包时把后续包算进首包长度，`TestPCAPMagicAndLinkTypes` 与 `TestPCAPWriteProxyPayloadSynthesis` 当场失败。 2026-12-13 GR59-F 自写 `packet_view_test.go` 初稿把非 IPv4 回退路径的载荷长度按 0 断言（实际应为整个 Raw）、UTF-8 截断少算 1 字节、深拷贝断言拿被修改后的副本与原文比较；TCP data offset 越界用例还因 helper 按 offset 分配头部而从未走到夹紧分支，首次运行 `go test -run TestGR59` 才暴露。
+- 修复 commit：`0859b95`（F04 本卡提交，修正与报告同次提交）。 2026-11-11 临时核对脚本按语义容纳等价描述，无独立修复 commit。 GR59-P 夹具修正随 `8f007da` 提交，未单独拆分修复 commit。 2026-12-13 GR59-F 在工作区逐条重算期望值并把越界夹具改为固定 20 字节 TCP 头后覆写 data offset，无独立提交，哈希见 result.txt。
 - Done right: 写断言前先读后端映射函数（本例 `goPropertyType`/`tsType`），按必填/可空/可选三种组合各取一个真实样例；断言可执行的最小片段（`名称 string`、`类型 Optional[string]`、`fields["类型"]`）而不是整段文本。 自然语言文档核对必要事实和语义，避免无关措辞差异触发失败。 构造二进制夹具时按实际协议字段偏移逐字节核对，并从包头记录的 incl_len 切出单包，不假设后续字节属于同一包。
-- Seen 3× (2026-11-10, 2026-11-11, 2026-12-13).
+- Seen 4× (2026-11-10, 2026-11-11, 2026-12-13, 2026-12-13).
 
 **判断记录是否已是某协议包时，不能只看版本半字节，必须校验首部长度、总长与受支持的上层协议。**
 - GR59-P 首版 `pcapEncodePacket` 以 `len >= 20 && Raw[0]>>4 == 4` 判定 IPv4；明文 HTTP 响应以 `H`（0x48）开头且长度满足条件，被原样写成 LINKTYPE_RAW，追加的响应包在重开时无法解析而丢失。本卡自测 `TestPCAPWriteProxyPayloadSynthesis` 在提交前暴露，未进入已交付版本。
@@ -512,4 +512,10 @@
 - 2026-12-13 GR59-S 恢复工作时直接调用重启前缓存的只读查询函数，`eval(...) is not a function` 导致首次工作区核对未执行。恢复后该绑定不可用，具体清理机制待查。
 - 修复 commit：无产品代码改动。重新定义查询函数后用 `git status -sb`、`git log -1 --oneline` 和文件行数核对磁盘状态。
 - Done right: 恢复时先用原始命令读取工作区状态，确认临时函数可用后再复用；按磁盘实际状态续做，不重复写文件。
+- Seen 1× (2026-12-13).
+
+**按版本半字节识别 IPv4 前，必须结合记录协议来源和明文 ASCII 载荷排除误判。**
+- GR59-F 首轮 `8291908` 的 `parsePacketView` 只凭 `len(raw) >= 20 && raw[0]>>4 == 4` 与 IHL 范围判断 IPv4；代理模式产出的明文 HTTP 记录（`L4Proto=TCP`、`PayloadOffset=0`）以 `GET ...`（'G'=0x47，IHL 28）或 `HTTP/1.1 ...`（'H'=0x48，IHL 32）开头，长度足够时被误判为 IPv4，导致 `HasIPv4=true`、`PayloadLen=0`、`PayloadText` 为空、`Sniff=nil`，代理 HTTP 包检查失效。独立验收在提交后指出。
+- 修复 commit：本轮返工提交（哈希见 result.txt）。
+- Done right: 识别 IPv4 前先看 `pkt.L4Proto`：HTTP/CONNECT 直接排除；TCP/UDP 要求 `raw[9]` 分别为 6/17；空提示只接受 1/6/17 控制字节协议；另要求 IP TotalLen ≥ IHL。用 ≥40 字节的 GET/HTTP 响应样例在 `L4Proto=TCP` 与空值下回归 `HasIPv4=false`、`PayloadLen==len(raw)`、`PayloadText==string(raw)`。
 - Seen 1× (2026-12-13).
