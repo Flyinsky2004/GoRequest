@@ -15,6 +15,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"gorequest/internal/winpair"
 )
 
 const (
@@ -91,53 +93,136 @@ func winImage(f io.ReaderAt, machine uint16, dll bool) bool {
 }
 
 func winVerifyBundle(self string) (*winBundle, error) {
+	b, _, err := winVerifyBundleDetail(self)
+	return b, err
+}
+
+// winVerifyBundleDetail is winVerifyBundle with a fixed, non-sensitive
+// subcode naming the first failing component, for redacted diagnostics.
+// Callers keep the original error semantics.
+func winVerifyBundleDetail(self string) (*winBundle, string, error) {
+	fail := func(detail string) (*winBundle, string, error) { return nil, detail, ErrComponent }
 	machine, hash := winRelease(runtime.GOARCH)
 	var process, native uint16
 	if machine == 0 || windows.IsWow64Process2(windows.CurrentProcess(), &process, &native) != nil || native != machine || process != 0 {
-		return nil, ErrComponent
+		return fail("arch")
 	}
 	path, err := os.Executable()
 	if err != nil || !filepath.IsAbs(path) || filepath.Clean(path) != path || len(filepath.VolumeName(path)) != 2 ||
 		strings.Contains(path[2:], ":") || !strings.EqualFold(filepath.Base(path), self) ||
 		windows.GetDriveType(windows.StringToUTF16Ptr(path[:3])) != windows.DRIVE_FIXED {
-		return nil, ErrComponent
+		return fail("path")
 	}
 	b := &winBundle{dir: filepath.Dir(path)}
-	ok := false
+	verified := false
 	defer func() {
-		if !ok {
+		if !verified {
 			b.close()
 		}
 	}()
 	for i := 3; i < len(path); i++ {
 		if path[i] == '\\' {
 			if _, err := b.lock(path[:i], true); err != nil {
-				return nil, err
+				return fail("lock")
 			}
 		}
 	}
-	var publisher [32]byte
-	for _, name := range []string{winDesktop, winHelper, winDLL} {
+	names := []string{winDesktop, winHelper, winDLL}
+	locked := make([]*os.File, len(names))
+	var signers [2][32]byte
+	var authed [2]bool
+	for i, name := range names {
 		f, err := b.lock(filepath.Join(b.dir, name), false)
-		if err != nil || !winImage(f, machine, name == winDLL) {
-			return nil, ErrComponent
+		if err != nil {
+			return fail("lock")
+		}
+		locked[i] = f
+		if !winImage(f, machine, name == winDLL) {
+			return fail("image")
 		}
 		if name == winDLL {
+			// The official Wintun DLL needs both its pinned digest and a
+			// valid Authenticode signature in every mode. The paired path
+			// never relaxes this check.
 			h := sha256.New()
 			if n, err := io.Copy(h, io.LimitReader(f, 8<<20)); err != nil || n == 8<<20 || hex.EncodeToString(h.Sum(nil)) != hash {
-				return nil, ErrComponent
+				return fail("dll_hash")
+			}
+			if _, err := winSigner(f); err != nil {
+				return fail("dll_auth")
+			}
+			continue
+		}
+		st, err := f.Stat()
+		if err != nil {
+			return fail("image")
+		}
+		cert, err := winpair.HasAuthenticode(f, st.Size())
+		if err != nil {
+			return fail("exe_pe")
+		}
+		if !cert {
+			continue
+		}
+		// A present Authenticode table must verify. An invalid or partial
+		// trust result never falls back to the paired path.
+		signer, err := winSigner(f)
+		if err != nil {
+			return fail("exe_auth")
+		}
+		authed[i] = true
+		signers[i] = signer
+	}
+	plan, detail := winPlanTrust(winPairKey() != nil, authed[0], authed[1], signers[0], signers[1])
+	if detail != "" {
+		return fail(detail)
+	}
+	if plan.pairing {
+		arch, ok := winPairArch()
+		if !ok {
+			return fail("arch")
+		}
+		for i, name := range names[:2] {
+			role, ok := winPairRole(name)
+			if !ok {
+				return fail("pair_role")
+			}
+			st, err := locked[i].Stat()
+			if err != nil {
+				return fail("pair_stat")
+			}
+			if err := winpair.Verify(locked[i], st.Size(), winPairKey(), role, arch); err != nil {
+				return fail("pair")
 			}
 		}
-		signer, err := winSigner(f)
-		if err != nil || (name == winHelper && publisher != signer) {
-			return nil, ErrComponent
-		}
-		if name == winDesktop {
-			publisher = signer
-		}
 	}
-	ok = true
-	return b, nil
+	verified = true
+	return b, "", nil
+}
+
+// winTrustPlan records which acceptance path a bundle uses.
+type winTrustPlan struct {
+	formal  bool
+	pairing bool
+}
+
+// winPlanTrust decides between the formal dual-signed path and the GR60
+// paired path. Mixed signing, mismatched leaves and unsigned packages
+// without an embedded key all fail closed.
+func winPlanTrust(keyPresent, desktopAuthed, helperAuthed bool, desktopSigner, helperSigner [32]byte) (winTrustPlan, string) {
+	if desktopAuthed != helperAuthed {
+		return winTrustPlan{}, "mixed"
+	}
+	if desktopAuthed {
+		if desktopSigner != helperSigner {
+			return winTrustPlan{}, "signers"
+		}
+		return winTrustPlan{formal: true}, ""
+	}
+	if !keyPresent {
+		return winTrustPlan{}, "unsigned"
+	}
+	return winTrustPlan{pairing: true}, ""
 }
 
 var (

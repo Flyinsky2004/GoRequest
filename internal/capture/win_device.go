@@ -105,9 +105,13 @@ func openWinDevice(ctx context.Context, cfg Config) (Device, error) {
 		sink.recordOpenDetail("win_open_already_elevated")
 		return nil, ErrPermission
 	}
-	b, err := winVerifyBundle(winDesktop)
+	b, detail, err := winVerifyBundleDetail(winDesktop)
 	if err != nil {
-		sink.recordOpenDetail("win_open_bundle")
+		code := "win_open_bundle"
+		if detail != "" {
+			code += "_" + detail
+		}
+		sink.recordOpenDetail(code)
 		return nil, err
 	}
 	allPublic := cfg.EffectiveScope() == ScopeAllPublicIPv4

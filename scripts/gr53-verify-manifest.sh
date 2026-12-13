@@ -4,7 +4,10 @@
 # Checks expected files, non-empty sizes, executable permissions (macOS),
 # Mach-O 64-bit / PE32+ target architectures, Wintun Authenticode signature
 # presence, macOS bundle signing (when run on Darwin), and Windows portable
-# archive contents. Fails closed if any expected artifact is missing or invalid.
+# archive contents. Portable entries must be byte-identical to the release
+# output, so a paired Windows signature (GR60) is verified through the same
+# bytes rather than a re-signed copy. Fails closed if any expected artifact
+# is missing or invalid.
 #
 # Usage:
 #   sh scripts/gr53-verify-manifest.sh staged --platform <darwin|windows> --arch <arm64|amd64> [--dir <dir>]
@@ -332,6 +335,7 @@ verify_staged() {
 verify_windows_portable_zip() {
   zip_path=$1
   arch=$2
+  out_dir=$3
   require_regular_file "$zip_path" "Windows portable zip"
 
   entries=$(list_zip_entries "$zip_path")
@@ -346,6 +350,14 @@ verify_windows_portable_zip() {
   TMP_DIR=$(make_temp_dir)
   for req in GoRequest.exe LICENSE gorequest-tun-win.exe wintun.dll "$WINTUN_LICENSE_NAME"; do
     extract_zip_entry "$zip_path" "$req" "$TMP_DIR/$req"
+  done
+
+  # The portable archive must reuse the exact release bytes: paired Windows
+  # signatures live at the end of the two executables, and any re-packaging
+  # step that rewrites them would silently drop the signature.
+  for req in GoRequest.exe LICENSE gorequest-tun-win.exe wintun.dll "$WINTUN_LICENSE_NAME"; do
+    cmp -s "$TMP_DIR/$req" "$out_dir/$req" || \
+      die "portable entry $req differs from the release output $out_dir/$req"
   done
 
   verify_pe_file "$TMP_DIR/GoRequest.exe" "$arch" 0 "portable GoRequest.exe"
@@ -390,7 +402,7 @@ verify_release_target() {
     verify_pe_file "$installer" "any" 0 "Windows NSIS installer"
 
     if [ -n "$portable_zip" ]; then
-      verify_windows_portable_zip "$portable_zip" "$arch"
+      verify_windows_portable_zip "$portable_zip" "$arch" "$out_dir"
     fi
     printf 'verified release windows/%s manifest (%s)\n' "$arch" "$out_dir"
   fi

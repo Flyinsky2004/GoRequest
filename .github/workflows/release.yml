@@ -12,6 +12,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - cmd/gorequest-winpair/**
+      - internal/winpair/**
+      - internal/capture/win_*.go
       - scripts/gr53-*.sh
       - scripts/gr55-*.sh
       - scripts/local.gorequest.desktop.tun-mac.plist
@@ -88,20 +91,27 @@ jobs:
           go install "github.com/egoist/mygo/cmd/mygo@$mygo_version"
 
       - name: Stage capture components
+        if: matrix.platform == 'darwin'
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          if [ "$TARGET_PLATFORM" = "windows" ]; then
-            set -o igncr 2>/dev/null && export SHELLOPTS || true
-          fi
           bash scripts/gr53-stage-capture.sh stage --platform "$TARGET_PLATFORM" --arch "$TARGET_ARCH"
 
-      - name: Build and package the Windows application
+      # Windows builds have no commercial Authenticode certificate. A
+      # one-time Ed25519 pair is generated per run: the public half is
+      # compiled into both executables, the two final EXEs are pair-signed
+      # before NSIS bundles them, and both signatures are verified after
+      # packaging. The helper, installer and uninstaller calls of the
+      # temporary windows.signCommand are distinguished by role.
+      - name: Build and package the Windows application with paired signatures
         if: matrix.platform == 'windows'
         env:
-          TARGET_PLATFORM: ${{ matrix.platform }}/${{ matrix.arch }}
-        run: mygo build -platform "$TARGET_PLATFORM" -skip-notarize
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          tool="$RUNNER_TEMP/gorequest-winpair.exe"
+          go build -trimpath -o "$(cygpath -w "$tool")" ./cmd/gorequest-winpair
+          "$tool" orchestrate --platform windows --arch "$TARGET_ARCH"
 
       - name: Build, sign and verify the macOS app and final disk image
         if: matrix.platform == 'darwin'

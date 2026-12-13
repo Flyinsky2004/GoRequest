@@ -1,7 +1,7 @@
 # 抓包帮助（草案） / Capture Help (Draft)
 
-> 状态：设计目标与使用说明草案，基础抓包契约依据 `ba9b2c6` 核对，GR59 的协议嗅探、逐包检查、PCAP 导出/打开与本地抓包历史依据 `1691669` 已冻结的契约补充，仍属待验收文档。macOS 13+ 的 Helper 安装与系统批准流程尚未实机验证。TUN「全部公网 IPv4」范围、活动流实时展示、「复制诊断信息」与 GR59 新增能力均未实测，验收状态见[抓包跨平台验收矩阵](gr53-acceptance.md)，不表示已实测或已通过验收。
-> Status: draft design intent and usage notes; the base capture contracts were checked against `ba9b2c6`, and the GR59 protocol sniffing, packet inspection, PCAP export/open, and local capture history additions follow the contracts frozen at `1691669`; still pending acceptance. The macOS 13+ helper install and approval flow has not been verified on device. The All Public IPv4 TUN scope, live active-flow display, Copy Diagnostics, and the GR59 additions have not been measured; their acceptance status is tracked in the [capture acceptance matrix](gr53-acceptance.md) and does not imply they were measured or accepted.
+> 状态：设计目标与使用说明草案，基础抓包契约依据 `ba9b2c6` 核对，GR59 的协议嗅探、逐包检查、PCAP 导出/打开与本地抓包历史依据 `1691669` 已冻结的契约补充，仍属待验收文档。macOS 13+ 的 Helper 安装与系统批准流程尚未实机验证。TUN「全部公网 IPv4」范围、活动流实时展示、「复制诊断信息」与 GR59 新增能力均未实测；GR60 的 Windows 配对签名包（无商业证书时经显式 UAC 授权启动 TUN）也未实测，验收状态见[抓包跨平台验收矩阵](gr53-acceptance.md)，不表示已实测或已通过验收。
+> Status: draft design intent and usage notes; the base capture contracts were checked against `ba9b2c6`, and the GR59 protocol sniffing, packet inspection, PCAP export/open, and local capture history additions follow the contracts frozen at `1691669`; still pending acceptance. The macOS 13+ helper install and approval flow has not been verified on device. The All Public IPv4 TUN scope, live active-flow display, Copy Diagnostics, and the GR59 additions have not been measured; the GR60 paired Windows build (explicit UAC consent to start TUN without a commercial certificate) has not been measured either, and their acceptance status is tracked in the [capture acceptance matrix](gr53-acceptance.md) and does not imply they were measured or accepted.
 
 本页说明 GoRequest 项目窗口中的抓包入口。菜单、字段和按钮名称以实际版本为准；未确认的控件只描述操作意图。抓包前请按顺序阅读。
 This page describes the capture entry in a GoRequest project window. Menu, field, and button names follow the actual build; unconfirmed controls are described by intent only. Read the sections in order before capturing.
@@ -14,9 +14,9 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 4. 桌面应用以普通用户权限运行；TUN 授权由固定平台组件完成，不要把整个桌面应用提升为管理员：
    - macOS 13+ 请先把完整 App 放进 `/Applications` 并重新打开。进入 TUN 页面只检查状态。点击「安装 Helper」后，Apple 团队签名版按提示在「登录项与扩展」中批准。临时签名版会在系统安装器中打开本机生成的未签名安装包，仅在信任来源时向系统授权。关闭安装器后点击「刷新状态」。
    - macOS 12：仅支持原有的管理员预部署方式，没有安装按钮。
-   - Windows：沿用原签名组件与 UAC 同意流程，没有 Helper 安装步骤。
+   - Windows：沿用原 UAC 同意流程，没有 Helper 安装步骤。正式双签版要求桌面与 Helper 使用同一受信叶证书；没有商业证书的 GR60 配对构建会让两个 EXE 各自携带本次构建生成的配对签名，UAC 会显示未知发布者。只有从可信渠道取得原版包并明确同意 UAC 后才会启动 TUN。配对签名只用于识别两个程序是否同批、是否被替换或篡改，不能证明发布者，也不等价于 Authenticode。
 5. TUN 区会区分未安装、待批准、已批准、签名不符、旧系统与不可用；已批准只表示系统允许使用该服务，不表示网卡已经启动。
-6. 临时签名版安装的系统服务只接受安装时的用户及对应的桌面和 Helper。更新或切换用户后需重新安装。系统拒绝安装时保留代理入口。Windows 未签名包仍只能使用代理。
+6. 临时签名版安装的系统服务只接受安装时的用户及对应的桌面和 Helper。更新或切换用户后需重新安装。系统拒绝安装时保留代理入口。Windows 上普通未签名构建仍只能使用代理；GR60 配对签名包可在 UAC 明确同意后启动 TUN，但不能证明发布者。
 
 ## 二、两类接入方式
 
@@ -25,7 +25,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 - 支持普通 HTTP 与 HTTP CONNECT；监听地址和端口只在本次会话有效，停止后释放。
 - TUN「单个 IPv4」（默认）：只接入一个用户指定的 IPv4 单播主机，拒绝回环、链路本地、0/8、240/4 及本机地址；开始前显示范围。
 - TUN「全部公网 IPv4」（显式可选）：通过一组无冲突的公网 IPv4 前缀，把本机发往公网的单播 IPv4 流量引导进 TUN，同时保留系统原 0.0.0.0/0 默认路由；回环、局域网、CGNAT、链路本地、组播/保留地址、局域网网关与上游代理地址不进入捕获，macOS 还会排除本机接口所在的公网子网。该范围只覆盖 IPv4，不含 IPv6，也不按应用分流；已有 /1 VPN 分流路由或前缀安装/校验冲突时会拒绝启动并保留原配置。
-- macOS 13+ 的正式签名路径要求桌面和 Helper 属于同一 Apple 团队。临时签名路径要求两者启用强化运行时，通过系统安装器将代码哈希和当前用户绑定到独立服务。macOS 12 沿用管理员预部署的固定 Helper。Windows 桌面与 Helper 须使用同一受信叶证书，wintun.dll 须为同架构官方签名文件并经 UAC 同意。
+- macOS 13+ 的正式签名路径要求桌面和 Helper 属于同一 Apple 团队。临时签名路径要求两者启用强化运行时，通过系统安装器将代码哈希和当前用户绑定到独立服务。macOS 12 沿用管理员预部署的固定 Helper。Windows 正式双签路径要求桌面与 Helper 使用同一受信叶证书；无商业证书的 GR60 配对路径要求两个 EXE 均无 Authenticode 签名表，并各自携带可由构建内嵌公钥验证、角色与架构相符的配对签名；wintun.dll 在两种路径下都须为同架构官方签名文件并经 UAC 同意。任何 Authenticode 存在但无效、部分签名、证书不匹配或缺失配对公钥都按组件错误拒绝，不会从校验失败降级。
 - 目标须已有经原网络接口（macOS 为 enN）的可用路由；「单个 IPv4」对已有主机路由或网关冲突拒绝启动；「全部公网 IPv4」还要求存在经物理网卡的原始默认路由且没有冲突的 /1 分流路由。现有 Wintun 冲突按实现检测并可能拒绝，均不覆盖或接管用户配置。抓包自身与出口流量不进入会话。
 
 ## 三、三类出口
@@ -97,6 +97,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 | Helper 显示旧系统 | macOS 12 只支持管理员预部署；未部署时 TUN 不可用，代理仍可用 |
 | Helper 显示不可用 | 探测失败，或当前平台没有该安装步骤（如 Windows 使用 UAC 原流程）；代理仍可用 |
 | 组件缺失或不兼容 | 签名团队、helper 路径、叶证书、Wintun 架构或签名校验失败；不要绕过校验 |
+| Windows 配对签名不符 | 两个 EXE 不是同一批构建、其中一个被替换或篡改、角色/架构不符，或缺少构建内嵌公钥；TUN 显示固定的组件/签名错误，不会降级到配对路径；请从可信渠道重新取得原版包 |
 | 路由或 Wintun 冲突 | macOS 目标不经 enN、已有主机路由、网关或 /1 VPN 分流路由冲突时拒绝；存在 Wintun 冲突时可能拒绝；均保留原配置 |
 | 上游不可达或被拒绝 | 请求失败并记录错误类别，不会改走直连或其他出口 |
 | UDP 被阻断 | HTTP/SOCKS5 出口不承载 TUN 内 UDP；「全部公网 IPv4」下系统 DNS 解析器已从 TUN 绕出，其余 UDP 以固定阻断类别记录；需要 UDP 时改用直连 |
@@ -109,7 +110,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 
 - 首版不提供：全局接管、按应用分流、IPv6 TUN、HTTPS 解密、SOCKS5 UDP、上游认证；「全部公网 IPv4」只覆盖 IPv4，不是全局接管，也不按应用分流。
 - 抓包检查只解析明文协议与握手元数据：不安装根证书、不解密 TLS/QUIC 应用数据，QUIC 仅以 RFC 9001 标准公开盐只读解析 Initial 包；逐包内容、明文 HTTP 预览与 PCAP/历史都仅在本地查看与保存。
-- 系统安装器可能请求管理员授权。GoRequest 不接收密码。临时签名无法证明发布者身份，来源不明时请取消安装。
+- 系统安装器可能请求管理员授权。GoRequest 不接收密码。临时签名无法证明发布者身份，来源不明时请取消安装。GR60 配对签名同样无法证明发布者，也不能抵抗整包替换；只在可信渠道取得原版包并核对发布页校验和后再授权。
 - 平台、架构与打包范围以 [README](../README.md) 和 [发布工作流](../.github/workflows/release.yml) 为准。
 
 ---
@@ -128,9 +129,9 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 4. The desktop app runs with normal user privileges; TUN authorization uses the fixed platform component, never elevate the whole desktop app:
    - On macOS 13+, reopen the complete app from `/Applications`. Opening TUN only checks status. Click Install Helper. For an Apple team build, follow the prompts in Login Items & Extensions. For a local build, macOS Installer opens a locally generated unsigned package. Approve it only if you trust its source. Close Installer and click Refresh Status.
    - macOS 12: only the existing administrator pre-deployment is supported; there is no install button.
-   - Windows: keeps the original signed components and UAC consent flow; there is no helper install step.
+   - Windows: keeps the original UAC consent flow; there is no helper install step. Formal dual-signed builds require one trusted leaf certificate for the desktop and helper. A GR60 paired build without a commercial certificate gives each of the two EXEs a pairing signature generated for that run, and UAC shows an unknown publisher. TUN starts only after the user obtains the original package from a trusted channel and explicitly consents in UAC. The pairing signature only binds the two programs of one build and detects replacement or tampering; it proves nothing about the publisher and is not Authenticode.
 5. The TUN area distinguishes not installed, needs approval, approved, signature mismatch, legacy system, and unavailable; approved only means the system allows the service, not that the device has started.
-6. The local service accepts only the account and desktop and Helper builds approved at installation. Reinstall after changing builds or accounts. The proxy remains available if installation fails. Unsigned Windows packages support proxy mode only.
+6. The local service accepts only the account and desktop and Helper builds approved at installation. Reinstall after changing builds or accounts. The proxy remains available if installation fails. On Windows, ordinary unsigned builds support proxy mode only; a GR60 paired build can start TUN after explicit UAC consent but cannot prove the publisher.
 
 ## 2. Two access modes
 
@@ -139,7 +140,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 - Plain HTTP and HTTP CONNECT are supported; the listen address and port apply to this session only and are released on stop.
 - TUN Single IPv4 (default): one IPv4 unicast host chosen by the user; loopback, link-local, 0/8, 240/4 and local addresses are rejected; the scope is shown before start.
 - TUN All Public IPv4 (explicit opt-in): disjoint public IPv4 prefixes steer the host's public unicast IPv4 traffic into the TUN session while the system 0.0.0.0/0 default route is preserved. Loopback, LAN, CGNAT, link-local, multicast/reserved addresses, the LAN gateway, and upstream proxy addresses stay out of capture; macOS also excludes local public subnets on host interfaces. This scope covers IPv4 only: no IPv6 and no per-app split. An existing /1 VPN split route, or a prefix install or verification conflict, causes refusal and keeps the user's configuration.
-- On macOS 13+, team-signed builds require a shared Apple team. Local builds require hardened runtime for both components. Installer binds their code hashes and the requesting user to a separate service. macOS 12 requires administrator pre-deployment. On Windows the desktop and helper must share one trusted leaf certificate, and wintun.dll must be the official signed DLL for the same architecture with UAC consent.
+- On macOS 13+, team-signed builds require a shared Apple team. Local builds require hardened runtime for both components. Installer binds their code hashes and the requesting user to a separate service. macOS 12 requires administrator pre-deployment. On Windows the formal dual-signed path requires one trusted leaf certificate for the desktop and helper; the GR60 paired path without a commercial certificate requires both EXEs to carry no Authenticode table and a pairing signature verifiable with the key compiled into the build, with matching role and architecture. In both modes wintun.dll must be the official signed DLL for the same architecture and UAC consent is required. Any present but invalid Authenticode signature, partial signature, certificate mismatch or missing embedded pairing key is refused as a component error and never downgraded from a failed trust result.
 - The target must already have a route through the original network interface (enN on macOS); Single IPv4 refuses host-route or gateway conflicts, and All Public IPv4 additionally requires an original default route through a physical interface with no conflicting /1 split route. An existing Wintun conflict is detected by the implementation and may also refuse. User configuration is never overwritten or taken over. Capture's own traffic and exit traffic stay out of the session.
 
 ## 3. Three exits
@@ -211,6 +212,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 | Helper shows legacy | macOS 12 supports administrator pre-deployment only; TUN is unavailable until deployed and the proxy stays usable |
 | Helper shows unavailable | Detection failed, or this platform has no install step (Windows keeps its UAC flow); the proxy stays usable |
 | Missing or incompatible component | Team, helper path, leaf certificate, Wintun architecture, or signature verification failed; do not bypass verification |
+| Windows pairing signature mismatch | The two EXEs are not from the same build, one was replaced or tampered with, the role or architecture does not match, or the embedded pairing key is missing; TUN shows a fixed component/signature error and never falls back to the paired path; obtain the original package again from a trusted channel |
 | Route or Wintun conflict | The macOS target not using enN, a host route, gateway, or /1 VPN split-route conflict is refused; a Wintun conflict may also be refused; the original configuration is kept |
 | Upstream unreachable or refusing | The request fails with an error category and never falls back to direct or another exit |
 | UDP blocked | HTTP/SOCKS5 exits do not carry UDP inside TUN; under All Public IPv4 the system DNS resolvers are bypassed out of TUN and other UDP is recorded as the fixed blocked category; use Direct when UDP is required |
@@ -223,5 +225,5 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 
 - Not in the first release: global takeover, per-app split, IPv6 TUN, HTTPS decryption, SOCKS5 UDP, and upstream authentication. All Public IPv4 still covers IPv4 only and is neither a global takeover nor a per-app interceptor.
 - Capture inspection parses plaintext protocols and handshake metadata only: no root CA is installed, TLS/QUIC application data is never decrypted, and QUIC Initial packets are read only with the RFC 9001 standard public salt; packet contents, plain HTTP preview, and PCAP/history stay local for viewing and saving.
-- Installer may request administrator authorization. GoRequest never receives the password. Ad-hoc signing cannot establish publisher identity. Cancel installation if you cannot verify the source.
+- Installer may request administrator authorization. GoRequest never receives the password. Ad-hoc signing cannot establish publisher identity. Cancel installation if you cannot verify the source. The GR60 pairing signature also cannot prove the publisher or resist whole-package replacement; authorize only an original package obtained from a trusted channel after checking the published checksums.
 - Platforms, architectures, and packages follow [README](../README.md) and the [release workflow](../.github/workflows/release.yml).
