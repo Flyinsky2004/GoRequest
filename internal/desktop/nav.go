@@ -87,6 +87,11 @@ func (a *App) navHeader(c *ui.Context, p uikit.Palette) {
 	}
 	stack := width < 132+2*tabWidth
 	height := max(float32(52), bar.Height+30)
+	if !stack {
+		// Grow the header instead of shrinking the tabs: the brand+tabs row
+		// keeps its 28-DIP tab hit area and gains 6 DIP of bottom whitespace.
+		height = max(float32(58), bar.Height+36)
+	}
 	ui.Column(c).FillWidth().Shrink(0).Background(p.Sidebar).Children(func() {
 		if bar.Height > 0 {
 			ui.Box(c).Height(bar.Height).FillWidth().Children(func() {
@@ -98,12 +103,11 @@ func (a *App) navHeader(c *ui.Context, p uikit.Palette) {
 				ui.Text(c, "GoRequest").Bold().FontSize(17).TextColor(p.Text).SingleLine()
 			})
 			if !stack {
-				// Leave 6 DIP below the tabs in the non-stacked path. The gap
-				// is taken out of the tab strip instead of the header height,
-				// so the separator under the header keeps its position (the
-				// compact-band chrome layout is pinned there).
-				ui.Column(c).Padding(0, 0, 5, 0).Children(func() {
-					a.workspaceTabs(c, p, m, tabWidth, 23)
+				// Leave 6 DIP below the full 28-DIP tab strip. The header is
+				// taller in this path, so the extra whitespace never shrinks
+				// the tabs or their click area.
+				ui.Column(c).Padding(0, 0, 6, 0).Children(func() {
+					a.workspaceTabs(c, p, m, tabWidth, 28)
 				})
 			}
 			windowDragSpacer(c, 0)

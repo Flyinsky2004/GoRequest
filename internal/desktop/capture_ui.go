@@ -433,8 +433,13 @@ func (a *App) gr59RenderCaptureHistoryRow(c *ui.Context, p uikit.Palette, m *gr5
 			})
 			return
 		}
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, entry.Name).FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(entry.Name)
+		// Name and timestamp get their own full-width lines; the three actions
+		// live on a separate row so English labels cannot squeeze the name in
+		// the narrow history sidebar.
+		ui.Text(c, entry.Name).FontSize(12).FontWeight(600).TextColor(p.Text).
+			FillWidth().SingleLine().Ellipsis("…").Tooltip(entry.Name)
+		ui.Text(c, gr59CaptureHistoryMeta(m, entry)).FontSize(11).TextColor(p.Muted).SingleLine().Ellipsis("…")
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			if uikit.ActionCursor(ui.Button(c, m.HistoryOpen).Disabled(ctrl.historyBusy)).Clicked() {
 				a.GR59CaptureOpenHistoryEntry(entry.ID)
 			}
@@ -445,7 +450,6 @@ func (a *App) gr59RenderCaptureHistoryRow(c *ui.Context, p uikit.Palette, m *gr5
 				a.GR59CaptureDeleteHistoryEntry(entry.ID)
 			}
 		})
-		ui.Text(c, gr59CaptureHistoryMeta(m, entry)).FontSize(11).TextColor(p.Muted).SingleLine().Ellipsis("…")
 	})
 }
 

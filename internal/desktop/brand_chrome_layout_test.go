@@ -48,8 +48,11 @@ func TestBrandChromeGeometry(t *testing.T) {
 						if r.X < 11*zoom || r.X+r.W > float32(width-12)*zoom+0.1 {
 							t.Fatalf("wordmark outside sidebar: %+v width=%d zoom=%g", r, width, zoom)
 						}
-						// A compact band must not displace Requests/search below the old header.
-						if band/zoom <= 22 && math.Abs(float64(line.Y-52*zoom)) > 0.1 {
+						// GR60 gives the non-stacked brand+tabs row 6 DIP of
+						// bottom whitespace, so a compact band header is 58
+						// DIP tall; the separator must stay exactly there and
+						// must not grow with the content below.
+						if band/zoom <= 22 && math.Abs(float64(line.Y-58*zoom)) > 0.1 {
 							t.Fatalf("compact header moved downstream content: separator=%+v", line)
 						}
 						if width == 220 && band == 22 && zoom == 1 && !dark {

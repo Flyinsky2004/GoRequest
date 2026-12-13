@@ -148,6 +148,18 @@ func newGR53CaptureController() *gr53CaptureController {
 	}
 }
 
+// gr60GoCaptureWrite dispatches work that may mutate capture-history files,
+// tracked so Manager.WaitCaptureWrites can give it a bounded chance to finish
+// when the application event loop returns. Completion is signaled by defer in
+// the goroutine, not by a UI callback.
+func (a *App) gr60GoCaptureWrite(fn func()) {
+	if a != nil && a.mgr != nil {
+		a.mgr.goCaptureWrite(fn)
+		return
+	}
+	go fn()
+}
+
 func (a *App) gr53Capture(create bool) *gr53CaptureController {
 	if a == nil {
 		return nil
@@ -158,12 +170,18 @@ func (a *App) gr53Capture(create bool) *gr53CaptureController {
 		}
 		a.capture = newGR53CaptureController()
 		// Keep local capture history beside the app config (the same
-		// GoRequest/capture-history directory in production). A manager whose
-		// config lives in a temp directory therefore never touches the real
-		// user profile, and tests that install their own store still override
-		// this hook.
+		// GoRequest/capture-history directory in production) and share one
+		// store instance per Manager: every OpenHistoryStore call creates a
+		// separate localHistoryStore with its own mutex, so independent
+		// instances could overwrite index.json under concurrent saves from
+		// several windows or background tasks.
+		dir := a.gr60CaptureDataDir("capture-history")
+		mgr := a.mgr
 		a.capture.historyStoreFn = func() (capture.HistoryStore, error) {
-			return capture.OpenHistoryStore(a.gr60CaptureDataDir("capture-history"))
+			if mgr != nil {
+				return mgr.captureHistoryStore(dir)
+			}
+			return capture.OpenHistoryStore(dir)
 		}
 	}
 	a.capture.ensureWindowHook(a)
@@ -1537,7 +1555,7 @@ func (a *App) GR59CaptureExportPCAP() {
 	storeFn := ctrl.historyStoreFn
 	ownerKey, win := weak.Make(a), a.win
 	ctrl.exporting = true
-	go func() {
+	a.gr60GoCaptureWrite(func() {
 		path := ""
 		var err error
 		if save != nil {
@@ -1608,7 +1626,7 @@ func (a *App) GR59CaptureExportPCAP() {
 				owner.gr59CaptureReloadHistory()
 			}
 		})
-	}()
+	})
 }
 
 // GR59CaptureOpenPCAP opens an external .pcap/.cap file asynchronously and
@@ -1717,7 +1735,7 @@ func (a *App) GR59CaptureSaveHistory() {
 	ownerKey, win := weak.Make(a), a.win
 	m := a.gr53CaptureMsg()
 	ctrl.historyBusy = true
-	go func() {
+	a.gr60GoCaptureWrite(func() {
 		store, err := gr59OpenHistoryStore(storeFn)
 		if err == nil && store == nil {
 			err = capture.ErrHistoryUnavailable
@@ -1752,7 +1770,7 @@ func (a *App) GR59CaptureSaveHistory() {
 				owner.gr59CaptureReloadHistory()
 			}
 		})
-	}()
+	})
 }
 
 // GR59CaptureToggleHistory expands or collapses the narrow history section. The
@@ -1916,7 +1934,7 @@ func (a *App) GR59CaptureCommitHistoryRename() {
 	storeFn := ctrl.historyStoreFn
 	ownerKey, win := weak.Make(a), a.win
 	ctrl.historyBusy = true
-	go func() {
+	a.gr60GoCaptureWrite(func() {
 		store, err := gr59OpenHistoryStore(storeFn)
 		if err == nil && store == nil {
 			err = capture.ErrHistoryUnavailable
@@ -1944,6 +1962,9 @@ func (a *App) GR59CaptureCommitHistoryRename() {
 			c.historyErr = ""
 			c.historyRenameID = ""
 			c.historyRenameText = ""
+			// A reload that read the index before this rename must not apply
+			// its older snapshot over the renamed row.
+			c.historyGeneration++
 			for i := range c.historyEntries {
 				if c.historyEntries[i].ID == id {
 					c.historyEntries[i].Name = name
@@ -1951,7 +1972,7 @@ func (a *App) GR59CaptureCommitHistoryRename() {
 				}
 			}
 		})
-	}()
+	})
 }
 
 // GR59CaptureDeleteHistoryEntry removes one locally stored archive.
@@ -1967,7 +1988,7 @@ func (a *App) GR59CaptureDeleteHistoryEntry(id string) {
 	ownerKey, win := weak.Make(a), a.win
 	m := a.gr53CaptureMsg()
 	ctrl.historyBusy = true
-	go func() {
+	a.gr60GoCaptureWrite(func() {
 		store, err := gr59OpenHistoryStore(storeFn)
 		if err == nil && store == nil {
 			err = capture.ErrHistoryUnavailable
@@ -1997,6 +2018,9 @@ func (a *App) GR59CaptureDeleteHistoryEntry(id string) {
 				c.historyRenameID = ""
 				c.historyRenameText = ""
 			}
+			// Invalidate any reload that may have read the index before this
+			// delete, so its stale snapshot cannot resurrect the row.
+			c.historyGeneration++
 			kept := c.historyEntries[:0]
 			for _, entry := range c.historyEntries {
 				if entry.ID != id {
@@ -2005,5 +2029,5 @@ func (a *App) GR59CaptureDeleteHistoryEntry(id string) {
 			}
 			c.historyEntries = kept
 		})
-	}()
+	})
 }

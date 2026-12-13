@@ -448,10 +448,10 @@ func (a *App) gr59RenderPacketOverview(c *ui.Context, p uikit.Palette, m *gr53Ca
 			// public IP present in the local database gets its own line, so a
 			// packet's remote peer is covered in both directions.
 			if geo := a.gr60GeoForTarget(ctrl, firstNonEmpty(view.IPSrc, view.Src, pkt.Src)); geo != "" {
-				field("Geo Src", geo)
+				field(m.GeoSourceLabel, geo)
 			}
 			if geo := a.gr60GeoForTarget(ctrl, firstNonEmpty(view.IPDst, view.Dst, pkt.Dst)); geo != "" {
-				field("Geo Dst", geo)
+				field(m.GeoDestinationLabel, geo)
 			}
 
 			if view.HasTCP || pkt.L4Proto == capture.TCP {

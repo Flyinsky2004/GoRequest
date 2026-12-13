@@ -115,7 +115,7 @@ func (a *App) gr60SaveFinalAsync(ctrl *gr53CaptureController, final *gr60FinalCa
 	ownerKey, win := weak.Make(a), a.win
 	m := a.gr53CaptureMsg()
 	ctrl.autoSaving = true
-	go func() {
+	a.gr60GoCaptureWrite(func() {
 		if final.canceled.Load() {
 			gr60ClearAutoSaving(ownerKey, win, ctrl, final.generation)
 			return
@@ -142,7 +142,16 @@ func (a *App) gr60SaveFinalAsync(ctrl *gr53CaptureController, final *gr60FinalCa
 				return
 			}
 			c := owner.gr53Capture(false)
-			if c == nil || c.destroyed || c != ctrl || c.generation != final.generation {
+			if c == nil || c.destroyed || c != ctrl {
+				return
+			}
+			if c.generation != final.generation {
+				// A new session already owns the controller. The finished
+				// archive is still valid, so refresh the history list, but
+				// never touch the new session's status, error or busy flags.
+				if owner.captureSelected() {
+					owner.gr59CaptureReloadHistory()
+				}
 				return
 			}
 			c.autoSaving = false
@@ -162,7 +171,7 @@ func (a *App) gr60SaveFinalAsync(ctrl *gr53CaptureController, final *gr60FinalCa
 				owner.gr59CaptureReloadHistory()
 			}
 		})
-	}()
+	})
 }
 
 func gr60ClearAutoSaving(ownerKey weak.Pointer[App], win window, ctrl *gr53CaptureController, gen uint64) {

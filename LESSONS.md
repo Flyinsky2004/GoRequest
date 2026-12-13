@@ -561,3 +561,27 @@
 - 修复 commit：无（工作区当场还原，未进入历史提交；本卡提交哈希见 result.txt）。
 - Done right: 只对 `git status` 中确认属于本卡白名单的 Go 文件执行 gofmt，或先用显式文件清单驱动；格式化后立即 `git status -sb` 复核没有多出文件，发现越界改动用 `git checkout -- <file>` 还原而不是将错就错提交。
 - Seen 1× (2026-12-14).
+
+**同一目录的持久化存储必须共享一个实例，退出前要显式等待已派发的写盘。**
+- 2026-12-14 GR60-U 首轮 `b4dd41d` 每次调用 `capture.OpenHistoryStore` 都新建 `localHistoryStore`，各自持有自己的 mutex；多窗口、后台自动保存与手动保存会并发 read-modify-write `index.json` 并丢记录；`gr53CaptureOnWindowClosed` 派发的无等待 goroutine 在最后一个窗口退出时可能丢档。独立审查退回。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 在 Manager 上按目录懒加载并缓存唯一成功实例，后台闭包只捕获冻结目录与 Manager 而非 App；所有写盘任务经统一 tracker 在 goroutine defer 中登记完成，主入口在事件循环返回后做有界等待；历史刷新维护代次，本地重命名/删除也推进代次，旧 reload 不得覆盖新结果。
+- Seen 1× (2026-12-14).
+
+**复制真实数据时不能沿用界面显示上限，必须补齐单独存储的协议字段并区分文本/二进制。**
+- 2026-12-14 GR60-U 首轮 `b4dd41d` 的 `gr60HTTPHeadersCopy` 按界面 100 行上限截断（捕获可有 512 头），整条请求漏掉 `HTTPExchange.Host`，整条响应缺少协议/状态行，含 NUL 的有效 UTF-8 也按文本复制；独立审查退回。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 复制走完整捕获切片；请求缺 Host 时补 `Host: <ex.Host>`，响应输出 `Proto StatusCode StatusText`；正文仅在 UTF-8 且无 NUL 时按文本，否则 Hex；用 512 头、Host 去重、NUL 与换行用例回归。
+- Seen 1× (2026-12-14).
+
+**为留白压缩既有控件的点击区不可接受，应增高容器并同步维护几何断言。**
+- 2026-12-14 GR60-U 首轮 `b4dd41d` 为在 navHeader 标签下留 6 DIP，把 28 高工作区标签压到 23；独立审查指出不应牺牲点击区。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 保持 28 高标签与整行底部留白，非堆叠路径把标题栏增高到约 58 DIP（band+36），品牌保持居中；同步更新 `brand_chrome_layout_test.go` 中受影响的 compact separator 断言为 58 DIP，仅改相关行。
+- Seen 1× (2026-12-14).
+
+**同一外部资源的后台首次加载与用户下载必须用代次互斥，旧结果不能覆盖新状态。**
+- 2026-12-14 GR60-U 首轮 `b4dd41d` 的 geo 首次异步 `ipgeo.Load` 与手动 `ipgeo.Download` 可并发；旧加载的失败回调可能把下载成功后的状态改回失败/缺失，或遗留 loading。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 加载与下载各持代次，下载启动时推进 loadGen 并结束 loading；加载回调仅在同一代次下写状态；窗口关闭也推进代次；用“加载阻塞→下载成功→释放旧加载”的用例断言数据库保留且 stale 计数增加。
+- Seen 1× (2026-12-14).

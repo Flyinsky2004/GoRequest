@@ -4,10 +4,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 
 	"gorequest/internal/brand"
+	"gorequest/internal/capture"
 	"gorequest/internal/core"
 	"gorequest/internal/platform"
 )
@@ -65,8 +67,24 @@ type Manager struct {
 	cfg        *configStore
 	secrets    core.SecretProvider
 	history    *historyStore
-	newWindow  windowFactory
-	explicit   string // -project flag value, "" when none
+
+	// captureHistoryMu guards the one shared capture-history store. Every
+	// window and every background task must use the same instance: each
+	// capture.OpenHistoryStore call builds its own localHistoryStore with its
+	// own mutex, so independent instances would read-modify-write index.json
+	// concurrently and lose entries.
+	captureHistoryMu  sync.Mutex
+	captureHistory    capture.HistoryStore
+	captureHistoryDir string
+
+	// captureWriteMu guards the bounded exit wait for dispatched capture
+	// writes. It counts running store/dialog tasks instead of relying on a UI
+	// callback, which may never run once the window is destroyed.
+	captureWriteMu    sync.Mutex
+	captureWrites     int
+	captureWritesDone chan struct{}
+	newWindow         windowFactory
+	explicit          string // -project flag value, "" when none
 	// secretStore resolves the per-project-clone secret backend, its persisted
 	// preference and the managed-name manifest. It is created lazily so a
 	// Manager literal in a test can supply its own temp root.
@@ -138,6 +156,74 @@ func (m *Manager) secretStoreFor() *platform.SecretStore {
 	}
 	m.secretStore = platform.NewSecretStore(root, identityKeychainDriverFactory())
 	return m.secretStore
+}
+
+// captureHistoryStore returns the one shared capture-history store for dir,
+// opening it lazily. Callers pass a frozen directory string, so a background
+// task never reaches back into an App for its path. A failed open is not
+// cached, so a later attempt can retry.
+func (m *Manager) captureHistoryStore(dir string) (capture.HistoryStore, error) {
+	m.captureHistoryMu.Lock()
+	defer m.captureHistoryMu.Unlock()
+	if m.captureHistory != nil && m.captureHistoryDir == dir {
+		return m.captureHistory, nil
+	}
+	store, err := capture.OpenHistoryStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	m.captureHistory = store
+	m.captureHistoryDir = dir
+	return store, nil
+}
+
+// goCaptureWrite runs fn in a goroutine that the exit path can wait for. The
+// pending count is decremented by defer, never by a UI callback, so a destroyed
+// window cannot hide a still-running write.
+func (m *Manager) goCaptureWrite(fn func()) {
+	m.captureWriteMu.Lock()
+	m.captureWrites++
+	m.captureWriteMu.Unlock()
+	go func() {
+		defer m.finishCaptureWrite()
+		fn()
+	}()
+}
+
+func (m *Manager) finishCaptureWrite() {
+	m.captureWriteMu.Lock()
+	defer m.captureWriteMu.Unlock()
+	m.captureWrites--
+	if m.captureWrites <= 0 && m.captureWritesDone != nil {
+		close(m.captureWritesDone)
+		m.captureWritesDone = nil
+	}
+}
+
+// WaitCaptureWrites gives already-dispatched capture-history writes and export
+// tasks a bounded chance to finish when the application event loop returns.
+// It never blocks on the UI thread and never waits forever.
+func (m *Manager) WaitCaptureWrites(timeout time.Duration) {
+	if m == nil || timeout <= 0 {
+		return
+	}
+	m.captureWriteMu.Lock()
+	if m.captureWrites <= 0 {
+		m.captureWriteMu.Unlock()
+		return
+	}
+	if m.captureWritesDone == nil {
+		m.captureWritesDone = make(chan struct{})
+	}
+	done := m.captureWritesDone
+	m.captureWriteMu.Unlock()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 // WireApp registers application-level lifecycle hooks. Call it once from

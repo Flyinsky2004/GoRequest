@@ -6,6 +6,7 @@ package main
 import (
 	"flag"
 	"log"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -27,7 +28,13 @@ func main() {
 		mgr.WireApp()
 		mgr.Start()
 	})
-	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+	runErr := mygo.App.Run()
+	// The event loop has returned and windows are gone. Capture-history writes
+	// already dispatched (including the auto-save from the last window's close)
+	// get a bounded chance to finish; waiting is tracked by defer inside those
+	// goroutines, not by a UI callback that can no longer run.
+	mgr.WaitCaptureWrites(3 * time.Second)
+	if runErr != nil {
+		log.Fatal(runErr)
 	}
 }

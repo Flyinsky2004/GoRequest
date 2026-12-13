@@ -1,7 +1,9 @@
 package desktop
 
 import (
+	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -74,10 +76,10 @@ func gr60FormatRecordCopy(m *gr53CaptureMessages, rec capture.Record) string {
 	return strings.Join(lines, "\n")
 }
 
+// gr60HTTPHeadersCopy copies every captured header. The UI renders at most
+// gr59InspectMaxHeaders rows, but a captured exchange can carry up to 512
+// headers and an explicit copy must not silently truncate at the display cap.
 func gr60HTTPHeadersCopy(list []capture.HTTPHeader) string {
-	if len(list) > gr59InspectMaxHeaders {
-		list = list[:gr59InspectMaxHeaders]
-	}
 	var b strings.Builder
 	for _, h := range list {
 		b.WriteString(h.Name)
@@ -88,13 +90,35 @@ func gr60HTTPHeadersCopy(list []capture.HTTPHeader) string {
 	return b.String()
 }
 
+// gr60RequestHeadersCopy keeps the captured order and duplicates, and adds the
+// separately stored Host when the header list does not already carry it.
+func gr60RequestHeadersCopy(ex *capture.HTTPExchange) string {
+	hasHost := false
+	for _, h := range ex.RequestHeaders {
+		if strings.EqualFold(h.Name, "Host") {
+			hasHost = true
+			break
+		}
+	}
+	var b strings.Builder
+	if !hasHost && strings.TrimSpace(ex.Host) != "" {
+		b.WriteString("Host: ")
+		b.WriteString(ex.Host)
+		b.WriteString("\r\n")
+	}
+	b.WriteString(gr60HTTPHeadersCopy(ex.RequestHeaders))
+	return b.String()
+}
+
 // gr60BodyCopyText preserves valid UTF-8 text (including real newlines) and
 // falls back to a Hex dump for binary bytes, matching what the UI shows.
 func gr60BodyCopyText(data []byte) string {
 	if len(data) == 0 {
 		return ""
 	}
-	if utf8.Valid(data) {
+	// Valid UTF-8 with NUL bytes is still binary for copy purposes; send it to
+	// Hex so the clipboard never carries raw control bytes as text.
+	if utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 {
 		return string(data)
 	}
 	if out := capture.FormatHexDump(data); out != "" {
@@ -125,7 +149,7 @@ func gr60FormatHTTPRequestCopy(m *gr53CaptureMessages, ex *capture.HTTPExchange)
 	line := strings.TrimSpace(ex.Method + " " + firstNonEmpty(ex.Path, ex.URL) + " " + ex.Proto)
 	b.WriteString(line)
 	b.WriteString("\r\n")
-	b.WriteString(gr60HTTPHeadersCopy(ex.RequestHeaders))
+	b.WriteString(gr60RequestHeadersCopy(ex))
 	b.WriteString("\r\n")
 	b.WriteString(gr60HTTPBodyCopyText(m, ex.RequestBody, ex.RequestTruncated))
 	return b.String()
@@ -138,8 +162,17 @@ func gr60FormatHTTPResponseCopy(m *gr53CaptureMessages, ex *capture.HTTPExchange
 		return ""
 	}
 	var b strings.Builder
-	status := strings.TrimSpace(fmt.Sprintf("%d %s", ex.StatusCode, ex.StatusText))
-	b.WriteString(status)
+	parts := make([]string, 0, 3)
+	if proto := strings.TrimSpace(ex.Proto); proto != "" {
+		parts = append(parts, proto)
+	}
+	if ex.StatusCode != 0 {
+		parts = append(parts, strconv.Itoa(ex.StatusCode))
+	}
+	if text := strings.TrimSpace(ex.StatusText); text != "" {
+		parts = append(parts, text)
+	}
+	b.WriteString(strings.Join(parts, " "))
 	b.WriteString("\r\n")
 	b.WriteString(gr60HTTPHeadersCopy(ex.ResponseHeaders))
 	b.WriteString("\r\n")

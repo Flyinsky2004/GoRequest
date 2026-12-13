@@ -34,6 +34,8 @@ type gr60GeoState struct {
 	downloading bool
 	cancel      context.CancelFunc
 	generation  int
+	loadGen     int
+	staleLoads  int
 	cache       map[string]string
 	cacheLang   language
 }
@@ -83,6 +85,8 @@ func (a *App) gr60EnsureGeoLoaded() {
 	}
 	ctrl.geo.loading = true
 	ctrl.geo.loadFailed = false
+	ctrl.geo.loadGen++
+	gen := ctrl.geo.loadGen
 	ownerKey, win := weak.Make(a), a.win
 	go func() {
 		db, err := load(dir)
@@ -96,6 +100,13 @@ func (a *App) gr60EnsureGeoLoaded() {
 			}
 			c := owner.gr53Capture(false)
 			if c == nil || c.destroyed {
+				return
+			}
+			if c.geo.loadGen != gen {
+				// A download (or a later load) superseded this attempt. Count
+				// the drop so tests can observe that the stale result really
+				// returned after the newer operation took over.
+				c.geo.staleLoads++
 				return
 			}
 			c.geo.loading = false
@@ -135,6 +146,11 @@ func (a *App) GR60CaptureDownloadGeo() {
 	ctx, cancel := context.WithCancel(context.Background())
 	ctrl.geo.generation++
 	gen := ctrl.geo.generation
+	// A running first-load attempt is superseded by the explicit download;
+	// invalidate its generation so its late result cannot overwrite the
+	// downloaded database or leave a stale loading state.
+	ctrl.geo.loadGen++
+	ctrl.geo.loading = false
 	ctrl.geo.downloading = true
 	ctrl.geo.cancel = cancel
 	ctrl.geo.loadFailed = false
@@ -190,7 +206,13 @@ func (a *App) GR60CaptureCancelGeoDownload() {
 
 // gr60CancelGeo abandons any in-flight download when the page's window closes.
 func (c *gr53CaptureController) gr60CancelGeo() {
-	if c == nil || c.geo.cancel == nil {
+	if c == nil {
+		return
+	}
+	// A close also invalidates any in-flight first load.
+	c.geo.loadGen++
+	c.geo.loading = false
+	if c.geo.cancel == nil {
 		return
 	}
 	c.geo.cancel()
