@@ -215,6 +215,7 @@ func (c *stackService) joinFlows() {
 
 func (c *stackService) readDevice(in chan<- *stack.PacketBuffer) {
 	b := make([]byte, c.mtu)
+	fragments := make(stackFragments)
 	for c.ctx.Err() == nil {
 		n, err := c.device.ReadPacket(b)
 		if err != nil || n <= 0 || n > len(b) {
@@ -239,6 +240,9 @@ func (c *stackService) readDevice(in chan<- *stack.PacketBuffer) {
 		}
 		if !c.acceptIP(b[:n]) {
 			continue
+		}
+		if p, ok := fragments.parse(b[:n], DirUp); ok {
+			c.session.captureIP(p)
 		}
 		// MakeWithData copies out of the reusable device buffer.
 		pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(b[:n])})
@@ -266,8 +270,11 @@ func (c *stackService) inScopeAddr(addr tcpip.Address) bool {
 
 func (c *stackService) acceptIP(b []byte) bool {
 	ip := header.IPv4(b)
+	if !ip.IsValid(len(b)) || int(ip.TotalLength()) != len(b) {
+		return false
+	}
 	dst := ip.DestinationAddress()
-	if !ip.IsValid(len(b)) || int(ip.TotalLength()) != len(b) || !ip.IsChecksumValid() ||
+	if !ip.IsChecksumValid() ||
 		!c.inScopeAddr(dst) || ip.TTL() == 0 ||
 		ip.Flags() & ^uint8(header.IPv4FlagDontFragment|header.IPv4FlagMoreFragments) != 0 {
 		return false
@@ -288,6 +295,7 @@ func (c *stackService) acceptIP(b []byte) bool {
 }
 
 func (c *stackService) writeDevice() {
+	fragments := make(stackFragments)
 	for c.ctx.Err() == nil {
 		pkt := c.link.ReadContext(c.ctx)
 		if pkt == nil {
@@ -323,6 +331,8 @@ func (c *stackService) writeDevice() {
 				default:
 					detail = "stack_write_err"
 				}
+			} else if p, ok := fragments.parse(b, DirDown); ok {
+				c.session.captureIP(p)
 			}
 		}
 		view.Release()
@@ -334,4 +344,72 @@ func (c *stackService) writeDevice() {
 			return
 		}
 	}
+}
+
+// Each device pump owns one small cache. Never interpret a continuation
+// fragment as a transport header. Retain only addresses, not payloads.
+type stackFragmentKey struct {
+	src, dst tcpip.Address
+	id       uint16
+	proto    Protocol
+}
+type stackFragmentPorts struct {
+	src, dst string
+	at       time.Time
+}
+type stackFragments map[stackFragmentKey]stackFragmentPorts
+
+func (fragments stackFragments) parse(b []byte, dir PacketDirection) (PacketRecord, bool) {
+	ip := header.IPv4(b)
+	if !ip.IsValid(len(b)) || int(ip.TotalLength()) != len(b) {
+		return PacketRecord{}, false
+	}
+	p := PacketRecord{Raw: b, Direction: dir, PayloadOffset: int(ip.HeaderLength()), Timestamp: time.Now()}
+	switch ip.TransportProtocol() {
+	case tcp.ProtocolNumber:
+		p.L4Proto = TCP
+	case udp.ProtocolNumber:
+		p.L4Proto = UDP
+	default:
+		return PacketRecord{}, false
+	}
+	key := stackFragmentKey{ip.SourceAddress(), ip.DestinationAddress(), ip.ID(), p.L4Proto}
+	if ip.FragmentOffset() != 0 {
+		ports, ok := fragments[key]
+		if !ok || p.Timestamp.Sub(ports.at) > 30*time.Second {
+			return PacketRecord{}, false
+		}
+		p.Src, p.Dst = ports.src, ports.dst
+		if !ip.More() {
+			delete(fragments, key)
+		}
+		return p, true
+	}
+	data := ip.Payload()
+	var src, dst uint16
+	if p.L4Proto == TCP {
+		h := header.TCP(data)
+		if len(h) < header.TCPMinimumSize || h.DataOffset() < header.TCPMinimumSize || int(h.DataOffset()) > len(h) {
+			return PacketRecord{}, false
+		}
+		src, dst = h.SourcePort(), h.DestinationPort()
+		p.TCPFlags, p.TCPSeq, p.TCPAck, p.TCPWindow = uint8(h.Flags()), h.SequenceNumber(), h.AckNumber(), h.WindowSize()
+		p.PayloadOffset += int(h.DataOffset())
+	} else {
+		h := header.UDP(data)
+		if len(h) < header.UDPMinimumSize || int(h.Length()) < len(h) || !ip.More() && int(h.Length()) != len(h) {
+			return PacketRecord{}, false
+		}
+		src, dst = h.SourcePort(), h.DestinationPort()
+		p.PayloadOffset += header.UDPMinimumSize
+	}
+	p.Src = netip.AddrPortFrom(netip.AddrFrom4(key.src.As4()), src).String()
+	p.Dst = netip.AddrPortFrom(netip.AddrFrom4(key.dst.As4()), dst).String()
+	if ip.More() && fragments != nil {
+		if len(fragments) >= MaxFlows {
+			clear(fragments)
+		}
+		fragments[key] = stackFragmentPorts{p.Src, p.Dst, p.Timestamp}
+	}
+	return p, true
 }

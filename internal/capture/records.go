@@ -69,7 +69,11 @@ type recordLog struct {
 	next, count int
 }
 
-func (l *recordLog) add(r Record) {
+func (s *Session) addRecordLocked(r Record) {
+	l := &s.log
+	if l.count == MaxRecords {
+		s.packets.forget(l.records[l.next].ID)
+	}
 	l.records[l.next] = r
 	l.next = (l.next + 1) % MaxRecords
 	l.count = min(l.count+1, MaxRecords)
@@ -90,6 +94,7 @@ func (s *Session) Snapshot() Snapshot {
 		items := make([]activeItem, 0, len(s.activeFlows))
 		for id, f := range s.activeFlows {
 			r := f.record
+			r.PacketCount = s.packets.count(id)
 			r.Active = true
 			if !r.Started.IsZero() {
 				d := now.Sub(r.Started)
@@ -114,6 +119,7 @@ func (s *Session) Snapshot() Snapshot {
 	v.Records = make([]Record, s.log.count)
 	for i := range v.Records {
 		rec := s.log.records[(s.log.next-s.log.count+i+MaxRecords)%MaxRecords]
+		rec.PacketCount = s.packets.count(rec.ID)
 		rec.Sniff = rec.Sniff.Clone()
 		v.Records[i] = rec
 	}
@@ -126,6 +132,22 @@ func (s *Session) Clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.log = recordLog{generation: s.log.generation + 1}
+	// Retain only the tuple reservations of live TUN flows. Their late
+	// packets must not be promoted into the next flow after tuple reuse.
+	next := packetStore{seq: s.packets.seq}
+	for _, f := range s.activeFlows {
+		if g := s.packets.flows[f.id]; g != nil && g.tuple.proto != "" && s.packets.tuples[g.tuple] == g {
+			if next.tuples == nil {
+				next.tuples = make(map[packetTuple]*packetGroup)
+			}
+			reservation := next.group(f.id)
+			reservation.tuple = g.tuple
+			next.tuples[g.tuple] = reservation
+		}
+		f.record.HasHTTP = false
+		f.record.AppProto, f.record.Sniff = AppUnknown, nil
+	}
+	s.packets = next
 }
 
 // Flow reserves one slot and exactly one outbound attempt until Finish.
@@ -226,7 +248,7 @@ func (s *Session) Begin(proto Protocol, address string) (*Flow, error) {
 	}
 	if r.Error != nil {
 		s.flowsRejected++
-		s.log.add(r)
+		s.addRecordLocked(r)
 		return nil, r.Error
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
@@ -253,6 +275,11 @@ func (f *Flow) Finish(up, down int64, status int, err error) {
 			f.closeConn()
 		}
 		f.dialMu.Unlock()
+		if err != nil {
+			err = transferError(err, ErrTransfer)
+		}
+		s := f.session
+		s.mu.Lock()
 		r := f.record
 		r.Active = false
 		r.Duration = time.Since(r.Started)
@@ -260,16 +287,17 @@ func (f *Flow) Finish(up, down int64, status int, err error) {
 		if status >= 100 && status <= 599 {
 			r.StatusCode = status
 		}
-		if err != nil {
-			r.Error = transferError(err, ErrTransfer)
-		}
-		s := f.session
-		s.mu.Lock()
+		r.Error = err
 		s.active--
 		s.flowsFinished++
 		delete(s.activeFlows, f.id)
 		if f.generation == s.log.generation {
-			s.log.add(r)
+			if g := s.packets.flows[f.id]; g != nil {
+				g.ended = true
+			}
+			s.addRecordLocked(r)
+		} else {
+			s.packets.forget(f.id)
 		}
 		s.mu.Unlock()
 		s.workers.Done()

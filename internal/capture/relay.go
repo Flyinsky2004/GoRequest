@@ -21,10 +21,14 @@ type relayProgressReader struct {
 	r       io.Reader
 	upload  bool
 	onBytes func(up, down int64)
+	inspect func([]byte)
 }
 
 func (p *relayProgressReader) Read(b []byte) (int, error) {
 	n, err := p.r.Read(b)
+	if n > 0 && n <= len(b) && p.inspect != nil {
+		p.inspect(b[:n])
+	}
 	if n > 0 && p.onBytes != nil {
 		if p.upload {
 			p.onBytes(int64(n), 0)
@@ -42,6 +46,10 @@ func Relay(ctx context.Context, client, upstream net.Conn, clientReader *bufio.R
 }
 
 func relayProgress(ctx context.Context, client, upstream net.Conn, clientReader *bufio.Reader, onBytes func(up, down int64)) (up, down int64, err error) {
+	return relayObserved(ctx, client, upstream, clientReader, onBytes, nil, nil)
+}
+
+func relayObserved(ctx context.Context, client, upstream net.Conn, clientReader *bufio.Reader, onBytes func(up, down int64), inspectUp, inspectDown func([]byte)) (up, down int64, err error) {
 	defer client.Close()
 	defer upstream.Close()
 	var src io.Reader = client
@@ -50,9 +58,9 @@ func relayProgress(ctx context.Context, client, upstream net.Conn, clientReader 
 	}
 	var upSrc io.Reader = src
 	var downSrc io.Reader = upstream
-	if onBytes != nil {
-		upSrc = &relayProgressReader{r: src, upload: true, onBytes: onBytes}
-		downSrc = &relayProgressReader{r: upstream, upload: false, onBytes: onBytes}
+	if onBytes != nil || inspectUp != nil || inspectDown != nil {
+		upSrc = &relayProgressReader{r: src, upload: true, onBytes: onBytes, inspect: inspectUp}
+		downSrc = &relayProgressReader{r: upstream, upload: false, onBytes: onBytes, inspect: inspectDown}
 	}
 	type result struct {
 		upload bool
