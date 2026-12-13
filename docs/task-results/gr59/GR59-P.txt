@@ -1,0 +1,51 @@
+GR59-P 交付结果
+===============
+
+提交哈希
+- 8f007dad466ac00891e6e198af0fb8db90322eae  feat(capture): add Wireshark-compatible PCAP codec and offline flow reassembly
+- 7a5090c043cf343eb676eb686c43bd1dcc579d3b  docs(lessons): record GR59-P PCAP heuristic and fixture mistakes
+- 分支：claude/gr59-p（仅本地提交，未 push）
+
+改动文件清单
+- internal/capture/pcap.go（新建，白名单内）
+- internal/capture/pcap_test.go（新建，白名单内）
+- LESSONS.md（仅追加本卡新教训，白名单允许）
+- 未提交：SPEC.md、result.txt（按要求排除）
+
+实现要点
+- 注册：init() 调用 registerPCAPCodec(writePCAP, readPCAP)。
+- 写入：固定 little-endian 微秒 libpcap 全局头（magic 0xa1b2c3d4、v2.4、snaplen 65535、LINKTYPE_RAW 101）。IPv4 记录原样写出并保留 Timestamp/TotalLen/len(Raw)；无头代理载荷合成最小 IPv4 + TCP/UDP（IPv4 与 L4 校验和、端口、RFC 5737 占位地址）。
+- 读取：兼容 4 种 magic（LE/BE × 微秒/纳秒）与 RAW/Ethernet（单个 802.1Q VLAN）/NULL/LOOP；包数与字节数上限、单包缓冲 4096 截断并置 Truncated；损坏/截断头、inclLen > 1<<20 返回 ErrInvalidPCAP。
+- 重组：无向五元组稳定 FlowID（1..N），首包发送方为客户端（DirUp）；按 Started 排序 Records，Packets 的 Seq 为 1..N；非空载荷调用 SniffPayload，并内置有界明文 HTTP/1.x 兜底解析（Exchanges、HasHTTP、StatusCode、Request/ResponseTruncated）。
+- 兼容性说明：SPEC 中“合法 IPv4 包（len >= 20 && Raw[0]>>4 == 4）”的版本半字节检查不足以区分明文代理载荷——`GET `（0x47）与 `HTTP/1.`（0x48）的高半字节同样是 4。为保证“代理模式导出的 .pcap 能被本软件无损重开”，pcapLooksLikeIPv4 在该门限外再校验 IHL、IPv4 总长与 TCP/UDP 协议（本软件记录的唯一 L4 范围），否则响应包会被误当 IPv4 原样写出并在重开时丢失。该问题由本卡专项测试发现并修正，已记入 LESSONS.md。
+
+实际运行的命令与结果（SPEC §5 构建级验收）
+1. gofmt -l internal/capture/pcap.go internal/capture/pcap_test.go
+   结果：无输出，退出码 0
+2. go build -p 2 ./...
+   结果：退出码 0
+3. go vet -p 2 ./...
+   结果：退出码 0
+4. go test -p 2 -exec=/usr/bin/true -run '^$' ./internal/capture
+   结果：ok gorequest/internal/capture 0.002s，退出码 0（仅编译测试）
+5. CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...
+   结果：退出码 0
+6. git diff --cached --check
+   结果：退出码 0（新文件先 git add，再对暂存区检查；未跟踪文件不会被裸 git diff --check 覆盖）
+7. go test ./internal/doccheck -count=1（LESSONS.md 更新后校验）
+   结果：ok gorequest/internal/doccheck 0.152s，退出码 0
+
+额外验证（不作为验收依据）
+- go test ./internal/capture -run 'TestPCAP' -count=1
+  结果：ok gorequest/internal/capture 0.429s
+- go test -race ./internal/capture -run 'TestPCAP' -count=1
+  结果：ok gorequest/internal/capture 1.466s
+- 初轮专项测试曾失败：以太网夹具 ethertype 偏移错误、首包切片包含后续包、代理 HTTP 响应被误判为 IPv4；均已在提交前修正，修正后上述测试通过，并已复盘写入 LESSONS.md。
+
+自检程度：构建级（测试未跑）
+- 说明：按 YOLO 预设未运行完整测试套件；上述“额外验证”仅为排查本卡逻辑而单独执行的 pcap 专项测试，不作为正式验收证据。
+
+未完成项
+- 未 push（按要求）。
+- 未实际启动 Wireshark GUI 目视验证导出文件；已用单测校验 pcap 结构、IPv4/L4 校验和以及写后重开往返，建议集成验收时补一次真实 Wireshark 打开验证。
+- 未运行完整 go test ./...（YOLO 构建级预设），其他包是否受注册影响未由全量套件确认；静态检查（build/vet/测试编译）已覆盖。

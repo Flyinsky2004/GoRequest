@@ -1,0 +1,57 @@
+GR59-S 交付记录
+分支 codex/gr59-s
+共同基线 16916699186c6e2a4bf36a28912eb0d8260a07f1
+本地提交 e3ccd3a11825ef5b20f629203450a0f472682c82
+feat(capture): inspect initial protocols and retain bounded TUN and proxy packets
+仅本地提交，未 push。SPEC.md 未修改，SPEC.md 与 result.txt 均未提交。
+
+自检程度：构建级（测试未跑）
+按 SPEC.md §5 仅编译抓包测试，未执行用例。单独执行了 LESSONS.md 要求的文档校验。
+环境 go1.27.4 darwin/arm64
+
+改动文件清单
+M	LESSONS.md
+A	internal/capture/packet_store.go
+A	internal/capture/packet_store_test.go
+M	internal/capture/proxy_handler.go
+M	internal/capture/records.go
+M	internal/capture/relay.go
+M	internal/capture/session.go
+A	internal/capture/sniff.go
+A	internal/capture/sniff_quic.go
+A	internal/capture/sniff_test.go
+M	internal/capture/stack_service.go
+M	internal/capture/stack_tcp.go
+M	internal/capture/stack_udp.go
+
+实际执行的 §5 检查及结果
+1. gofmt -l internal/capture/sniff.go internal/capture/sniff_quic.go internal/capture/sniff_test.go internal/capture/packet_store.go internal/capture/packet_store_test.go internal/capture/stack_service.go internal/capture/stack_tcp.go internal/capture/stack_udp.go internal/capture/proxy_handler.go internal/capture/relay.go internal/capture/records.go internal/capture/session.go
+   退出 0，输出为空。
+2. go build -p 2 ./...
+   退出 0，本机构建通过。
+3. go vet -p 2 ./...
+   退出 0，静态检查通过。
+4. go test -p 2 -exec=/usr/bin/true -run '^$' ./internal/capture
+   退出 0，仅编译通过，/usr/bin/true 代替测试二进制。
+5. CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...
+   退出 0，Windows amd64 无 CGO 交叉构建通过。
+6. git diff --check
+   退出 0，无空白错误。
+
+其他检查及操作
+- go version、git status -sb、git log -1 --oneline、git rev-parse HEAD、git branch --show-current 均退出 0，已核对工具链、基线与分支。
+- gofmt -w internal/capture/sniff.go internal/capture/sniff_quic.go internal/capture/sniff_test.go internal/capture/packet_store.go internal/capture/packet_store_test.go internal/capture/stack_service.go internal/capture/stack_tcp.go internal/capture/stack_udp.go internal/capture/proxy_handler.go internal/capture/relay.go internal/capture/records.go internal/capture/session.go 退出 0。
+- go build -p 2 ./internal/capture 退出 0。
+- go test ./internal/doccheck 退出 0，文档校验通过。
+- git diff、git diff --cached --stat、git diff --cached --check、git diff --exit-code 均退出 0，复核了暂存内容与文件范围。
+- git commit 与 git show --stat --oneline -1 退出 0，13 个文件均在白名单内。
+- 中断恢复时缓存的命令封装首次调用失败，重新定义后完成磁盘检查。分段 Host 问题与恢复过程已记入 LESSONS.md。
+
+实现与边界
+- TCP 识别 HTTP/1.x、TLS、SSH、DNS，UDP 识别 DNS 和 QUIC v1/v2。QUIC 只处理客户端 Initial，保留 SNI 和首个可显示 ALPN，不解密应用数据。测试样本按 RFC 9001 和 RFC 9369 附录 A 的公用参数独立构造。
+- 每方向最多尝试前 8 个非空载荷块。TUN 通过五元组关联原始包，分片续包需要已有首片端口映射。记录中的 PacketCount 反映当前保留包数。
+- 代理 HTTP 记录结构化交换与上下行摘要，CONNECT 保留双向首块摘录。TUN 明文 HTTP 只保存首轮交换。每方向正文最多 64 KiB，头字段最多 512 项、64 KiB。
+- 未增加依赖，冻结接口与 Record.Target 格式保持不变。
+
+未完成项与待验
+白名单内无已知待编码项。抓包单测、模糊测试、竞态检测、真实代理和 TUN 收发、Windows 运行验证均未执行。与其他分支的 FilterPackets 等后端合并后的行为待集成验证。

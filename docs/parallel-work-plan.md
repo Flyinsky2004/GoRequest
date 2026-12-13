@@ -167,6 +167,12 @@
 | B06 | CC-B06（当前配置默认模型） | `../GoRequest-B06` / `cc/B06-local-history` | 已集成，自动化通过；人工/平台验收待补 | `c78f468` / `c5548f1` + 集成修复 | 基线 `c0b4f61`；Herdr `t26`，`B06 本地历史 · CC`；在现有元数据历史上补快照/筛选/限额/隐私 |
 | B07 | CC-B07（当前配置默认模型） | `../GoRequest-B07` / `cc/B07-git` | 已集成，自动化通过；人工/平台验收待补 | `80014fd` / `0bee8f4` + 集成修复 | 基线 `c0b4f61`；Herdr `t27`，`B07 Git 工作流 · CC`；独立 Git 服务、面板及 hook/凭据策略 |
 | B08 | agy-B08（Argon Medium） | `../GoRequest-B08` / `agy/B08-import-export` | 已集成，自动化通过；人工/平台验收待补 | `6cf5fbd` / `0be5ae5` + 集成修复 | 基线 `c0b4f61`；Herdr `t28`，`B08 导入导出 · agy Argon`；cURL/Postman/便携包及变更预览 |
+| GR59-S | Codex | `../.worktrees/gr59-s` / `codex/gr59-s` | 已合并并清理；GR59 定向用例通过 | `e3ccd3a` / `e2157f4` | 协议嗅探引擎、有界 PacketStore 与实时接线；Herdr `t1nk` |
+| GR59-P | Claude Code | `../.worktrees/gr59-p` / `claude/gr59-p` | 已合并并清理；GR59 定向用例通过 | `8f007da`、`7a5090c` / `3e7fd24` | PCAP 编解码与离线流重组；Herdr `t1nm` |
+| GR59-H | Claude Code | `../.worktrees/gr59-h` / `claude/gr59-h` | 已合并并清理；GR59 定向用例通过 | `d31061c` / `b860105` | 本地历史存储；Herdr `t1nn` |
+| GR59-F | Claude Code | `../.worktrees/gr59-f` / `claude/gr59-f` | 已合并并清理；GR59 定向用例通过 | `8291908` → `bb785a5` / `4284b87` | 包解析/Hex/过滤；返工修正代理明文 HTTP 的 IPv4 误判；Herdr `t1np` |
+| GR59-D | Claude Code | `../.worktrees/gr59-d` / `claude/gr59-d` | 已合并并清理；文档检查通过 | `c29bbff` / `97f31e0` | 帮助与验收文档；I-01–I-06 保持待验；Herdr `t1nr` |
+| GR59-U | Claude Code | `../.worktrees/gr59-u` / `claude/gr59-u` | 已合并并清理；GR59 定向用例通过 | `7ebcb8e` → `651c9e5` / `9ba7d00` + `9eac313` | 抓包详情 UI/导出/打开/历史；返工内存 Entry；集成修复按钮可见性；Herdr `t1nq` |
 | 其余未勾选任务 | 未分配 | 尚未创建 | 未分配 | 无 | 等后续派工逐项登记 |
 
 本轮启动记录：`/private/tmp/gorequest-agy-20261106/sessions.json`；每项同目录有 `<ID>.prompt.txt`、`<ID>.retry.log`、`<ID>.retry.output.json`。这些是本机临时运行资料，不提交 Git，后续可能清理；长期交付证据由各 agent 写入各自分支 `docs/task-results/<ID>.md`。首次 auto 启动因账号不支持及后台命令无法交互授权而退出；accept-edits + 会话命令 allow 规则重试同样被拒绝，均已退出，未产出功能改动。不修改用户全局设置。随后按用户指定的新版说明，用 Herdr app 在 GoRequest space 新建 B01/B05 两个标签页并交互启动 agy。首次启动分别为 `t1j`、`t1k`，当时状态 blocked，屏幕为 “Do you trust the contents of this project?”；当时依 hc 手册等待用户确认；后续已获明确 Full Access 授权并解除。最新启动句柄另记本机 `herdr-sessions.json`。PID 仅表示历史启动进程，后续查询应结合进程、日志和分支提交确认状态。启动前确认另有 `ui-stage3` worktree，两个 agy 均被要求不触碰它或 main；主目录的示例环境和 `.claude/` 保持原状。
@@ -1746,3 +1752,26 @@ K、R、B 的共同基线为 `3399f63`。K 提交 `6455859` 后，U 与 M 从该
   - `go build -p 2 ./...`、`go vet -p 2 ./...`
   - `CGO_ENABLED=0` 四目标（`darwin/arm64`、`darwin/amd64`、`windows/amd64`、`windows/arm64`）`go build -p 2 ./...`
 - **未验证边界**：本轮未修改、重签或替换 `/Applications/GoRequest-GR57.app` 或 `/Applications/GoRequest.app`，未提权、未安装或重载 Helper、未改动系统代理或路由、未采集真实网络流量。GR57 实测中两次约 15 毫秒卸载 `utun` 的实机首因尚未在真实设备上复现证实；后续若在 macOS 实机启用新诊断复制排查或 `GRM2`（全部公网 IPv4），需由用户确认后重新构建并重新授权安装 Helper。[GR58 验收条目](gr53-acceptance.md#8-gr58-诊断活动流与全部公网-ipv4) 全部保持「待验」，§3 总清单保持未勾选。
+
+## 59. GR59 协议嗅探、逐包检查、PCAP 与本地历史（2026-12-13）
+
+用户要求在 GR58 基础上补齐 Wireshark 式能力：应用层协议嗅探、逐包检查与 Hex/ASCII、PCAP 导出/打开、本地抓包历史。按 `/orchestrator` YOLO 预设执行（默认模型、构建级验收、跳过权限确认），共同基线 `1691669`（冻结 `internal/capture/inspect_types.go`、`inspect_api.go` 及 Record/Session 只读扩展）。agy（Herdr `t1nc`）在专用 space 启动六路 worktree：GR59-S 交 Codex，GR59-P/H/F/D/U 交 Claude Code。完整证据见 [GR59 集成报告](task-results/integration-GR59-2026-12-13.md)。
+
+### 59.1 交付与返工
+
+- **GR59-S**（`e3ccd3a`）：TCP HTTP/TLS/SSH/DNS 与 UDP DNS/QUIC Initial 嗅探、有界并发 PacketStore，以及 stack/proxy/records/session 采包接线。
+- **GR59-P**（`8f007da`、`7a5090c`）：Wireshark 兼容 PCAP 写入/读取（RAW/Ethernet/NULL/LOOP）与离线流重组。
+- **GR59-H**（`d31061c`）：本地历史存储（原子读写、索引、上限滚动、损坏容错）。
+- **GR59-F**（`8291908` → `bb785a5`）：IPv4/TCP/UDP 头字段、16 列 Hex+ASCII、包过滤；返工修正代理明文 HTTP 载荷被误判 IPv4。
+- **GR59-D**（`c29bbff`）：更新 [gr53-help.md](gr53-help.md) 与 [gr53-acceptance.md](gr53-acceptance.md)，新增 I-01–I-06，全部保持「待验」。
+- **GR59-U**（`7ebcb8e` → `651c9e5`）：抓包页流详情/逐包/Hex/HTTP 交换面板、PCAP 导出/打开、本地历史抽屉；返工把「在请求页打开」草稿改为仅内存 `RequestEntry`（空基线、不写盘、不进 `project.Requests`）。
+
+### 59.2 合并、集成修复与验证
+
+agy 在限额停摆前已合入 S/P/H/F（`e2157f4`、`3e7fd24`、`b860105`、`4284b87`）。接管会话合入 D（`97f31e0`）与 U（`9ba7d00`）；U 合并时 `LESSONS.md` 冲突按保留 main 条目、末尾追加 U 教训处理。首次实际运行 U 的 `TestGR59CaptureInspectFlowPacketsAndHex` 发现「在请求页打开」按钮位于 210-DIP Scroll 内容末尾，完整交换时滚出可视区、点击不触发（`tabs=0`、仍在 `/capture`）；`9eac313` 将操作移到滚动区外固定行并记录 LESSONS，重跑通过。
+
+验证（均在 main 实际执行并退出 0）：`gofmt`（改动文件无输出）、`go build -p 2 ./...`、`go vet -p 2 ./...`、`go test -p 2 -exec=/usr/bin/true -run '^$' ./...`（仅编译）、`CGO_ENABLED=0` 交叉构建 `darwin/amd64`、`windows/amd64`、`windows/arm64`、`go test -count=1 -run 'TestGR59' ./internal/capture ./internal/desktop` 与 `go test ./internal/doccheck`。**未运行全量测试/`-race`，未做真实窗口、系统文件对话框、真实 .pcap/Wireshark 往返与实机抓包验收**；验收矩阵 I-01–I-06 保持待验，§3 总清单不勾选。
+
+### 59.3 清理
+
+各 agent 的 `result.txt` 已保存为 `docs/task-results/gr59/GR59-{S,P,H,F,D,U}.txt`；六个 worktree 删除未跟踪 `SPEC.md`/`result.txt` 后以不带 `--force` 的 `git worktree remove` 移除，六个已合并分支以 `git branch -d` 删除；关闭本轮专用 Herdr space `sp5ff33cca3d45e71c659b657df5f1bdf2`（终端 `t1nk`、`t1nm`、`t1nn`、`t1np`、`t1nq`、`t1nr`，返回 `ok:true`），保留编排会话 agy `t1nc`（因额度上限停摆）与用户会话。当前仅剩主 worktree 与 `main`；未 push。

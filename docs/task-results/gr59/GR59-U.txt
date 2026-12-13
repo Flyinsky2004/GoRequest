@@ -1,0 +1,89 @@
+GR59-U 交付结果（含独立验收返工）
+==================================
+
+提交
+----
+- 分支：claude/gr59-u
+- 共同基线：1691669
+- 首轮交付：7ebcb8e feat(capture): add GR59 flow inspection, PCAP export/open and local history
+- 验收返工：651c9e5 fix(capture): give the captured-HTTP draft a real in-memory request entry
+- 当前 HEAD：651c9e5
+- 未提交：SPEC.md（任务输入）、result.txt（本文件），按要求不提交；未 push。
+
+返工内容（针对独立验收缺陷）
+----------------------------
+- 缺陷：首轮 GR59CaptureOpenInRequests 创建 Kind=request 但 Entry==nil 的 Tab。
+  requestFromTab/saveTab 直接返回 “no request”，草稿无法发送或保存；多处视图对
+  tab.Entry 无判空解引用，存在空指针风险；首轮测试还断言 Entry==nil。
+- 修正（internal/desktop/capture_inspect_ui.go）：
+  - 草稿改为持有仅存在于内存的 *core.RequestEntry：
+    Request{SchemaVersion=core.SupportedSchemaVersion, Protocol=core.ProtocolHTTP,
+    Name=标题, ID=capture-draft-<8位随机hex>（并检查不在 ps.project.Requests）,
+    HTTP{Method, URL=ex.URL, Query 留空, Headers 原样取自 ex.RequestHeaders,
+    Body 按 gr59DraftBodyIndex 对应类型由 ex.RequestBody 解析（失败回退 text）}}。
+  - RelPath=collections/<core.Slug(标题)>.request.yaml，用 Store.Exists 依次追加
+    -2、-3… 避开已有文件；BaselineDigest 与 Tab.Baseline 保持空串。
+  - 不调用 NewRequest/SaveRequest*/createRequestIn，不加入 project.Requests；
+    Tab.Entry 指向该内存 entry，字段由 fillTabFromRequest 填充，Dirty=true。
+- 测试（internal/desktop/capture_test.go）：改为断言 Entry/Request 非 nil、
+  ID 形如 capture-draft-<8hex> 且不在 project.Requests、len(project.Requests)
+  未变、RelPath 在 collections/ 下且 .request.yaml、两个 baseline 为空、
+  Store.Exists(RelPath)==false（未写盘）、requestFromTab(tab) 无错误。
+- LESSONS.md：按模板追加本次教训（无 Entry 的 request 草稿不能发送/保存，
+  内存草稿必须带内存 Entry + 空基线），go test ./internal/doccheck 通过。
+
+改动文件
+--------
+首轮 7ebcb8e（均在 SPEC 白名单内）：
+- internal/desktop/capture_controller.go
+- internal/desktop/capture_ui.go
+- internal/desktop/capture_inspect_ui.go（新建）
+- internal/desktop/capture_i18n.go
+- internal/desktop/capture_test.go
+返工 651c9e5：
+- internal/desktop/capture_inspect_ui.go
+- internal/desktop/capture_test.go
+- LESSONS.md（新教训）
+
+功能概述（首轮已实现，返工未回退）
+----------------------------------
+- 嗅探协议徽章/摘要与应用层协议筛选（活动流、已结束流、离线归档）。
+- 流详情：逐包列表与搜索、IPv4/TCP/UDP 与嗅探概览、Hex/ASCII（Raw/Payload/
+  Text + 复制）、明文 HTTP 结构化展示、「在请求页打开」未保存草稿（本次返工
+  修正为可发送/可保存的内存 Entry 草稿，仍不自动写盘）。
+- PCAP 导出（原生保存框、默认时间戳文件名、成功自动 ImportFile "exported"）与
+  打开（离线横幅 + 返回实时，不影响实时会话）。
+- 本地历史：保存、列表、离线打开、内联重命名、删除、配置目录说明。
+
+实际运行的自检命令与结果（返工后重跑）
+--------------------------------------
+1) gofmt -l internal/desktop/capture_controller.go internal/desktop/capture_ui.go \
+     internal/desktop/capture_inspect_ui.go internal/desktop/capture_i18n.go \
+     internal/desktop/capture_test.go
+   → 输出为空，退出 0。
+2) go build -p 2 ./...
+   → 退出 0。
+3) go vet -p 2 ./...
+   → 退出 0。
+4) go test -p 2 -exec=/usr/bin/true -run '^$' ./internal/desktop
+   → ok gorequest/internal/desktop 0.005s（仅编译测试，未执行用例）。
+5) CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...
+   → 退出 0。
+6) git diff --check
+   → 退出 0（提交前另执行 git diff --cached --check，退出 0）。
+额外：go test ./internal/doccheck → ok 0.130s（LESSONS.md 模板与链接校验通过）。
+
+自检程度
+--------
+- 构建级（测试未跑）。仅证明格式、编译、vet、测试源码可编译、Windows 交叉编译
+  与 LESSONS 文档校验通过；两个新增用例仍未实际运行，未取得运行结果。
+
+未完成项 / 边界
+---------------
+- internal/capture 的嗅探器、PCAP 编解码、历史存储、逐包解析实现位于并行
+  GR59-P/H/F/S，本 worktree 基线尚未合并；合并前 ExportPCAPFile/OpenPCAPFile/
+  OpenHistoryStore/ParsePacketView/FilterPackets 返回 ErrInspectUnavailable 或
+  零值视图，UI 已降级（本地 Hex/过滤、本地化错误提示），真实 PCAP 往返与历史
+  落盘需合并后复验。
+- 未运行新增 headless 用例，未做真实窗口/文件对话框/真实抓包与真实 .pcap 验证。
+- 未执行 go test -race 与完整测试套件。

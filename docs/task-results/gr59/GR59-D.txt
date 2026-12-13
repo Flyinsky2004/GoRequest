@@ -1,0 +1,31 @@
+GR59-D 交付结果
+================
+
+提交哈希：c29bbff5a2897d08928ac246de818b87b91773e7
+分支：claude/gr59-d（本地 commit，未 push）
+
+改动文件清单（均在 SPEC.md 白名单内）：
+- docs/gr53-help.md：中英文同步更新。顶部状态说明补充 GR59 能力并声明待实机验收；在「记录、隐私与状态 / Records, privacy, and status」内新增应用层协议嗅探、逐包检查与内存上限、明文 HTTP 预览与重放、PCAP 导出/打开与本地历史四组说明；同步修订流记录隐私描述与 HTTPS 嗅探元数据描述；常见故障表新增 HTTPS/QUIC 密文、旧包淘汰、PCAP 拒绝三行；能力边界新增检查仅限明文与握手元数据一条。
+- docs/gr53-acceptance.md：顶部状态与范围补充 GR59；新增说明 bullet；追加「## 9. GR59 协议嗅探、逐包检查、PCAP 与本地历史」表，含 I-01–I-06 六行，维持全文件统一 9 列，状态全部为「待验」。
+
+实际运行命令与结果：
+1. rg -n '^#{1,3} ' docs/gr53-help.md docs/gr53-acceptance.md
+   结果：退出 0；帮助文档中文一至十、英文 1–10 连续对应，验收矩阵 1–9 连续，无跳号。
+2. awk -F'|' '/^\|/ { if (NF != 11) printf "%s:%d: cols=%d\n", FILENAME, NR, NF-2 }' docs/gr53-acceptance.md
+   结果：退出 0，无输出（所有表格行均为 9 列）。
+3. awk -F'|' '/^\|/ { if (NF != 4) printf "%s:%d: cols=%d\n", FILENAME, NR, NF-2 }' docs/gr53-help.md
+   结果：退出 0，无输出（帮助表格所有行均为 2 列）。
+4. git diff --check
+   结果：退出 0，无空白错误；提交前另执行 git diff --cached --check，退出 0。
+5. go test -p 2 -exec=/usr/bin/true -run '^$' ./internal/doccheck
+   结果：退出 0，输出 `ok gorequest/internal/doccheck 0.003s`（按 SPEC 仅编译 doccheck 测试包，未运行测试）。
+6. 相对 Markdown 链接存在性核对（对两份文档提取](...) 目标并逐一测试文件存在，忽略 http/# 与锚点）
+   结果：无缺失目标，退出 0。
+
+自检程度：构建级（测试未跑）。SPEC 第 5 节要求的五项静态检查全部实际执行并退出 0；未运行任何产品测试套件，未启动应用或进行实机抓包。
+
+未完成项与边界：
+- GR59 的协议嗅探、逐包检查、明文 HTTP 预览、PCAP 导出/打开与本地历史界面实现不在共同基线 1691669 中（该提交仅冻结契约），文档按契约描述能力；验收矩阵 I-01–I-06 全部保持「待验」，未实测、未宣称通过。
+- 未进行 macOS/Windows 实机、Wireshark 往返、20 条历史上限或 64 MiB/32768 包拒绝路径的实际验证。
+- 未修改 SPEC.md 白名单之外的任何文件；SPEC.md 与 result.txt 未提交。
+- 本轮未出现需要复盘的新错误，故未追加 LESSONS.md。

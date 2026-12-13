@@ -1,0 +1,83 @@
+GR59-H 本地抓包历史存储服务 — 交付结果
+==========================================
+
+提交哈希：d31061c
+分支：claude/gr59-h
+共同基线：1691669
+
+改动文件清单（均为 SPEC 白名单内新建文件）
+------------------------------------------
+- internal/capture/history_store.go      (747 行，新文件)
+- internal/capture/history_store_test.go (685 行，新文件)
+
+未提交内容：SPEC.md（基线起即未跟踪）、result.txt（本文件）。
+未修改白名单外任何文件；LESSONS.md 本轮无新增教训，未改动。
+
+实现要点
+--------
+- init() 调用 registerHistoryStore(openLocalHistoryStore)。
+- 目录/文件布局：调用方 dir（生产由 OpenHistoryStore("") 指向
+  os.UserConfigDir()/GoRequest/capture-history）；目录 0700、文件 0600；
+  index.json + <id>.pcap。
+- List：CreatedAt 降序；index 缺失返回空切片 + nil；过滤缺失/符号链接/
+  非普通文件的孤立条目；index 损坏返回包装 ErrHistoryUnavailable 的清晰
+  错误（不 panic）；空 index 文件按空列表处理。
+- Save：拒绝空 packets；ID 形如 YYYYMMDD-HHMMSS-<8位随机hex> 且保证唯一；
+  空名自动生成 capture-YYYYMMDD-HHMMSS；经 WritePCAP 流式写入临时文件
+  （32 MiB 上限，超限即中止并清理）；先落 <id>.pcap 再原子写 index.json；
+  超过 20 条按 CreatedAt 淘汰最旧条目及其 .pcap 与索引项；index 写失败回滚
+  新 pcap。
+- ImportFile：Lstat 校验普通文件（拒绝符号链接/目录）、≤32 MiB；先经
+  OpenPCAPFile 校验并取真实 FlowCount/PacketCount；再限长原子复制；同样
+  遵守 20 条滚动。
+- Load：id 不存在/文件缺失返回 ErrHistoryNotFound；先 Lstat 拒绝符号链接与
+  非普通文件，再 OpenPCAPFile；archive.Name 覆盖为条目当前 Name。
+- Rename：TrimSpace 后 1..120 字节、拒绝控制字符与非法 UTF-8，原子更新
+  index.json；不存在返回 ErrHistoryNotFound。
+- Delete：先原子写回剔除条目后的 index.json，再仅删除该条目的普通
+  <id>.pcap；符号链接/非普通文件整单拒绝，不触碰目标。
+- 并发：sync.Mutex 串行化全部读写与索引变更；可在 -race 下通过。
+- 路径安全：id 严格限制 [a-z0-9_-]、非空且 ≤128 字节；historyPCAPPath
+  在 Join 后用 filepath.Rel 证明结果严格位于 dir 内。
+- Windows：renameReplaceHistoryFile 在 os.Rename 因目标已存在失败时，
+  仅 Windows 走 Remove+重试的回退；POSIX 保持原子 rename。
+- 零新增依赖，仅标准库；未使用 os.RemoveAll，未操作 dir 之外文件。
+
+实际运行命令与结果（工作区 /Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr59-h）
+----------------------------------------------------------------------------------
+1. gofmt -l internal/capture/history_store.go internal/capture/history_store_test.go
+   输出为空，exit 0
+2. go build -p 2 ./...
+   exit 0
+3. go vet -p 2 ./...
+   exit 0
+4. go test -p 2 -exec=/usr/bin/true -run '^$' ./internal/capture
+   ok gorequest/internal/capture 0.002s，exit 0（仅编译测试）
+5. CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...
+   exit 0
+6. git diff --cached --check（暂存的两个新文件）
+   输出为空，exit 0
+7. go test ./internal/doccheck（LESSONS.md 校验命令）
+   ok gorequest/internal/doccheck 0.368s，exit 0
+8. 额外执行（超出 SPEC §5 构建级要求）：
+   go test -count=1 -race -run '^TestLocalHistoryStore' -v ./internal/capture
+   11 个用例全部 PASS，ok gorequest/internal/capture 2.051s，exit 0
+   覆盖：注册与 Dir、Save/List/Load/Rename/Delete 全链路与权限、
+   空名自动命名与名称校验、20 条滚动淘汰最旧、32 MiB 超限拒绝且无残留、
+   Import 校验/复制/计数/坏文件/超大稀疏文件、损坏 index 容错、非法与
+   穿越 id 拒绝、符号链接 pcap 拒绝、Rename 边界、并发读写。
+
+自检程度
+--------
+构建级（按 YOLO 预设未运行 internal/capture 完整测试套件）。
+补充：本卡新增单测已实际执行并通过（含 -race），但不等同于全包/全仓测试。
+测试按 SPEC §3 在测试内临时替换并恢复 inspectHooks.writePCAP/readPCAP，
+因此在未合并 GR59-P（无 pcap.go）的本分支与合并主线后均可编译并通过。
+
+未完成项 / 边界
+---------------
+- 未运行 go test ./... 全仓套件（SPEC 只要求构建级）。
+- Windows 仅做 CGO_ENABLED=0 交叉编译，未在 Windows 实机运行。
+- 与 GR59-P 真实 PCAP 编解码器的集成只在生产装配后生效；本卡测试使用
+  约定的桩函数，未验证真实 WritePCAP/OpenPCAPFile 字节级往返。
+- 桌面 UI 接线不在本卡白名单内，属于其他并行卡。

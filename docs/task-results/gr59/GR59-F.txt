@@ -1,0 +1,58 @@
+# GR59-F 交付结果（含定点返工）
+
+- 分支：`claude/gr59-f`（worktree `/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr59-f`）
+- 共同基线：`1691669`
+- 当前交付提交：`bb785a5c0f04c69938c1476774267d3b43639d34`
+  - `fix(capture): reject ASCII proxy payloads in IPv4 detection`
+- 首轮提交（已被本轮返修提交修复）：`8291908a201caf9a9f2acf73cfa7a0d8344dfa90`
+  - `feat(capture): add GR59 packet view parsing, hex dump and filters`
+- 两次均为本地 commit，未 push。
+- 未提交文件：`SPEC.md`（任务说明）、`result.txt`（本文件），按要求不进入提交。
+
+## 本轮返修（独立验收反馈）
+
+- 缺陷：首轮 `parsePacketView` 仅凭 `len(raw) >= 20 && raw[0]>>4 == 4` 与 IHL 范围判定 IPv4。代理模式明文 HTTP 记录（`L4Proto=TCP`、`PayloadOffset=0`）的 `Raw` 以 `GET ...`（'G'=0x47，IHL 28）或 `HTTP/1.1 ...`（'H'=0x48，IHL 32）开头，长度足够时被误判为 IPv4，`IPProto` 非 6/17，最终 `HasIPv4=true`、`PayloadLen=0`、`PayloadText` 为空、`Sniff=nil`，代理 HTTP 包检查失效。
+- 修复：新增 `looksLikeIPv4(pkt, raw, ihl)` 守卫：
+  - `pkt.L4Proto == HTTP || CONNECT` 时绝不按 IPv4 解析；
+  - 要求 IPv4 TotalLen（`raw[2:4]`）≥ IHL；
+  - `L4Proto == TCP` 要求 `raw[9] == 6`；`L4Proto == UDP` 要求 `raw[9] == 17`；`L4Proto` 为空（或未知提示）只接受 `raw[9] ∈ {1, 6, 17}`，保留 ICMP 用例且不与明文 ASCII 冲突。
+- 回归单测：≥40 字节的 `"GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n"` 与 `"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n"`，分别在 `L4Proto=TCP` 与 `L4Proto=""`、`PayloadOffset=0` 下断言 `HasIPv4=false`、`HasTCP=false`、`PayloadOffset=0`、`PayloadLen==len(raw)`、`PayloadText==string(raw)`；另补 HTTP/CONNECT 拒绝、传输提示与 IP 协议字节不一致、TotalLen < IHL 三个守卫用例。
+
+## 改动文件清单
+
+| 文件 | 变更 | 说明 |
+| --- | --- | --- |
+| `internal/capture/packet_view.go` | 新建 + 返修（386 行） | `parsePacketView`、`formatHexDump`、`filterPackets`、`looksLikeIPv4` 及内部辅助函数，`init()` 调用 `registerPacketView` 注册；零新增依赖，纯 Go 标准库。 |
+| `internal/capture/packet_view_test.go` | 新建 + 返修（566 行） | IPv4+TCP（IP/TCP 选项、多 Flags）、IPv4+UDP、代理纯载荷、ASCII 载荷防误判、截断/畸形包全前缀防 panic、Hex+ASCII 对齐、可打印载荷与截断、过滤全字段组合与深拷贝隔离、注册生效验证。 |
+| `LESSONS.md` | 更新既有条目 + 新增条目 | 既有“测试和文档核对断言必须对照实际输出规则”条目 Seen 2× → 3×（2026-12-13）；新增“按版本半字节识别 IPv4 前必须结合记录协议来源和明文 ASCII 载荷排除误判”条目（Seen 1×）。 |
+
+SPEC 白名单之外未改动任何文件；冻结契约 `inspect_types.go`、`inspect_api.go` 及其他 `internal/capture/*.go` 均未触碰。
+
+## 实际运行命令与结果（返修后复验）
+
+SPEC §5 验收序列（全部退出 0）：
+
+1. `gofmt -l internal/capture/packet_view.go internal/capture/packet_view_test.go` → 输出为空。
+2. `go build -p 2 ./...` → 退出 0（PASS）。
+3. `go vet -p 2 ./...` → 退出 0（PASS）。
+4. `go test -p 2 -exec=/usr/bin/true -run '^$' ./internal/capture` → `ok gorequest/internal/capture 0.002s`（仅编译测试，未运行）。
+5. `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...` → 退出 0（PASS）。
+6. `git diff --check`（提交前另对暂存文件执行 `git diff --cached --check`）→ 退出 0，无空白/冲突标记问题。
+
+额外补充验证（不替代测试套件）：
+
+- `go test -p 2 -run 'TestGR59' -count=1 ./internal/capture` → `ok gorequest/internal/capture 0.612s`，含新增误判回归在内的本卡专项单测全部通过。
+- `go test ./internal/doccheck` → `ok gorequest/internal/doccheck 0.346s`，LESSONS.md 模板校验通过。
+
+首轮验证中修正过的问题（均在首轮提交前完成）：测试期望值 3 处与实现语义不符、TCP 越界夹具未命中夹紧分支、`writeHexOffset` 手工截断会在大输入回绕。返修轮另修复上述 IPv4 误判缺陷。
+
+## 自检程度
+
+**自检程度：构建级（测试未跑）**——按 SPEC §5 的 YOLO 预设完成全部构建级验收命令；测试套件未作为验收运行。另行运行了 GR59 专项单测与 doccheck 作为补充证据（见上），但不代表全量测试通过。
+
+## 未完成项与边界说明
+
+1. 全量测试套件未运行（SPEC 规定构建级验收），未执行 `-race`；本卡为纯函数、无并发状态。
+2. `SniffPayload` 依赖其他 GR59 任务注册嗅探器；本基线未注册，因此 `AppProto` 与 `Sniff.Proto` 同步路径只做了条件断言，未在真实嗅探器实现下验证。
+3. 新守卫在 `L4Proto` 为空时只接受 IPProto `1/6/17`，其他协议号（如 GRE 47）的 IPv4 帧会显示 `HasIPv4=false`；这是按验收要求收紧的范围限制，如后续需要展示其他协议需扩展白名单。
+4. 本卡不涉及桌面 UI 与真实抓包入口；未做窗口级或实机验证。
