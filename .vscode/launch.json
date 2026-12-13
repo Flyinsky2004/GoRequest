@@ -35,6 +35,16 @@
       "console": "integratedTerminal"
     },
     {
+      "name": "Build: macOS arm64 DMG",
+      "type": "go",
+      "request": "launch",
+      "mode": "auto",
+      "program": "${workspaceFolder}/scripts/build-macos-arm64-dmg",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
       "name": "Test: core package",
       "type": "go",
       "request": "launch",
