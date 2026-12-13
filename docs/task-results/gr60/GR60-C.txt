@@ -1,0 +1,102 @@
+# GR60-C 交付结果（含独立审查返修）
+
+- 任务：在任意宿主系统粘贴 Windows Chrome "Copy as cURL (cmd)" 后还原一条请求
+- 分支：claude/gr60-c（共同起点 c8f9295）
+- 提交：
+  - `2c4b41cb2fd0beca8c44e75234885fd9294b3453` `feat(curl): decode Windows Chrome cmd cURL paste syntax`
+  - `8b44a3a91889d4741ddeccfb7ea41a023f8f1e4d` `fix(curl): enforce cmd single-command policy inside quoting`（审查返修）
+  - `759331728cb47d90c7522ffc72fd350979dbf434` `docs(lessons): record GR60-C cmd lexer policy review`
+- 结论：**构建级通过，测试未跑**（按用户要求只编译，不执行任何测试/应用/网络）
+
+## 1. 文件清单（仅白名单）
+
+| 文件 | 变更 |
+| --- | --- |
+| internal/core/interop_curl_cmd.go | 新增/修改：`looksLikeWindowsCmdCURL` 检测、`cmdCURLLexer`、`tokenizeCURLCmd`、`hasCmdCURLNonSpace` |
+| internal/core/interop_curl.go | +8/−1：`tokenizeCURL` 在 CRLF 归一后按可靠 cmd 信号分流；`looksLikeCURLInput` 补 `curl.exe\t` |
+| internal/core/interop_curl_windowscmd_test.go | 新增：跨平台回归测试（无 build tag，不用 `_windows.go`） |
+
+未改 SPEC.md、账本、LESSONS.md、主工作区或其他 worktree；未 push/merge/PR/启动其他代理；未触碰抓包、路由或系统设置。
+
+## 2. 实现要点（与 SPEC §3 对应）
+
+- 单遍、有状态：`tokenizeCURLCmd` 一次左到右扫描；cmd 去转义后直接喂给融合的 CommandLineToArgvW 层，不生成中间字符串、不对同一内容二次反转义。
+- 检测与解码都理解引号上下文：`looksLikeWindowsCmdCURL` 镜像 POSIX 单引号、双引号、ANSI-C、反斜杠与注释状态，仅在引号外遇到 `^"`（token 起点或长选项 `=` 之后）或真实行末 `^`+LF/CRLF 时才进入 cmd 路径；其余保持原 POSIX 路径逐字节不变。
+- cmd 层：`^X`→字面 X（`^^`→`^`，`^&`/`^( `/`^)`/`^{`/`^}` 等为数据）、行末 `^`+换行作为语法续行删除；折叠后的孤立 `^ ` 续行标记只删除 caret、不吞下一参数、不拼多余空格。
+- argv 层：反斜杠序列按 2n/2n+1 规则处理；因此样例中的 `^\^"` 输出单个 `"`，`^"..."^"` 成对作为参数边界，JSON/字面路径中的多反斜杠与转义不被破坏。
+- 单条命令限制（含审查返修）：
+  - 未转义 `|`、`<`、`>` 与 `&&` 链式执行在任何引号状态都 blocked；未引用 `&` blocked。
+  - 未引用 `;` blocked；引用内（`^"..."^"` 与原生 `"..."`）的 `;` 作为数据，示例与 sec-ch-ua 中的分号正常。
+  - 引用内普通 URL 中的单个 `&` 作为数据保留；`&&` 仍按链式执行拦截。
+  - 反引号与 `$()` 在**所有**引号状态都 blocked：修复了 cmdQuoted（原生双引号）分支提前 continue 放过命令替换的问题。
+  - 不是 caret 续行的真实换行（LF/CRLF；CRLF 先归一为 LF）若后面还有非空白内容，按“另一条命令”blocked；仅尾随空白允许。
+  - 未闭合引号报错；末尾悬挂 `^` 明确报错；loss/error 文案只含结构信息，不含原请求内容；不解析 `%VAR%`、不调用 shell。
+- 保密：cookie 仍走既有 `cookie_header` 秘密槽，`x-csrf-token` 走敏感 header 槽，磁盘不落明文。
+
+## 3. 样例预期 token（21 个，LF、CRLF、折叠单行三种输入一致）
+
+```
+curl
+--url
+https://example.invalid/api/collect?a=1&b=2
+-H
+accept: */*
+-H
+accept-language: en-US,en;q=0.9,zh-CN;q=0.8
+-H
+content-type: application/json
+-b
+example_session=demo-only
+-H
+sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24"
+-H
+sec-ch-ua-platform: "Windows"
+-H
+user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/158.0
+-H
+x-csrf-token: demo-only
+--data-raw
+{"type":"page_engagement","visitor_id":"demo","visible_ms":1328,"scroll_depth":100}
+```
+
+解析预期：POST；URL 基址 `https://example.invalid/api/collect`；查询 `a=1`、`b=2`；7 个 `-H` + 1 个 `-b` 共 8 个 header；`Cookie={{secret.cookie_header}}`、`x-csrf-token={{secret.x_csrf_token}}`；JSON body 中 `type`/`visitor_id` 为字符串，`visible_ms=1328`、`scroll_depth=100` 为数字。（返修后这些断言未变，引用内分号/`^&` 仍按数据解码。）
+
+## 4. 审查返修内容（8b44a3a）
+
+1. **原生双引号内命令替换**：`cmdQuoted` 分支不再提前跳过检查；反引号与 `$()` 移到所有引号状态之前统一 block。回归：`native double quote backtick substitution blocked`、`native double quote dollar substitution blocked`。
+2. **未引用分号**：未引用 `;` 按单条命令限制 block；引用内 `;` 数据保留。回归：`unquoted semicolon blocked`、`native double quote semicolon stays data`（fixture 中 sec-ch-ua/accept-language 分号断言不变）。
+3. **未续行新命令**：非 caret 续行的真实换行且后续有非空白内容时 block；纯尾随空白允许。回归：`uncontinued line break starts another command`、`CRLF uncontinued line break starts another command`、`trailing line break is allowed`。
+4. **引用内单个 `&`**：`^"..."^"` 或原生引号内单个 `&` 作为 URL 查询数据保留；未引用 `&` 与任何位置的 `&&` 仍 block。回归：`single ampersand inside quotes stays data`、`double ampersand inside quotes blocked`；原 `unescaped ampersand blocked` 断言保持通过（静态核对）。
+5. **原断言复查**：fixture 三形态 exact token、Parse/Stage、检测表、POSIX 回归、原 blocked 用例均逐条按新规则重新核对，无冲突；样例 token 序列不变。
+
+## 5. 实际命令与结果（提交后最终树）
+
+| 命令 | 结果 |
+| --- | --- |
+| `gofmt -l internal/core/interop_curl.go internal/core/interop_curl_cmd.go internal/core/interop_curl_windowscmd_test.go` | 无输出（exit 0） |
+| `go build -p 2 ./...` | exit 0 |
+| `go vet -p 2 ./...` | exit 0 |
+| `go test -p 2 -exec=/usr/bin/true -run '^$' ./...` | exit 0；全部包 `ok` 或 `[no test files]`，**仅编译**，`/usr/bin/true` 替代执行，未运行任何测试函数，输出不代表测试通过 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...` | exit 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -p 2 ./...` | exit 0 |
+| `git diff --check`、`git diff --cached --check`、`git show --check HEAD` | 无异常 |
+| `git show --stat HEAD` | 返修仅 2 个白名单文件，+140/−24 |
+
+新增词法文件无 build tag，Windows 交叉编译与当前宿主（darwin/arm64）使用同一文件，已两平台编译验证。
+
+## 6. 未完成项与原因
+
+- **测试未执行**：用户指定构建级，仅编译。全部用例（fixture 三形态、token 表、检测表、ParseCURLCommand、StageCURLImport、自动格式识别、返修新增用例）均未实际运行，预期值来自逐字节静态推演。
+- **doccheck 未做内容校验**：LESSONS.md 已按模板追加本轮复盘条目（`7593317`），`go test -p 2 -exec=/usr/bin/true -run '^$' ./internal/doccheck` 仅编译通过；因用户只允许编译，未执行内容校验。
+- **真实窗口/粘贴控件未验证**：desktop cURL 入口为单行 `ui.TextInput`，`StageImportPreview` 仅 TrimSpace，故按“换行折为空格”实现孤立 caret 续行标记；未在真实窗口执行粘贴。
+- **Windows 实机未验证**：未在 Windows Chrome/Edge 上实采命令；实现为纯 Go、与宿主无关（含 `curl.exe`）。
+
+## 7. 未验证的风险与边界
+
+- 测试断言未实跑；若未来运行发现期望值与实际输出不符，按 LESSONS 要求先核对实际输出规则再修正。
+- 检测边界：POSIX 输入若在 token 起点或 `=` 后出现字面 `^"`，会被判定为 cmd（SPEC 认可的可靠信号，属有意取舍）；普通 URL 字面 `^`、单/双引号内正则、ANSI-C 数据已有回归用例保持 POSIX。
+- cmd 路径中，引号外 token 内部的 `^ `（转义空格）按折叠续行标记处理会拆成两个参数；Chrome 不产生该形态，属为支持折叠粘贴的取舍。
+- 引用内 `|`、`<`、`>` 未转义时仍保持 blocked（比 POSIX 双引号更严格；Chrome 会给它们加 caret 转义，不影响真实样例）。
+- 折叠后的输入若既无 `^"` 又无保留的 `^`+换行，无法识别为 cmd，仍走 POSIX（Chrome 通常给参数加引号，不影响样例场景）。
+- 原生双引号只有在本路 cmd 信号已触发后才按 cmd 解码；单独使用原生双引号且无 caret 信号的输入仍走 POSIX（原有路径未变）。
+- 仅内存解析，未发送任何请求；样例全部使用 `example.invalid` 与 `demo-only` 假值。

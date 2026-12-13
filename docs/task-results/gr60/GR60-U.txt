@@ -1,0 +1,77 @@
+GR60-U 交付结果（含独立审查返修）
+====================================
+
+分支 / 基线 / 提交
+- 分支：claude/gr60-u（worktree ../.worktrees/gr60-u）
+- 共同起点：c8f9295；本路开工 HEAD 为 e2c08ea（c8f9295 之后已含 G 的 internal/ipgeo 与两份 resource 提交，符合 SPEC“基线已含 G”）
+- 首轮交付：b4dd41d feat(capture): complete GR60 workspace settings, history and detail tools
+- 审查返修：c8cb5fe fix(capture): share history store and complete GR60 review fixes
+- 未 push；未改 SPEC.md、账本、主工作区或其他 worktree。
+
+审查退回问题与修正
+1) 历史 store 实例与刷新代次
+- 问题：每次调用 capture.OpenHistoryStore 都新建 localHistoryStore，各自持有 mutex；多窗口、自动保存、手动保存、导出导入、重命名/删除并发更新 index.json 会丢记录；旧 reload 可能覆盖新结果；快速重启后旧自动保存成功会覆盖新会话状态。
+- 修正：Manager 按目录懒加载并缓存唯一成功实例（captureHistoryStore，互斥保护）；gr53Capture 在创建控制器时冻结目录，历史闭包只捕获目录与 Manager，后台不再回读 App。所有写盘任务（自动保存、手动保存、导出、重命名、删除）统一经 Manager.goCaptureWrite 登记。
+- 刷新代次：reload 回调按 historyGeneration 丢弃旧结果；重命名/删除成功也推进代次；旧自动保存成功在 generation 不匹配时只刷新历史列表，不写状态、错误或 busy 标志，不影响新会话。
+2) 退出等待
+- 问题：gr53CaptureOnWindowClosed 派发无等待 goroutine，最后一窗退出可能丢档。
+- 修正：cmd/gorequest-desktop/main.go 在 mygo.App.Run() 返回后调用 mgr.WaitCaptureWrites(3s)。计数在 goroutine defer 中完成，不依赖 UI 回调；有界等待不会阻塞 UI 或无限等待。自动保存文案与文档明确：保存的是原始 PCAP，可能含明文载荷、凭据或令牌，并非只有元数据。
+3) 复制语义
+- 问题：gr60HTTPHeadersCopy 按界面 100 行显示上限截断（捕获可有 512 头）；整条请求漏掉单独存储的 HTTPExchange.Host；整条响应缺少协议/状态行；含 NUL 的合法 UTF-8 被当文本复制。
+- 修正：复制不再套用显示上限；请求缺 Host 时补 Host: <ex.Host>；响应输出 Proto StatusCode StatusText；正文仅在 UTF-8 且不含 NUL 时按文本，否则 Hex。Geo Src/Dst 标签改为双语（GeoSourceLabel/GeoDestinationLabel）。
+4) 历史行与标题栏
+- 历史行改为名称单行 + 元数据行 + 独立右对齐操作行，避免英文 Open/Rename/Delete 挤压名称。
+- navHeader 恢复 28 DIP 工作区标签点击区；非堆叠路径把标题栏增高到约 58 DIP（band+36），整行保留底部 6 DIP 留白，品牌保持居中。brand_chrome_layout_test.go 仅同步 compact separator 断言为 58 DIP。
+5) 档案/实时隔离与 geo 竞态
+- 自动保存只使用被冻结的实时会话（final）；打开归档时停止实时会话，自动保存仍写实时包，不写归档包，也不改动归档。新增用例覆盖。
+- geo 首次加载与下载用代次互斥：下载启动即推进 loadGen 并结束 loading；旧加载回调仅在原代次下写状态；窗口关闭同样推进代次。新增“加载阻塞→下载成功→释放旧加载”的用例，断言数据库保留、旧加载被丢弃。
+6) 测试与文档
+- 新增/更新用例源码：512 头完整复制、Host 补全与去重、响应协议行、NUL Hex、Manager 共享 store 并发保存、退出有界等待、档案/实时隔离、快速重启仅刷新历史、geo 加载/下载竞态、历史名称/操作分行。全部只编译不运行。
+- docs/gr60-capture.md 已同步自动保存风险、共享 store/退出等待、复制完整性与 Host/协议行/NUL、geo 双语标签与加载/下载互斥。
+
+文件清单（本轮返修，14 个，全部在白名单内）
+- cmd/gorequest-desktop/main.go（本轮新增白名单：仅 App.Run 返回后的有界退出等待）
+- internal/desktop/manager.go（仅抓包历史共享 store 与退出等待）
+- internal/desktop/nav.go
+- internal/desktop/brand_chrome_layout_test.go（仅 compact separator 断言）
+- internal/desktop/capture_controller.go
+- internal/desktop/capture_ui.go
+- internal/desktop/capture_i18n.go
+- internal/desktop/capture_inspect_ui.go
+- internal/desktop/gr60_capture_copy.go
+- internal/desktop/gr60_capture_geo.go
+- internal/desktop/gr60_capture_session.go
+- internal/desktop/gr60_capture_test.go
+- docs/gr60-capture.md
+- LESSONS.md（本 worktree 追加 4 条返修教训，保留此前条目）
+- 首轮已提交的其余 gr60 文件未在本轮重复改动；SPEC.md、账本、internal/ipgeo、go.mod/go.sum、W/C 路线文件均未修改。result.txt 不入 Git。
+
+实际命令与结果（均在 ../.worktrees/gr60-u 执行）
+- gofmt -l <本卡显式文件清单> → 无输出，退出 0。
+  （首轮曾用未加引号变量拼接文件列表，zsh 不拆分导致 gofmt 报 “no such file or directory”；改为显式文件清单后重跑通过。该输出来自命令构造错误，不是格式问题。）
+- go build -p 2 ./... → 退出 0。
+- go vet -p 2 ./... → 退出 0。
+- go test -p 2 -exec=/usr/bin/true -run '^$' ./... → 退出 0；31 个包 “ok” 仅表示测试包编译通过，true 替代执行，未运行任何用例。
+- go test -exec=/usr/bin/true -run '^$' ./internal/doccheck → ok（仅编译）。
+- CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./... → 退出 0。
+- CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -p 2 ./... → 退出 0。
+- CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -p 2 ./... → 退出 0。
+- git diff --check → 退出 0；暂存后 git diff --cached --check → 退出 0。
+- 提交 c8cb5fe（返修）；首轮提交 b4dd41d。
+- 构建级通过，测试未跑。
+
+未完成项与原因
+- 按用户指定“构建级、不运行测试/应用/抓包/真实网络”，未执行任何 Go 测试、基准、应用窗口、剪贴板、下载或实机抓包；UI、异步、共享 store、退出等待和数据库行为只做到源码检查 + 编译。
+- 未替换已安装应用、未触碰系统路由/Helper、未上传资源或 push。
+
+未验证风险
+- 真实窗口下的历史行布局、58 DIP 标题栏、详情弹窗尺寸、native 剪贴板写入、真实 DB-IP 下载与磁盘历史写入均未实机验证。
+- 退出等待为 3 秒上限；超大 PCAP 在慢设备上可能超过该上限，进程仍会退出，剩余写入是否完成未实测。
+- 共享 store 依赖单进程内 Manager；多进程同时写同一用户配置目录不在本卡范围。
+- gr60 测试中成功加载数据库的用例依赖仓库 resource/*.mmdb，资源缺失时会 skip；本轮未运行，无法确认运行期结果。
+- Windows TUN 配对/受信签名提示仅为文案，Windows 实机 UAC 与组件校验仍待 W 路/实机验收。
+
+冲突与判断
+- 未发现需要停工的 SPEC/代码冲突。
+- 审查允许修改 brand_chrome_layout_test.go 的相关断言与 cmd/gorequest-desktop/main.go 的退出等待，已严格限制在这两处用途；其余白名单外文件未动。
+- 基线比 SPEC 写的 c8f9295 多出 G 的 05858a2/ff94e5a 与 e2c08ea，正是 SPEC 声明“基线已含 G”的状态，按其真实定义接入 ipgeo.Load/Download/Lookup/Version。

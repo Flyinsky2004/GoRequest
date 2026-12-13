@@ -1,0 +1,92 @@
+# GR60-W 交付结果（Windows 配对签名 TUN）
+
+## 1. 结果
+
+- 构建级通过，测试未跑。所有要求的构建、vet 与测试包仅编译命令退出 0；未运行任何测试、未打包、未签名执行、未触发 UAC、未安装驱动或修改系统状态。
+- 本地提交：`4b1c8c0`（首轮交付）、`0d3c5e6`（独立审查返修，当前 HEAD）；均未 push。
+- 共同起点：`c8f9295`。
+
+## 2. 独立审查退回与返修（`0d3c5e6`）
+
+1. **清理失败未阻断发布**：`runOrchestrate` 返回值为匿名，defer 只改写局部 `err`，恢复 `mygo.json`、移除生成文件或种子失败不会传给调用者。已改为命名返回 `(err error)`，defer 执行 `err = finishCleanup(clean, err)`，清理错误经 `errors.Join` 与业务错误合并；任一清理失败使 orchestrate 退出非 0、发布停止。
+2. **信号清理与注册并发**：删除了信号 goroutine 直接运行 cleanup 的实现，改用 `signal.NotifyContext`；信号只取消子进程 context，cleanup 仅在主路径执行一次。所有 `clean.add` 完成后 `seal`，之后注册返回错误，杜绝注册与运行并发。
+3. **Windows 0600/0700 不构成访问控制**：新增 `cmd/gorequest-winpair/private_windows.go`，用 `windows.CreateDirectory` + `SecurityDescriptorFromString("D:P(A;OICI;FA;;;SID)")` 创建 DACL 受保护、仅当前用户可访问的一次性目录，种子文件继承该 ACE；非 Windows 仍用 `os.MkdirTemp`（0700）。
+4. **无法判别的路径被放行**：`checkOutsideRoot` 现对根与目标都做 `filepath.Abs` + `filepath.EvalSymlinks`；仅 `VolumeName` 不同（可确定的跨卷）算仓库外；同卷用 `filepath.Rel` 校验，解析或 `Rel` 错误一律拒绝；指向仓库内的符号链接/联接别名会被识别并拒绝，失败时只按叶路径移除本轮创建的空目录。
+5. **回归源码**：新增/更新用例覆盖 cleanup 封口后拒绝注册、逆序执行与错误合并、业务错误与清理错误同时保留、仓库内别名拒绝、无法解析路径拒绝、前缀兄弟目录放行、私有临时目录创建与命名。
+
+原 `internal/winpair` 格式、`winVerifyBundle` 签名与全部校验、帮助/验收文档、release 工作流与既有文件范围均未改动；新增文件仅在 `cmd/gorequest-winpair/` 下的 OS 区分文件与测试。
+
+## 3. 交付文件（均在白名单内）
+
+| 文件 | 说明 |
+| --- | --- |
+| `internal/winpair/pair.go` | 配对格式与共享校验：8 字节 magic `GR60PAIR` + 版本 + 角色 + 架构 + 64 字节 Ed25519 签名，固定 76 字节尾部；签名输入为域分隔标签 + 角色 + 架构 + 前缀长度 + SHA-256(尾部之前全部字节)；ReaderAt + 有界读取；拒绝重复尾部、截断、篡改、Authenticode 签名表、错误机器。首轮交付，返修未改。 |
+| `internal/winpair/pair_test.go` | 同批、换批、错角色、错架构、截断、篡改、空密钥、签名表存在、部分签名、重复签名、机器不符、非 PE、畸形可选头等回归用例（本轮只编译）。首轮交付，返修未改。 |
+| `cmd/gorequest-winpair/main.go` | `sign` 仅按固定文件名识别两种角色（`GoRequest.exe` 桌面、`gorequest-tun-win.exe` Helper），安装器/卸载器/DLL 明确不动；私钥种子只从 `GOREQUEST_WINPAIR_SEED_FILE` 读取。`verify` 仅用公钥、角色、架构验签并要求无 Authenticode 表。首轮交付，返修未改。 |
+| `cmd/gorequest-winpair/orchestrate.go` | CI 编排：生成一次性 Ed25519；`O_EXCL` 写 `internal/capture/zz_gr60_pair_windows.go`；临时注入并恢复 `mygo.json`；调用 stage 脚本与 `mygo build`；独立验签最终两个 EXE。返修：命名返回 + `finishCleanup`/`errors.Join`、注册封口、`signal.NotifyContext` 仅取消子进程、别名解析与卷判断。 |
+| `cmd/gorequest-winpair/private_windows.go` | Windows 一次性私有目录：受保护 DACL，仅当前用户；种子文件继承该 ACE。 |
+| `cmd/gorequest-winpair/private_other.go` | 非 Windows 回退：`os.MkdirTemp`（0700）。 |
+| `cmd/gorequest-winpair/orchestrate_test.go` | 注入保留其他字段、拒绝既有企业签名、命令行引用、生成源码可解析、release 目录推导；返修新增 cleanup 封口/顺序/错误合并、私有临时目录、别名与不可解析路径拒绝用例（本轮只编译）。 |
+| `internal/capture/win_pair.go` | `winPairPublicKey` 默认空；配对角色/架构映射；普通源码构建无内嵌公钥。首轮交付，返修未改。 |
+| `internal/capture/win_trust.go` | `winVerifyBundle` 保持原签名与错误语义；新增 `winVerifyBundleDetail` 固定诊断子码。正式路径仍要求两 EXE 同叶证书；配对路径要求两 EXE 均无 Authenticode 表且各自以本机内嵌公钥验签；混合签名、证书不符、部分签、缺公钥一律拒绝；DLL 固定 SHA-256 与 WinVerifyTrustEx 两种模式均必需。首轮交付，返修未改。 |
+| `internal/capture/win_trust_test.go` | 双签/配对/混合/不同叶证书/无公钥的信任路径判定表（仅 Windows 编译）。首轮交付，返修未改。 |
+| `internal/capture/win_device.go` | 打开失败诊断从 `win_open_bundle` 细化为 `win_open_bundle_<固定子码>`。首轮交付，返修未改。 |
+| `scripts/gr53-verify-manifest.sh` | Windows 便携 ZIP 解包条目与 release 输出逐字节 `cmp`，确保复用同一组已验签字节。首轮交付，返修未改。 |
+| `.github/workflows/release.yml` | Windows 构建改为先构建配对工具再 `orchestrate`；共享 stage 步骤仅保留给 macOS；PR 触发路径补充配对相关文件。首轮交付，返修未改。 |
+| `docs/gr53-help.md` | 中英双语补充正式双签与配对两条 Windows 信任路径、UAC 未知发布者、普通源码构建仍不可用、配对故障与代理后备、可信来源与校验和。首轮交付，返修未改。 |
+| `docs/gr53-acceptance.md` | 新增第 10 节 W-01–W-06，全部「待验」。首轮交付，返修未改。 |
+| `LESSONS.md` | 首轮记录跨卷 `filepath.Rel` 教训；返修将其修正为“解析别名后按卷判断、无法判别即拒绝”，并追加清理错误合并/注册封口与 Windows DACL 两条教训。 |
+
+未修改 `scripts/gr53-stage-capture.sh`：orchestrate 直接复用既有 stage/clean 语义，staging 清单与清理规则未变。桌面界面文案未编辑（按 SPEC 留给 U）。
+
+## 4. 实际命令与结果（均在 `../.worktrees/gr60-w` 执行，返修后重跑）
+
+| 命令 | 结果 |
+| --- | --- |
+| `gofmt -l internal/winpair cmd/gorequest-winpair internal/capture/win_pair.go internal/capture/win_trust.go internal/capture/win_device.go internal/capture/win_trust_test.go` | 无输出（exit 0） |
+| `go build -p 2 ./...` | exit 0 |
+| `go vet -p 2 ./...` | exit 0 |
+| `go test -p 2 -exec=/usr/bin/true -run '^$' ./...` | exit 0；`/usr/bin/true` 替代执行，仅编译测试，**不是测试运行** |
+| `go test -p 2 -exec=/usr/bin/true -run '^$' ./internal/doccheck` | exit 0（仅编译 doccheck） |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...` | exit 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -p 2 ./...` | exit 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./internal/capture` | exit 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go vet ./internal/capture` | exit 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./internal/capture` | exit 0（仅编译） |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go test -c -o /dev/null ./internal/capture` | exit 0（仅编译） |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./cmd/gorequest-winpair` | exit 0（仅编译） |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go test -c -o /dev/null ./cmd/gorequest-winpair` | exit 0（仅编译） |
+| 在 `internal/capture/` 临时写入模拟 `zz_gr60_pair_windows.go`（32 字节假公钥）后 `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./cmd/gorequest-desktop ./cmd/gorequest-tun-win`，随后删除并确认不存在 | exit 0；验证注入文件可编译，工作区已恢复无 `zz_*` 文件 |
+| `bash -n scripts/gr53-verify-manifest.sh`、`bash -n scripts/gr53-stage-capture.sh` | exit 0 |
+| `ruby -e 'require "yaml"; YAML.load_file(".github/workflows/release.yml")'` | 解析成功（本机 Ruby 2.6，使用基础解析） |
+| `git diff --check`；`git diff --cached --check` | exit 0，无空白错误 |
+| `git diff --cached --stat` / `git diff --cached` 复核 | 返修仅 5 个文件：`LESSONS.md`、`orchestrate.go`、`orchestrate_test.go`、`private_windows.go`、`private_other.go`；无密钥或私密数据 |
+
+## 5. 实现要点与调用链核对
+
+- MyGo v0.7.4 实际调用：`mygo build` 先编译主 EXE、复制 resources，再对主 EXE 调用 `windows.signCommand`，随后 `signWindowsResources` 对 stage 中未签的 PE 资源（即 Helper）调用同一命令，之后才生成 NSIS 安装器；安装器与 NSIS 卸载器也走该命令。本工具按固定文件名识别角色，桌面与 Helper 追加配对签名，安装器/卸载器/DLL 明确 no-op 并保留未签名状态，不冒充 Authenticode。
+- `%1` 由 MyGo 替换为带引号的绝对路径，Windows 下经 `cmd /s /c` 执行；`windows.signCommand` 写成 `"<绝对工具路径>" sign %1`，路径含 `"`、`%`、换行时直接拒绝。
+- 配对密钥在 stage 之前生成并写入排他创建的临时源文件，保证 Helper 与桌面同一公钥；构建后按内容归属删除，`mygo.json` 按原始字节恢复。返修后任一恢复/删除失败都会并入返回值并阻断发布。
+- 一次性种子目录在工作区外，Windows 通过受保护 DACL 仅授予当前用户；目录先解析别名并判断不在仓库内，无法判别即拒绝。
+- `mygo.json` 若已配置 `windows.certificate` 或 `windows.signCommand`，orchestrate 直接报错，不覆盖企业签名路径（判断：宁可失败也不静默改变既有发布信任链）。
+- 打包后对 `bin/release/windows-<arch>/GoRequest.exe` 与 `gorequest-tun-win.exe` 独立验签；便携 ZIP 由既有脚本逐字节比对 release 输出，二者任一缺失或不同即失败。
+- 运行时两种模式互斥且 fail-closed：双签 → 两 EXE 均需有效 Authenticode 且同叶；配对 → 两 EXE 均无签名表且各自以本机内嵌公钥验证对应角色/架构；混合、部分、无效、缺公钥均拒绝；DLL 固定 SHA-256 与官方签名始终必需。
+
+## 6. 未完成项与原因
+
+1. **未运行任何测试**：按用户构建级要求，所有测试包仅编译。`internal/winpair`、`internal/capture/win_trust_test.go` 与 `cmd/gorequest-winpair/orchestrate_test.go` 的正反用例尚未实际执行。
+2. **未执行打包、签名与 UAC**：未运行 `gr53-stage-capture.sh`、`mygo build` 或 `gorequest-winpair orchestrate`，未生成安装器/便携包，未实际追加配对签名，未触发 Windows UAC。
+3. **未在 Windows 实机验证**：受保护 DACL 目录、`filepath.EvalSymlinks` 的 Windows 别名解析与卷判断、`bash -c 'set -o igncr; . "$0"'` 的 MSYS 调用、`cygpath`、`cmd /s /c` 引用、NSIS 内嵌签名字节、安装后启动与 TUN 收发均未执行。
+4. **未验证正式双签回归**：未用真实证书验证同叶路径仍通过（代码路径保留，仅静态复核与编译）。
+5. **未比较安装器内部 payload**：NSIS 安装器内的两个 EXE 是否符合签名依赖 MyGo 的“先签名后打包”顺序；本轮未解包安装器逐字节核对，便携 ZIP 已覆盖。
+6. **桌面 UI 未改**：按 SPEC 交由 U 负责，本轮只更新帮助与验收文档。
+
+## 7. 未验风险
+
+- 受保护 DACL 创建路径只有编译与静态核对；不同 Windows 账户、继承 ACE 的实际效果与 `%TEMP%` 重定向需实机确认。种子文件依赖目录 ACE 的 OI/CI 继承，未在 Windows 上读取回 DACL 复核。
+- Windows 上 `EvalSymlinks` 联结解析、卷名比较与非默认 `TEMP` 位置未实跑；若 runner 行为不同，可能拒绝合法临时目录（fail-closed，不会误放行）。
+- 信号取消只终止直接子进程（stage 的 bash 或 mygo）；其孙进程可能短暂残留，由 runner 作业清理。cleanup 与注册已无并发，但清理仍可能与残留孙进程写文件竞争，失败会阻断发布并在日志中说明。
+- 配对签名只证明两个 EXE 同批且未被替换/混用，不能证明发布者，也不能抵抗整包替换；不宣称等价于 Authenticode。
+- 未签名 Helper 经 UAC 启动时显示“未知发布者”；企业策略禁止未签名提权时 TUN 仍不可用（代理保留）。
+- `winpair.HasAuthenticode` 依赖 PE 可选头/安全目录解析；畸形头按错误拒绝，但仅经过合成夹具与静态核对，未在真实签名/未签名 Windows 二进制上运行。
+- 配对签名为尾部追加字节，依赖 Windows 加载器忽略尾部数据；已在构建级确认 PE 头仍有效，未做真实加载验证。

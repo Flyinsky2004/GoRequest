@@ -38,7 +38,7 @@
 
 ## 3. Worktree 分组与完成清单
 
-- [ ] **GR60 Windows 导入、TUN 与抓包体验。** 见 §60，按平台分别验收。
+- [ ] **GR60 Windows 导入、TUN 与抓包体验。** 已合入 main，构建级通过，测试及实机待验。见 §60。
 - [ ] **GR55 主界面与 Helper。** 请求和抓包切换、安装与授权状态、受信服务与发行包，见 §55。
 - [ ] **GR53 抓包与出口。** 本地代理与 TUN，直连或指定上游；实际平台验证分开记录。macOS 部分结果见 [GR54](task-results/gr54/README.md)。
 
@@ -134,10 +134,10 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR60-C | Claude Code | `../.worktrees/gr60-c` / `claude/gr60-c` | 待集成 | `2c4b41c`、`8b44a3a`、`7593317` | Chrome CMD cURL，见 §60 |
-| GR60-W | Claude Code | `../.worktrees/gr60-w` / `claude/gr60-w` | 待集成 | `4b1c8c0`、`0d3c5e6` | Windows TUN，见 §60 |
-| GR60-G | Claude Code | `../.worktrees/gr60-g` / `claude/gr60-g` | 待集成 | `05858a2`、`ff94e5a`、`e2c08ea` | 离线国家库和资源，见 §60 |
-| GR60-U | Claude Code | `../.worktrees/gr60-u` / `claude/gr60-u` | 待集成 | `b4dd41d`、`c8cb5fe`、`8581c9f` | 工作区、历史、复制、详情与归属接入，依赖 G，见 §60 |
+| GR60-C | Claude Code | `../.worktrees/gr60-c` / `claude/gr60-c`（已清理） | 待验收（已合入，构建级通过） | `bb32d38`、`b63251c`、`a57aead` | Chrome CMD cURL，见 §60 |
+| GR60-W | Claude Code | `../.worktrees/gr60-w` / `claude/gr60-w`（已清理） | 待验收（已合入，构建级通过） | `859bf28`、`e55a145` | Windows TUN，见 §60 |
+| GR60-G | Claude Code | `../.worktrees/gr60-g` / `claude/gr60-g`（已清理） | 待验收（已合入，构建级通过） | `51918dd`、`f4e4bf9`、`0208258` | 离线国家库和资源，见 §60 |
+| GR60-U | Claude Code | `../.worktrees/gr60-u` / `claude/gr60-u`（已清理） | 待验收（已合入，构建级通过） | `244bc95`、`6ff4eb7`、`988f1f9` | 工作区、历史、复制、详情与归属接入，依赖 G，见 §60 |
 | GR58 | agy（主会话编排） | 主工作区 / `main` | 代码与文档已集成，实机待验 | `ff35dad`、`ba9b2c6`、`f8fc063`、`a6e2420`、`a8566e6` | 见 §58；单测、竞态、四目标构建与 `doccheck` 通过；未替换已装 App 或实机验证 |
 | GR58-U | Claude Code | `../.worktrees/gr58-u` / `claude/gr58-u` | 已合并并清理 | `f8fc063`、`a6e2420` / `a6e2420` | Herdr `t1nd` 已关闭；合并前 YOLO 构建级通过，合入后 `desktop` 竞态定向测试通过 |
 | GR58-D | Claude Code | `../.worktrees/gr58-d` / `claude/gr58-d` | 已合并并清理 | `1949305` / `a8566e6` | Herdr `t1nf` 已关闭；合并前 YOLO 构建级通过，合入后 `doccheck` 通过 |
@@ -1785,9 +1785,9 @@ agy 在限额停摆前已合入 S/P/H/F（`e2157f4`、`3e7fd24`、`b860105`、`4
 
 共同基线 `c8f9295`。Herdr 专用空间 `sp068383c241a1d8c8e0b870cbf4b0834d`。四个同级注册工作树各使用根目录 SPEC.md 与 result.txt。Claude Code 2.1.346 沿用 §53 落盘校准，原生 worktree 在仓库内，改用 git worktree add。未显式启用 Bash 沙箱及 autoAllowBashIfSandboxed。用户指定默认模型、跳过权限请求、构建级。登录 shell 已核对工具、Go 1.27.4、构建、vet、测试仅编译（true 替代执行）、Windows amd64 和 arm64 构建。测试未跑，保留实机与集成项。
 
-C 独占 core 的 cURL 词法，W 负责 Windows 后端、授权与说明，G 独占资源、ipgeo 和模块依赖，U 负责桌面层与偏好。G 的资源首提交单独发布，U 以 G 验收提交为依赖。主会话维护本账本，各路仅在自己工作树记录教训。合并、清理待验收后确认。
+C 独占 core 的 cURL 词法，W 负责 Windows 后端、授权与说明，G 独占资源、ipgeo 和模块依赖，U 负责桌面层与偏好。G 的资源首提交单独发布，U 以 G 验收提交为依赖。主会话维护本账本，各路仅在自己工作树记录教训。用户在构建级验收后确认合并并清理。
 
-### 60.1 分支验收
+### 60.1 分支验收（变基前哈希）
 
 本次构建级门槛为改动 Go 文件 `gofmt -l` 无输出、`git diff --check`、`go build -p 2 ./...`、`go vet -p 2 ./...`、`go test -p 2 -exec=/usr/bin/true -run '^$' ./...` 和 `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...`、同命令 arm64。测试二进制由 true 替代执行，含 doccheck 在内的测试未跑。单独核对差异范围、调用方、敏感值与依赖。
 
@@ -1796,8 +1796,14 @@ C 独占 core 的 cURL 词法，W 负责 Windows 后端、授权与说明，G �
 - W（Herdr `t1ny`）在 `0d3c5e6` 通过以上门槛。Windows 两架构另通过 capture、winpair 与构建工具的 vet 及 capture 测试包编译，发行 YAML 解析、清单脚本 bash -n 通过。首版清理失败未向调用者返回错误，返修增加受保护 DACL、路径核实及清理错误传播。保留官方 DLL、双签或同批配对校验与 UAC。未打包，Windows 授权、收发与路由回收待实测。普通未配对的无签名源码构建仍只能使用代理。
 - U（Herdr `t1nz`）以 G 的 `e2c08ea` 为直接基线，返修时扩充范围到桌面入口的退出等待及品牌布局测试。修正历史并发写入、退出等待、复制遗漏、IP 库加载竞争及标题栏点击区。复核时发现切回代理未取消 Helper 请求，主会话在 `8581c9f` 补齐取消、回归源码和说明。通过以上门槛及 darwin/amd64 交叉构建。自动保存默认关闭，详情默认下栏，用户选择保存在本地。未实跑界面、剪贴板、历史读写或系统对话框。
 
-### 60.2 组合构建与待处理项
+### 60.2 合入前组合构建
 
 以包含 G 的 U 提交 `8581c9f` 为底，用 Go overlay 叠加 C、W 的 14 个 Go 文件。macOS 本机构建、vet、测试包编译及 Windows amd64 和 arm64 交叉构建均成功（`COMBINED_BUILD_OK 14`）。构建级通过，测试未跑。组合构建未改动分支历史，也未生成 Windows 配对发行包。
 
-等待用户分别确认合入 main 和清理。保留 §6 四个 GR60 分支及其工作树、SPEC.md、result.txt 和专用空间的协调终端 `t1nv`、四个任务终端。集成时 G 先于 U，U 仅重放 `e2c08ea` 之后的提交。GitHub 的 `dbip-2026-11` 分支持续提供下载，不在清理范围内。
+### 60.3 主线集成和清理
+
+2026-12-14 按 G、U、C、W 顺序变基并逐个快进合入本地 main。U 只重放原 G 提交 `e2c08ea` 后的三个提交。各路变基前后按路径、文件模式和 Git 对象核对，除 LESSONS.md 合并各路记录外，所有改动一致。W 返修更新的临时目录检查条目采用最终修订版。§6 按提交顺序列出主线哈希，§60.1 及原始交付报告记录分支哈希。
+
+每次合入和最终主线 `e55a145` 均通过 §60.1 的构建级检查，测试未跑。两个本地 DB-IP 文件 SHA-256 与发布版本一致。未做 Windows 配对打包、实机 TUN 和桌面交互验证，整卡暂不打勾。
+
+四份交付记录保存在 [docs/task-results/gr60](task-results/gr60/)，已将本机绝对工作目录改为相对路径。关闭本轮 Herdr 专用空间（返回 ok，协调终端 `t1nv` 和四个任务终端均已退出）。四个工作树核实干净后以 `git worktree remove` 注销，已合分支以 `git branch -d` 删除。复核只剩本地主工作树和 main 分支。未推送 main，保留 GitHub 的 `dbip-2026-11` 资源分支供应用下载。

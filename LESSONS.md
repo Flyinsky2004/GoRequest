@@ -534,13 +534,13 @@
 
 **导入 CMD 版 cURL 要区分语法转义和数据里的字面插入符。**
 - 2026-12-14 用户报告 Chrome 复制的多行命令残留插入符。基线 `c8f9295` 的 `tokenizeCURL` 只处理 POSIX 风格续行和引号，未识别 CMD 的续行、引号和括号转义。引入提交待定位。
-- 修复 commit：`2c4b41c`，审查修正 `8b44a3a`（GR60-C 任务分支），仅构建级。
+- 修复 commit：`bb32d38`，审查修正 `b63251c`（GR60-C 主线提交），仅构建级。
 - Done right: 在词法层按上下文还原引用和续行，保留普通数据里的插入符。用脱敏多行示例覆盖 LF、CRLF、客户端提示头、嵌套 JSON 和 Cookie 秘密槽。
 - Seen 1× (2026-12-14).
 
 **发布包必须能满足程序运行时的组件信任条件。**
 - GR60 用户反馈 Windows TUN 不可用。基线 `c8f9295` 中 `winVerifyBundle` 要求两个 EXE 具备受信同叶签名，但 release.yml 与 mygo.json 没有配置相应签名。已确认这会阻止未签名包，用户机器的实际失败点待查。
-- 修复 commit：GR60-W 任务分支 `4b1c8c0`、`0d3c5e6` 增加配对构建，Windows 实机待验。
+- 修复 commit：GR60-W 主线提交 `859bf28`、`e55a145` 增加配对构建，Windows 实机待验。
 - Done right: 核对最终安装包和便携包的真实产物与运行时验证路径，分别覆盖同批、错配、缺件、用户拒绝、启动收发及停止回收。交叉编译不能代替平台验收。
 - Seen 1× (2026-12-14).
 
@@ -552,66 +552,72 @@
 
 **受严格依赖范围约束时不要直接跑 `go mod tidy`，它会带入无关条目并改写既有 indirect 归属。**
 - 2026-12-14 GR60-G 接入 `github.com/oschwald/maxminddb-golang v1.12.0` 后执行 `go mod tidy`，go.sum 额外加入 testify v1.12.1、arbovm/levenshtein、dgryski/trifles、go.yaml.in/yaml/v3 等与本卡无关的条目，并把既有 `golang.org/x/image` 从 indirect 移入 direct，超出 SPEC 的“仅 maxminddb 必要项”；提交前复核 `git diff -- go.mod go.sum` 发现，未进入历史提交。
-- 修复 commit：无独立修复提交（工作区 `git checkout -- go.mod go.sum` 后手写 maxminddb require 与两条 go.sum，随本卡代码提交 `ff94e5a` 交付）。
+- 修复 commit：无独立修复提交（工作区 `git checkout -- go.mod go.sum` 后手写 maxminddb require 与两条 go.sum，随本卡代码提交 `f4e4bf9` 交付）。
 - Done right: 依赖白名单受限时手写必要 require/go.sum，并以 `go build -mod=readonly ./...` 验证最小 go.sum 足够；不要沿用 tidy 的全仓整理结果，暂存前复查依赖 diff 只含本卡条目。
 - Seen 1× (2026-12-14).
 
 **限定文件白名单的改动中，禁止对整个目录批量 gofmt，必须先按白名单逐个格式化。**
 - 2026-12-14 GR60-U 工作区收尾执行 `gofmt -w internal/desktop/*.go`，顺带删除了白名单外 `oauth_test.go` 的行尾空行并使其出现在 `git status`；尚未提交，已用 `git checkout --` 还原，无功能影响。
-- 修复 commit：无（工作区当场还原，未进入历史提交；本卡提交哈希见 result.txt）。
+- 修复 commit：无（工作区当场还原，未进入历史提交；本卡主线提交见任务账本 §60）。
 - Done right: 只对 `git status` 中确认属于本卡白名单的 Go 文件执行 gofmt，或先用显式文件清单驱动；格式化后立即 `git status -sb` 复核没有多出文件，发现越界改动用 `git checkout -- <file>` 还原而不是将错就错提交。
 - Seen 1× (2026-12-14).
 
 **同一目录的持久化存储必须共享一个实例，退出前要显式等待已派发的写盘。**
-- 2026-12-14 GR60-U 首轮 `b4dd41d` 每次调用 `capture.OpenHistoryStore` 都新建 `localHistoryStore`，各自持有自己的 mutex；多窗口、后台自动保存与手动保存会并发 read-modify-write `index.json` 并丢记录；`gr53CaptureOnWindowClosed` 派发的无等待 goroutine 在最后一个窗口退出时可能丢档。独立审查退回。
-- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- 2026-12-14 GR60-U 首轮 `244bc95` 每次调用 `capture.OpenHistoryStore` 都新建 `localHistoryStore`，各自持有自己的 mutex；多窗口、后台自动保存与手动保存会并发 read-modify-write `index.json` 并丢记录；`gr53CaptureOnWindowClosed` 派发的无等待 goroutine 在最后一个窗口退出时可能丢档。独立审查退回。
+- 修复 commit：`6ff4eb7`。
 - Done right: 在 Manager 上按目录懒加载并缓存唯一成功实例，后台闭包只捕获冻结目录与 Manager 而非 App；所有写盘任务经统一 tracker 在 goroutine defer 中登记完成，主入口在事件循环返回后做有界等待；历史刷新维护代次，本地重命名/删除也推进代次，旧 reload 不得覆盖新结果。
 - Seen 1× (2026-12-14).
 
 **复制真实数据时不能沿用界面显示上限，必须补齐单独存储的协议字段并区分文本/二进制。**
-- 2026-12-14 GR60-U 首轮 `b4dd41d` 的 `gr60HTTPHeadersCopy` 按界面 100 行上限截断（捕获可有 512 头），整条请求漏掉 `HTTPExchange.Host`，整条响应缺少协议/状态行，含 NUL 的有效 UTF-8 也按文本复制；独立审查退回。
-- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- 2026-12-14 GR60-U 首轮 `244bc95` 的 `gr60HTTPHeadersCopy` 按界面 100 行上限截断（捕获可有 512 头），整条请求漏掉 `HTTPExchange.Host`，整条响应缺少协议/状态行，含 NUL 的有效 UTF-8 也按文本复制；独立审查退回。
+- 修复 commit：`6ff4eb7`。
 - Done right: 复制走完整捕获切片；请求缺 Host 时补 `Host: <ex.Host>`，响应输出 `Proto StatusCode StatusText`；正文仅在 UTF-8 且无 NUL 时按文本，否则 Hex；用 512 头、Host 去重、NUL 与换行用例回归。
 - Seen 1× (2026-12-14).
 
 **为留白压缩既有控件的点击区不可接受，应增高容器并同步维护几何断言。**
-- 2026-12-14 GR60-U 首轮 `b4dd41d` 为在 navHeader 标签下留 6 DIP，把 28 高工作区标签压到 23；独立审查指出不应牺牲点击区。
-- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- 2026-12-14 GR60-U 首轮 `244bc95` 为在 navHeader 标签下留 6 DIP，把 28 高工作区标签压到 23；独立审查指出不应牺牲点击区。
+- 修复 commit：`6ff4eb7`。
 - Done right: 保持 28 高标签与整行底部留白，非堆叠路径把标题栏增高到约 58 DIP（band+36），品牌保持居中；同步更新 `brand_chrome_layout_test.go` 中受影响的 compact separator 断言为 58 DIP，仅改相关行。
 - Seen 1× (2026-12-14).
 
 **同一外部资源的后台首次加载与用户下载必须用代次互斥，旧结果不能覆盖新状态。**
-- 2026-12-14 GR60-U 首轮 `b4dd41d` 的 geo 首次异步 `ipgeo.Load` 与手动 `ipgeo.Download` 可并发；旧加载的失败回调可能把下载成功后的状态改回失败/缺失，或遗留 loading。
-- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- 2026-12-14 GR60-U 首轮 `244bc95` 的 geo 首次异步 `ipgeo.Load` 与手动 `ipgeo.Download` 可并发；旧加载的失败回调可能把下载成功后的状态改回失败/缺失，或遗留 loading。
+- 修复 commit：`6ff4eb7`。
 - Done right: 加载与下载各持代次，下载启动时推进 loadGen 并结束 loading；加载回调仅在同一代次下写状态；窗口关闭也推进代次；用“加载阻塞→下载成功→释放旧加载”的用例断言数据库保留且 stale 计数增加。
 - Seen 1× (2026-12-14).
 
 **离开 TUN 模式和离开抓包页都要结束当前 Helper 请求。**
-- 2026-12-14 GR60-U 在 `b4dd41d` 给抓包页增加历史和 IP 库加载时，`capturePageChanged` 在代理模式提前返回，跳过了原有的 `helper.leave()`。切回 TUN 时旧请求可能阻止新探测或回写过期状态。复核 `c8cb5fe` 时发现。
-- 修复 commit：随本次 GR60-U 收尾修正，哈希见任务账本 §60。
+- 2026-12-14 GR60-U 在 `244bc95` 给抓包页增加历史和 IP 库加载时，`capturePageChanged` 在代理模式提前返回，跳过了原有的 `helper.leave()`。切回 TUN 时旧请求可能阻止新探测或回写过期状态。复核 `6ff4eb7` 时发现。
+- 修复 commit：`988f1f9`。
 - Done right: 页面仍打开时单独处理退出 TUN 的取消和状态清空。用 `TestGR60SwitchToProxyEndsHelperVisit` 验证切换后保留设置窗口、取消旧探测、拒绝延迟完成。本轮仅编译该用例。
 - Seen 1× (2026-12-14).
 
 **双解码器（POSIX/cmd）的策略检查必须覆盖所有引号状态，未引用分隔符与未续行换行也要计入单条命令限制。**
-- `2c4b41c`（GR60-C 首轮）`tokenizeCURLCmd` 的 cmdQuoted 分支在反引号/`$()` 检查前直接 continue，混用原生双引号可绕过命令替换拦截；未引用 `;` 和未以 `^` 续行的另一行命令没有单条命令限制，同时引用内普通 URL 的单个 `&` 被误拦。独立审查退回一次，未进入 main。
-- 修复 commit：`8b44a3a`。
+- `bb32d38`（GR60-C 首轮）`tokenizeCURLCmd` 的 cmdQuoted 分支在反引号/`$()` 检查前直接 continue，混用原生双引号可绕过命令替换拦截；未引用 `;` 和未以 `^` 续行的另一行命令没有单条命令限制，同时引用内普通 URL 的单个 `&` 被误拦。独立审查退回一次，合入前已修正。
+- 修复 commit：`b63251c`。
 - Done right: 命令替换检查放在所有引号状态之前；未引用 `;`、`&&`、非续行换行按 blocked/loss 拦截，引用内 `;` 与单个 `&` 作为数据；新增回归覆盖原生双引号替换、未引用分隔符、LF/CRLF 裸换行与引用内 `&`/`&&`，并逐条复查原断言；本轮仅编译未运行测试。
 - Seen 1× (2026-12-14).
 
 **判断一次性临时目录是否位于仓库内时，先解析别名再按卷判断；只有可确定的跨卷路径算仓库外，无法判别的路径一律拒绝。**
-- `4b1c8c0`（GR60-W 首轮）`cmd/gorequest-winpair` 的 `checkOutsideRoot` 把 `filepath.Rel` 的任何错误都当仓库外放行；独立审查指出该逻辑既可能跳过指向仓库内的符号链接/联接别名，也无法区分“跨卷”和“无法判别”。首轮逻辑已随提交进入历史，修复于本轮返修提交。
-- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- `859bf28`（GR60-W 首轮）`cmd/gorequest-winpair` 的 `checkOutsideRoot` 把 `filepath.Rel` 的任何错误都当仓库外放行；独立审查指出该逻辑既可能跳过指向仓库内的符号链接/联接别名，也无法区分“跨卷”和“无法判别”。首轮逻辑已随提交进入历史，修复于本轮返修提交。
+- 修复 commit：`e55a145`。
 - Done right: 对根与目标都做 `filepath.Abs` + `filepath.EvalSymlinks`；仅 `VolumeName` 不同可按仓库外放行；同卷用 `Rel` 校验，`Rel` 或解析错误一律拒绝；只按本次创建的空目录叶路径移除，不跟随链接。
 - Seen 1× (2026-12-14).
 
 **含 defer 清理的函数必须用命名返回值接收合并后的错误，清理注册须在子进程启动前封口。**
-- `4b1c8c0`（GR60-W 首轮）`runOrchestrate` 返回值为匿名、defer 只改写局部 `err`，恢复 `mygo.json`、移除一次性种子或生成文件失败不会传给调用者，发布可在配置未恢复时继续；同轮信号 goroutine 还可能与本轮后续的 `clean.add` 并发。独立审查发现，修复于本轮返修提交。
-- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- `859bf28`（GR60-W 首轮）`runOrchestrate` 返回值为匿名、defer 只改写局部 `err`，恢复 `mygo.json`、移除一次性种子或生成文件失败不会传给调用者，发布可在配置未恢复时继续；同轮信号 goroutine 还可能与本轮后续的 `clean.add` 并发。独立审查发现，修复于本轮返修提交。
+- 修复 commit：`e55a145`。
 - Done right: 函数用命名返回 `(err error)`，defer 执行 `err = finishCleanup(c, err)`，清理错误经 `errors.Join` 合并；所有 cleanup 注册完成后 `seal`，之后 `add` 返回错误，信号仅取消子进程 context，由主路径统一清理；回归覆盖逆序执行、封口拒绝与两类错误合并。
 - Seen 1× (2026-12-14).
 
 **Windows 上 0600/0700 不构成访问控制，一次性私钥目录必须用受保护 DACL 或等价的仅当前用户机制。**
-- `4b1c8c0`（GR60-W 首轮）`runOrchestrate` 用 `os.MkdirTemp` + `WriteFile(0600)` 保存一次性 Ed25519 种子；Windows 只把 mode 映射为只读属性，目录 ACL 仍随 `%TEMP%` 继承，其他账户可能读取。独立审查指出，修复于本轮返修提交。
-- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- `859bf28`（GR60-W 首轮）`runOrchestrate` 用 `os.MkdirTemp` + `WriteFile(0600)` 保存一次性 Ed25519 种子；Windows 只把 mode 映射为只读属性，目录 ACL 仍随 `%TEMP%` 继承，其他账户可能读取。独立审查指出，修复于本轮返修提交。
+- 修复 commit：`e55a145`。
 - Done right: Windows 用 `windows.CreateDirectory` 配 `SecurityDescriptorFromString("D:P(A;OICI;FA;;;SID)")` 创建仅当前用户的受保护目录（子文件继承该 ACE），非 Windows 用 `MkdirTemp`（0700）；目录仍先解析别名并确认不在仓库内，失败只移除此轮创建的空叶目录。
+- Seen 1× (2026-12-14).
+
+**合并并行复盘时应核对分支最终增量，返修可能重写本分支已有条目。**
+- 2026-12-14 GR60-W 集成时，临时脚本假定每个提交只在 LESSONS.md 末尾追加。返修 `e55a145` 修订了 `859bf28` 的跨卷判断，前缀断言中止，尚未合入主线。
+- 修复 commit：无产品代码改动。核对共同基线和 W 两版差异后，保留其余分支全部条目，按 W 最终版本合入，见任务账本 §60.3。
+- Done right: 分别核对共同基线、当前主线和任务分支最终内容，保留其他分支的独立条目，确认被更正的旧规则不会重复写回。对非复盘文件另行核对变基前后对象。
 - Seen 1× (2026-12-14).
