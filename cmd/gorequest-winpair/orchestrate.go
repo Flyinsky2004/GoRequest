@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -31,10 +32,11 @@ import (
 //  5. verify the final desktop and helper signatures with the public key,
 //  6. restore mygo.json and remove the one-time files (also on failure).
 //
-// The private seed lives only in an owner-only temporary directory outside
+// The private seed lives only in an owner-only private directory outside
 // the repository and is never printed, stored in the tree, or placed on a
-// command line.
-func runOrchestrate(args []string) error {
+// command line. A signal only cancels the child context; cleanup runs once
+// on the main path so a failed restore or removal fails the release.
+func runOrchestrate(args []string) (err error) {
 	fs := flag.NewFlagSet("orchestrate", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	platform := fs.String("platform", "windows", "target platform (windows only)")
@@ -79,29 +81,32 @@ func runOrchestrate(args []string) error {
 		}
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return err
 	}
 	clean := &cleanup{}
-	installSignalCleanup(clean)
-	defer func() {
-		if cerr := clean.run(); cerr != nil && err == nil {
-			err = cerr
-		}
-	}()
+	defer func() { err = finishCleanup(clean, err) }()
 
-	// The one-time seed file: owner-only, outside the repository, removed by
-	// the cleanup below.
-	seedDir, err := os.MkdirTemp("", "gr60-winpair-")
+	// The one-time seed file: an owner-only private directory outside the
+	// repository, removed by the cleanup below.
+	seedDir, err := privateTempDir("gr60-winpair-")
 	if err != nil {
 		return err
 	}
 	if err := checkOutsideRoot(root, seedDir); err != nil {
+		// The directory is empty and was created by this run; only remove
+		// that exact leaf, never resolve into the repository.
+		os.Remove(seedDir)
+		return err
+	}
+	if err := clean.add("seed directory", func() error { return os.RemoveAll(seedDir) }); err != nil {
 		os.RemoveAll(seedDir)
 		return err
 	}
-	clean.add("seed directory", func() error { return os.RemoveAll(seedDir) })
 	seedPath := filepath.Join(seedDir, "seed")
 	if err := os.WriteFile(seedPath, priv.Seed(), 0o600); err != nil {
 		return err
@@ -114,7 +119,9 @@ func runOrchestrate(args []string) error {
 	if err := writeExclusive(zzPath, zz, 0o644); err != nil {
 		return fmt.Errorf("write public key file: %w", err)
 	}
-	clean.add("generated public key file", func() error { return removeIfUnchanged(zzPath, zz) })
+	if err := clean.add("generated public key file", func() error { return removeIfUnchanged(zzPath, zz) }); err != nil {
+		return err
+	}
 
 	// Temporarily point windows.signCommand at this tool. The original bytes
 	// are restored even when the build fails.
@@ -133,7 +140,7 @@ func runOrchestrate(args []string) error {
 	if err := replaceFile(configPath, injected, mode); err != nil {
 		return fmt.Errorf("configure windows.signCommand: %w", err)
 	}
-	clean.add("mygo.json", func() error {
+	if err := clean.add("mygo.json", func() error {
 		current, err := os.ReadFile(configPath)
 		if err != nil {
 			return err
@@ -142,18 +149,32 @@ func runOrchestrate(args []string) error {
 			return fmt.Errorf("%s changed during the build; leaving it as is", configPath)
 		}
 		return replaceFile(configPath, original, mode)
-	})
+	}); err != nil {
+		return err
+	}
+	// No cleanup entry may be registered once child processes start; the
+	// signal path only cancels their context.
+	clean.seal()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	fmt.Printf("gorequest-winpair: staging windows/%s\n", arch)
-	if err := stageWindows(root, arch); err != nil {
+	if err := stageWindows(ctx, root, arch); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return err
 	}
 	fmt.Printf("gorequest-winpair: building windows/%s with %s\n", arch, mygo)
-	build := exec.Command(mygo, "build", "-platform", "windows/"+arch.String(), "-skip-notarize")
+	build := exec.CommandContext(ctx, mygo, "build", "-platform", "windows/"+arch.String(), "-skip-notarize")
 	build.Dir = root
 	build.Env = append(os.Environ(), seedEnv+"="+seedPath)
 	build.Stdout, build.Stderr, build.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := build.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("mygo build: %w", err)
 	}
 
@@ -295,12 +316,12 @@ func pairSource(pub ed25519.PublicKey) []byte {
 // stageWindows runs the shared staging script through bash. The script is
 // sourced under the igncr guard the release workflow already uses on
 // Windows so a CRLF checkout still parses.
-func stageWindows(root string, arch winpair.Arch) error {
+func stageWindows(ctx context.Context, root string, arch winpair.Arch) error {
 	script := filepath.Join(root, "scripts", "gr53-stage-capture.sh")
 	if _, err := os.Stat(script); err != nil {
 		return fmt.Errorf("staging script: %w", err)
 	}
-	cmd := exec.Command("bash", "-c", `set -o igncr 2>/dev/null || true; . "$0" "$@"`,
+	cmd := exec.CommandContext(ctx, "bash", "-c", `set -o igncr 2>/dev/null || true; . "$0" "$@"`,
 		"./scripts/gr53-stage-capture.sh", "stage", "--platform", "windows", "--arch", arch.String())
 	cmd.Dir = root
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
@@ -392,12 +413,25 @@ func removeIfUnchanged(path string, data []byte) error {
 	return os.Remove(path)
 }
 
-// checkOutsideRoot refuses a temporary directory inside the repository. A
-// different volume cannot be made relative; that is outside by definition.
+// checkOutsideRoot refuses a private directory that resolves inside the
+// repository, including through a symlink or junction. Different volumes
+// are determinably outside; a path whose containment cannot be decided is
+// refused rather than allowed.
 func checkOutsideRoot(root, dir string) error {
-	rel, err := filepath.Rel(root, dir)
+	rootReal, err := resolvePath(root)
 	if err != nil {
+		return err
+	}
+	dirReal, err := resolvePath(dir)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(filepath.VolumeName(rootReal), filepath.VolumeName(dirReal)) {
 		return nil
+	}
+	rel, err := filepath.Rel(rootReal, dirReal)
+	if err != nil {
+		return fmt.Errorf("temporary directory containment is indeterminate: %w", err)
 	}
 	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
 		return errors.New("temporary seed directory resolves inside the repository; refusing")
@@ -405,20 +439,44 @@ func checkOutsideRoot(root, dir string) error {
 	return nil
 }
 
-// cleanup runs registered functions once, newest first, so a signal and a
-// normal return cannot restore or delete twice.
-type cleanup struct {
-	mu    sync.Mutex
-	once  sync.Once
-	label []string
-	fns   []func() error
-	err   error
+func resolvePath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", path, err)
+	}
+	return resolved, nil
 }
 
-func (c *cleanup) add(label string, fn func() error) {
+// cleanup runs registered functions once, newest first. Registration is
+// sealed before child processes start: the signal path only cancels their
+// context, so nothing can register concurrently with a run.
+type cleanup struct {
+	mu     sync.Mutex
+	sealed bool
+	once   sync.Once
+	label  []string
+	fns    []func() error
+	err    error
+}
+
+func (c *cleanup) add(label string, fn func() error) error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sealed {
+		return errors.New("cleanup registration is closed")
+	}
 	c.label = append(c.label, label)
 	c.fns = append(c.fns, fn)
+	return nil
+}
+
+func (c *cleanup) seal() {
+	c.mu.Lock()
+	c.sealed = true
 	c.mu.Unlock()
 }
 
@@ -441,17 +499,12 @@ func (c *cleanup) run() error {
 	return c.err
 }
 
-// installSignalCleanup restores the CI files when the runner cancels the
-// build. Registrations happen before the first child process starts.
-func installSignalCleanup(c *cleanup) {
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		if _, ok := <-ch; !ok {
-			return
-		}
-		fmt.Fprintln(os.Stderr, "gorequest-winpair: interrupted; restoring files")
-		c.run()
-		os.Exit(1)
-	}()
+// finishCleanup joins a cleanup failure into the result so the release
+// stops when mygo.json, the generated key file or the seed cannot be
+// restored or removed.
+func finishCleanup(c *cleanup, err error) error {
+	if cerr := c.run(); cerr != nil {
+		return errors.Join(err, fmt.Errorf("cleanup: %w", cerr))
+	}
+	return err
 }

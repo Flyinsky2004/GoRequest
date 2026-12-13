@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,17 +112,116 @@ func TestReleaseDir(t *testing.T) {
 }
 
 func TestCheckOutsideRoot(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "repo")
-	if err := checkOutsideRoot(root, filepath.Join(root, "tmp")); err == nil {
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	mustMkdir(t, root)
+	inside := filepath.Join(root, "tmp")
+	mustMkdir(t, inside)
+	outside := filepath.Join(base, "temp")
+	mustMkdir(t, outside)
+	if err := checkOutsideRoot(root, inside); err == nil {
 		t.Fatal("inside directory accepted")
 	}
 	if err := checkOutsideRoot(root, root); err == nil {
 		t.Fatal("root itself accepted")
 	}
-	if err := checkOutsideRoot(root, filepath.Join(filepath.Dir(root), "temp")); err != nil {
+	if err := checkOutsideRoot(root, outside); err != nil {
 		t.Fatalf("sibling directory refused: %v", err)
 	}
-	if err := checkOutsideRoot("/repo", "/repo2"); err != nil {
+	sibling := filepath.Join(base, "repo2")
+	mustMkdir(t, sibling)
+	if err := checkOutsideRoot(root, sibling); err != nil {
 		t.Fatalf("prefix-sibling refused: %v", err)
+	}
+	if err := checkOutsideRoot(root, filepath.Join(base, "missing")); err == nil {
+		t.Fatal("unresolvable directory accepted")
+	}
+}
+
+func TestCheckOutsideRootRejectsAliasIntoRepo(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	mustMkdir(t, root)
+	sub := filepath.Join(root, "sub")
+	mustMkdir(t, sub)
+	aliasDir := filepath.Join(base, "aliases")
+	mustMkdir(t, aliasDir)
+	for name, target := range map[string]string{"root": root, "sub": sub} {
+		alias := filepath.Join(aliasDir, name)
+		if err := os.Symlink(target, alias); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if err := checkOutsideRoot(root, alias); err == nil {
+			t.Fatalf("alias %q into the repository accepted", name)
+		}
+	}
+}
+
+func mustMkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCleanupSealOrderAndErrorJoin(t *testing.T) {
+	first := errors.New("restore failed")
+	c := &cleanup{}
+	var calls []string
+	if err := c.add("first", func() error { calls = append(calls, "first"); return first }); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.add("second", func() error { calls = append(calls, "second"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	c.seal()
+	if err := c.add("late", func() error { return nil }); err == nil {
+		t.Fatal("registration after seal accepted")
+	}
+	if err := c.run(); !errors.Is(err, first) {
+		t.Fatalf("cleanup error = %v, want %v", err, first)
+	}
+	if strings.Join(calls, ",") != "second,first" {
+		t.Fatalf("cleanup order = %v, want newest first", calls)
+	}
+	if err := c.run(); !errors.Is(err, first) {
+		t.Fatalf("second run = %v, want the stored error", err)
+	}
+}
+
+func TestCleanupFailureBlocksResult(t *testing.T) {
+	cleanupErr := errors.New("seed removal failed")
+	c := &cleanup{}
+	if err := c.add("seed", func() error { return cleanupErr }); err != nil {
+		t.Fatal(err)
+	}
+	c.seal()
+	if err := finishCleanup(c, nil); !errors.Is(err, cleanupErr) {
+		t.Fatalf("cleanup-only failure = %v, want %v", err, cleanupErr)
+	}
+	c2 := &cleanup{}
+	if err := c2.add("seed", func() error { return cleanupErr }); err != nil {
+		t.Fatal(err)
+	}
+	c2.seal()
+	buildErr := errors.New("build failed")
+	err := finishCleanup(c2, buildErr)
+	if !errors.Is(err, buildErr) || !errors.Is(err, cleanupErr) {
+		t.Fatalf("joined failure = %v, want both build and cleanup errors", err)
+	}
+}
+
+func TestPrivateTempDir(t *testing.T) {
+	dir, err := privateTempDir("gr60-winpair-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("private temp dir = %v, %v", info, err)
+	}
+	if !strings.HasPrefix(filepath.Base(dir), "gr60-winpair-test-") {
+		t.Fatalf("private temp dir name = %q", filepath.Base(dir))
 	}
 }

@@ -598,8 +598,20 @@
 - Done right: 命令替换检查放在所有引号状态之前；未引用 `;`、`&&`、非续行换行按 blocked/loss 拦截，引用内 `;` 与单个 `&` 作为数据；新增回归覆盖原生双引号替换、未引用分隔符、LF/CRLF 裸换行与引用内 `&`/`&&`，并逐条复查原断言；本轮仅编译未运行测试。
 - Seen 1× (2026-12-14).
 
-**在 Windows 上用 `filepath.Rel` 判断临时目录是否位于仓库内时，跨卷错误必须按“仓库外”处理。**
-- 2026-12-14 GR60-W 编写 `cmd/gorequest-winpair` 的 `checkOutsideRoot` 初稿时把 `filepath.Rel` 的错误直接返回；当 CI 仓库与 `os.TempDir()` 分属不同卷（Windows 上 C:/D: 很常见）时，`Rel` 无法表达相对路径并报错，每次配对打包都会被误判为“临时目录在仓库内”而中止。自审阶段发现，未进入历史提交。
-- 修复 commit：随本轮首次提交交付（哈希见 result.txt）。
-- Done right: `filepath.Rel` 返回错误只说明两路径无法相对化（典型为跨卷），按仓库外放行；仅当 `rel == "."` 或以非 `..`/`..<分隔符>` 开头时拒绝，并保持临时目录由本次创建者清理。
+**判断一次性临时目录是否位于仓库内时，先解析别名再按卷判断；只有可确定的跨卷路径算仓库外，无法判别的路径一律拒绝。**
+- `4b1c8c0`（GR60-W 首轮）`cmd/gorequest-winpair` 的 `checkOutsideRoot` 把 `filepath.Rel` 的任何错误都当仓库外放行；独立审查指出该逻辑既可能跳过指向仓库内的符号链接/联接别名，也无法区分“跨卷”和“无法判别”。首轮逻辑已随提交进入历史，修复于本轮返修提交。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 对根与目标都做 `filepath.Abs` + `filepath.EvalSymlinks`；仅 `VolumeName` 不同可按仓库外放行；同卷用 `Rel` 校验，`Rel` 或解析错误一律拒绝；只按本次创建的空目录叶路径移除，不跟随链接。
+- Seen 1× (2026-12-14).
+
+**含 defer 清理的函数必须用命名返回值接收合并后的错误，清理注册须在子进程启动前封口。**
+- `4b1c8c0`（GR60-W 首轮）`runOrchestrate` 返回值为匿名、defer 只改写局部 `err`，恢复 `mygo.json`、移除一次性种子或生成文件失败不会传给调用者，发布可在配置未恢复时继续；同轮信号 goroutine 还可能与本轮后续的 `clean.add` 并发。独立审查发现，修复于本轮返修提交。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 函数用命名返回 `(err error)`，defer 执行 `err = finishCleanup(c, err)`，清理错误经 `errors.Join` 合并；所有 cleanup 注册完成后 `seal`，之后 `add` 返回错误，信号仅取消子进程 context，由主路径统一清理；回归覆盖逆序执行、封口拒绝与两类错误合并。
+- Seen 1× (2026-12-14).
+
+**Windows 上 0600/0700 不构成访问控制，一次性私钥目录必须用受保护 DACL 或等价的仅当前用户机制。**
+- `4b1c8c0`（GR60-W 首轮）`runOrchestrate` 用 `os.MkdirTemp` + `WriteFile(0600)` 保存一次性 Ed25519 种子；Windows 只把 mode 映射为只读属性，目录 ACL 仍随 `%TEMP%` 继承，其他账户可能读取。独立审查指出，修复于本轮返修提交。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: Windows 用 `windows.CreateDirectory` 配 `SecurityDescriptorFromString("D:P(A;OICI;FA;;;SID)")` 创建仅当前用户的受保护目录（子文件继承该 ACE），非 Windows 用 `MkdirTemp`（0700）；目录仍先解析别名并确认不在仓库内，失败只移除此轮创建的空叶目录。
 - Seen 1× (2026-12-14).
