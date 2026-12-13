@@ -1,7 +1,7 @@
 # 抓包帮助（草案） / Capture Help (Draft)
 
-> 状态：设计目标与使用说明草案，依据 `ba9b2c6` 已提交的抓包契约核对修订，仍属待验收文档。macOS 13+ 的 Helper 安装与系统批准流程尚未实机验证。TUN「全部公网 IPv4」范围、活动流实时展示与「复制诊断信息」为 GR58 新增能力，验收状态见[抓包跨平台验收矩阵](gr53-acceptance.md)，不表示已实测或已通过验收。
-> Status: draft design intent and usage notes, checked against the capture contracts committed at `ba9b2c6`; still pending acceptance. The macOS 13+ helper install and approval flow has not been verified on device. The All Public IPv4 TUN scope, live active-flow display, and Copy Diagnostics are GR58 additions; their acceptance status is tracked in the [capture acceptance matrix](gr53-acceptance.md) and does not imply they were measured or accepted.
+> 状态：设计目标与使用说明草案，基础抓包契约依据 `ba9b2c6` 核对，GR59 的协议嗅探、逐包检查、PCAP 导出/打开与本地抓包历史依据 `1691669` 已冻结的契约补充，仍属待验收文档。macOS 13+ 的 Helper 安装与系统批准流程尚未实机验证。TUN「全部公网 IPv4」范围、活动流实时展示、「复制诊断信息」与 GR59 新增能力均未实测，验收状态见[抓包跨平台验收矩阵](gr53-acceptance.md)，不表示已实测或已通过验收。
+> Status: draft design intent and usage notes; the base capture contracts were checked against `ba9b2c6`, and the GR59 protocol sniffing, packet inspection, PCAP export/open, and local capture history additions follow the contracts frozen at `1691669`; still pending acceptance. The macOS 13+ helper install and approval flow has not been verified on device. The All Public IPv4 TUN scope, live active-flow display, Copy Diagnostics, and the GR59 additions have not been measured; their acceptance status is tracked in the [capture acceptance matrix](gr53-acceptance.md) and does not imply they were measured or accepted.
 
 本页说明 GoRequest 项目窗口中的抓包入口。菜单、字段和按钮名称以实际版本为准；未确认的控件只描述操作意图。抓包前请按顺序阅读。
 This page describes the capture entry in a GoRequest project window. Menu, field, and button names follow the actual build; unconfirmed controls are described by intent only. Read the sections in order before capturing.
@@ -54,10 +54,14 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 
 - 记录区上部实时显示活动流：在途连接带「进行中」状态，实时刷新已持续时长与双向字节，按最新在前排列；结束后归入已结束记录，按完成顺序保留最近 512 条（含被拒绝的尝试）。每会话最多 128 条活动流，超限记为繁忙。
 - 过滤框同时作用于活动流与已结束记录；存在活动流但尚无已结束记录时，不显示「暂无抓包记录」空态。
-- 目标只记录 host:port（最多 128 个 ASCII 字节），不保存 URL、路径、查询值、请求头、正文或凭证；活动流与已结束记录都只在内存中有界保留。
+- 流记录保存目标 host:port（最多 128 个 ASCII 字节）、结果、字节计数与嗅探摘要（协议、SNI/Host、HTTP 方法/路径、DNS 查询名与类型等）；请求头、正文与包字节只进入下文的检查缓冲，不作为流记录保存。活动流与已结束记录都只在内存中有界保留。
 - HTTP 记录附带响应状态码；CONNECT 只记录隧道结果（成功或固定错误类别），没有业务状态码；TUN TCP/UDP 记录结果与双向字节，也没有业务状态码。
-- HTTPS 只保留隧道元数据，不安装根证书、不解密正文；业务结果需在目标侧核对。
+- HTTPS 只保留隧道元数据与嗅探到的 TLS 版本/SNI/ALPN，不安装根证书、不解密正文；业务结果需在目标侧核对。
 - 错误使用固定的本地化类别（权限、冲突、组件、服务、清理、超时等），不展示底层进程或系统错误文本；清空记录后不保留可恢复副本；停止或关闭窗口后不保留活动流。
+- 应用层协议嗅探（不安装根证书、不解密密文）：TCP 支持明文 HTTP/1.x、TLS/HTTPS（版本、SNI、ALPN）、SSH 与 DNS-over-TCP；UDP 支持 DNS（域名与查询类型）与 QUIC/HTTP3。QUIC 使用 RFC 9001 规定的标准公开盐，仅只读解析 Initial 包提取 SNI 与 ALPN，加密的应用数据保持密文，不做解密。
+- 逐包检查与内存上限：点选一条流可查看逐包列表、IPv4/TCP/UDP 头字段与 Hex/ASCII 载荷。包数据按有界环形缓冲仅驻内存：每会话最多 8192 包且不超过 32 MiB，单包最多截断到 4096 字节，单条流最多保留 256 包，明文 HTTP 请求与响应正文各最多保留 64 KiB。清空记录会同时清空包缓冲；超出上限时淘汰最旧的包。
+- 明文 HTTP 预览与重放：仅对明文 HTTP（本机代理或 TUN 明文流）提供结构化请求/响应预览；只有在用户显式点击时才以未保存草稿形式打开到「请求」页。是否发送、是否保存由用户在既有请求流程中另行决定，应用不自动发送、不自动修改项目或写入项目文件。HTTPS/QUIC 载荷保持密文，不提供解密或重放。
+- PCAP 导出、打开与本地历史：可将已捕获的包导出为标准 Wireshark 兼容的 `.pcap`（`LINKTYPE_RAW`）；也可打开本软件或 Wireshark 导出的 `.pcap`（兼容 `RAW`、`Ethernet`、`NULL`、`LOOP` 链路类型，单文件上限 64 MiB / 32768 包），进入独立的离线浏览模式，不影响后台实时会话。本地历史只在用户显式保存或导出时写入应用配置目录（`os.UserConfigDir()/GoRequest/capture-history`，不写入 Git 项目目录），最多保留 20 条、每条上限 32 MiB，支持重新打开、重命名与删除。以上能力均待实机验收。
 
 ## 七、诊断信息
 
@@ -96,11 +100,15 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 | 路由或 Wintun 冲突 | macOS 目标不经 enN、已有主机路由、网关或 /1 VPN 分流路由冲突时拒绝；存在 Wintun 冲突时可能拒绝；均保留原配置 |
 | 上游不可达或被拒绝 | 请求失败并记录错误类别，不会改走直连或其他出口 |
 | UDP 被阻断 | HTTP/SOCKS5 出口不承载 TUN 内 UDP；「全部公网 IPv4」下系统 DNS 解析器已从 TUN 绕出，其余 UDP 以固定阻断类别记录；需要 UDP 时改用直连 |
+| 只看得到 HTTPS/QUIC 的 SNI 与密文包 | 应用不安装根证书、不解密 TLS/QUIC；TLS 版本、SNI、ALPN 以及 QUIC Initial 中的 SNI/ALPN 来自握手元数据，业务正文需在目标侧核对 |
+| 较早的包已不在列表中 | 每会话包缓冲最多 8192 包且不超过 32 MiB，单流最多 256 包，单包截断 4096 字节；超出后淘汰最旧的包，需要完整留档时先导出 `.pcap` |
+| 打开 `.pcap` 被拒绝 | 只接受标准 libpcap 内容与 `RAW`/`Ethernet`/`NULL`/`LOOP` 链路类型；超过 64 MiB 或 32768 包、损坏或非 libpcap 的文件会被拒绝，不会部分导入，也不影响当前会话 |
 | CONNECT 成功但业务失败 | 记录只有隧道结果；业务状态在目标侧核对 |
 
 ## 十、能力边界
 
 - 首版不提供：全局接管、按应用分流、IPv6 TUN、HTTPS 解密、SOCKS5 UDP、上游认证；「全部公网 IPv4」只覆盖 IPv4，不是全局接管，也不按应用分流。
+- 抓包检查只解析明文协议与握手元数据：不安装根证书、不解密 TLS/QUIC 应用数据，QUIC 仅以 RFC 9001 标准公开盐只读解析 Initial 包；逐包内容、明文 HTTP 预览与 PCAP/历史都仅在本地查看与保存。
 - 系统安装器可能请求管理员授权。GoRequest 不接收密码。临时签名无法证明发布者身份，来源不明时请取消安装。
 - 平台、架构与打包范围以 [README](../README.md) 和 [发布工作流](../.github/workflows/release.yml) 为准。
 
@@ -108,7 +116,7 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 
 # Capture Help (Draft)
 
-Status: draft design intent and usage notes, checked against the capture contracts committed at `ba9b2c6`; still pending acceptance. The macOS 13+ helper install and approval flow has not been verified on device. The All Public IPv4 TUN scope, live active-flow display, and Copy Diagnostics are GR58 additions; their acceptance status is tracked in the [capture acceptance matrix](gr53-acceptance.md) and does not imply they were measured or accepted.
+Status: draft design intent and usage notes; the base capture contracts were checked against `ba9b2c6`, and the GR59 protocol sniffing, packet inspection, PCAP export/open, and local capture history additions follow the contracts frozen at `1691669`; still pending acceptance. The macOS 13+ helper install and approval flow has not been verified on device. The All Public IPv4 TUN scope, live active-flow display, Copy Diagnostics, and the GR59 additions have not been measured; their acceptance status is tracked in the [capture acceptance matrix](gr53-acceptance.md) and does not imply they were measured or accepted.
 
 This page describes the capture entry in a GoRequest project window. Menu, field, and button names follow the actual build; unconfirmed controls are described by intent only. Read the sections in order before capturing.
 
@@ -160,10 +168,14 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 
 - The results area shows active flows first: in-flight connections carry an Active status and refresh their live duration and both byte counts, newest first. On finish they join the ended records, which keep the latest 512 in completion order (including refused attempts). At most 128 active flows per session; excess requests are marked busy.
 - The filter applies to both active flows and ended records; with active flows but no ended records, the "no records" empty state is not shown.
-- Targets are recorded only as host:port (up to 128 ASCII bytes); URLs, paths, query values, headers, bodies, and credentials are not saved; both active and ended data stay bounded in memory.
+- Flow records hold the target host:port (up to 128 ASCII bytes), the result, byte counts, and sniffed summary fields (protocol, SNI/Host, HTTP method/path, DNS query name and type); request headers, bodies, and packet bytes go only into the inspection buffer described below and are not stored as flow records. Active and ended data stay bounded in memory.
 - HTTP records include the response status code; CONNECT records only the tunnel result (success or a fixed error category) and carries no business status code; TUN TCP/UDP records carry the result and byte counts, also with no business status code.
-- HTTPS keeps tunnel metadata only: no root CA is installed and bodies are not decrypted; check business results on the target side.
+- HTTPS keeps tunnel metadata and the sniffed TLS version/SNI/ALPN only: no root CA is installed and bodies are not decrypted; check business results on the target side.
 - Errors use fixed localized categories (permission, conflict, component, service, cleanup, timeout, and so on) and never expose raw process or system text; clearing leaves no recoverable copy, and active flows are not retained after stop or window close.
+- Application protocol sniffing (no root CA, no decryption): over TCP it recognizes plaintext HTTP/1.x, TLS/HTTPS (version, SNI, ALPN), SSH, and DNS-over-TCP; over UDP it recognizes DNS (query name and type) and QUIC/HTTP3. QUIC uses the RFC 9001 standard public salt to read only Initial packets for SNI and ALPN; encrypted application data stays encrypted and is never decrypted.
+- Packet inspection and memory caps: selecting a flow shows its packet list, IPv4/TCP/UDP header fields, and Hex/ASCII payloads. Packet data is kept only in memory in a bounded ring buffer: at most 8192 packets and 32 MiB per session, at most 4096 captured bytes per packet, at most 256 packets per flow, and at most 64 KiB each of plaintext HTTP request and response bodies. Clearing records also clears packet buffers; the oldest packets are evicted when a cap is reached.
+- Plain HTTP preview and replay: structured request/response preview is available only for plaintext HTTP (local proxy or plaintext TUN flows). Only an explicit click opens it as an unsaved draft on the Requests page. Whether to send or save the draft is the user's decision in the normal request flow; the app never sends automatically, edits the project, or writes project files. HTTPS/QUIC payloads stay encrypted, with no decryption or replay.
+- PCAP export, open, and local history: captured packets can be exported as standard Wireshark-compatible `.pcap` (`LINKTYPE_RAW`); the app can also open `.pcap` files exported by itself or Wireshark (`RAW`, `Ethernet`, `NULL`, and `LOOP` link types are supported; 64 MiB / 32768 packets per file) into an independent offline browsing mode that does not affect a live session in the background. Local history is written only when the user explicitly saves or exports, under the application config directory (`os.UserConfigDir()/GoRequest/capture-history`, never inside a Git project directory), keeps at most 20 entries of at most 32 MiB each, and supports reopening, renaming, and deletion. These capabilities are all pending on-device acceptance.
 
 ## 7. Diagnostics
 
@@ -202,10 +214,14 @@ This page describes the capture entry in a GoRequest project window. Menu, field
 | Route or Wintun conflict | The macOS target not using enN, a host route, gateway, or /1 VPN split-route conflict is refused; a Wintun conflict may also be refused; the original configuration is kept |
 | Upstream unreachable or refusing | The request fails with an error category and never falls back to direct or another exit |
 | UDP blocked | HTTP/SOCKS5 exits do not carry UDP inside TUN; under All Public IPv4 the system DNS resolvers are bypassed out of TUN and other UDP is recorded as the fixed blocked category; use Direct when UDP is required |
+| Only SNI and ciphertext packets are visible for HTTPS/QUIC | The app installs no root CA and does not decrypt TLS/QUIC; the TLS version, SNI, ALPN, and QUIC Initial SNI/ALPN come from handshake metadata, and business payloads must be checked on the target side |
+| Older packets are gone from the list | The per-session packet buffer holds at most 8192 packets and 32 MiB, at most 256 packets per flow, and at most 4096 captured bytes per packet; the oldest packets are evicted when a cap is reached, so export a `.pcap` first when a complete record is needed |
+| Opening a `.pcap` is refused | Only standard libpcap content with `RAW`, `Ethernet`, `NULL`, or `LOOP` link types is accepted; files over 64 MiB or 32768 packets, corrupt files, or non-libpcap content are refused without a partial import and without affecting the current session |
 | CONNECT succeeded, business failed | The record holds only the tunnel result; check business status on the target side |
 
 ## 10. Limits
 
 - Not in the first release: global takeover, per-app split, IPv6 TUN, HTTPS decryption, SOCKS5 UDP, and upstream authentication. All Public IPv4 still covers IPv4 only and is neither a global takeover nor a per-app interceptor.
+- Capture inspection parses plaintext protocols and handshake metadata only: no root CA is installed, TLS/QUIC application data is never decrypted, and QUIC Initial packets are read only with the RFC 9001 standard public salt; packet contents, plain HTTP preview, and PCAP/history stay local for viewing and saving.
 - Installer may request administrator authorization. GoRequest never receives the password. Ad-hoc signing cannot establish publisher identity. Cancel installation if you cannot verify the source.
 - Platforms, architectures, and packages follow [README](../README.md) and the [release workflow](../.github/workflows/release.yml).
