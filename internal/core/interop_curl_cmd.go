@@ -182,13 +182,28 @@ func isCmdCURLSpace(ch byte) bool {
 	return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
 }
 
+// hasCmdCURLNonSpace reports whether src[from:] contains anything other than
+// whitespace, i.e. whether a line break ends the command or starts another.
+func hasCmdCURLNonSpace(src string, from int) bool {
+	for i := from; i < len(src); i++ {
+		if !isCmdCURLSpace(src[i]) {
+			return true
+		}
+	}
+	return false
+}
+
 // tokenizeCURLCmd decodes a cmd.exe command line in one pass. It returns the
 // same tuple as tokenizeCURL so ParseCURLCommand keeps its existing contract.
+// Quoted regions behave like POSIX double quotes for data (semicolons and a
+// single ampersand stay literal), while command substitution, chained
+// execution, unquoted separators and any unconsumed line break still block the
+// import so cmd decoding cannot bypass the POSIX single-command policy.
 func tokenizeCURLCmd(src string) (tokens []string, losses []LossItem, blocked bool, err error) {
 	l := &cmdCURLLexer{}
-	// Operators abort the scan immediately, so a later quote-balance error
-	// would only mask the block that actually stopped parsing.
-	blockedByOperator := false
+	// Blocks that stop the scan immediately must not be masked by a later
+	// quote-balance error caused by stopping mid-argument.
+	abortedByBlock := false
 
 	blockWith := func(message string) {
 		blocked = true
@@ -202,6 +217,63 @@ func tokenizeCURLCmd(src string) (tokens []string, losses []LossItem, blocked bo
 scan:
 	for i := 0; i < len(src); {
 		ch := src[i]
+
+		// cmd.exe ends a command at a real line break; only "^" + line break
+		// is a continuation, consumed in the caret branch below. A break with
+		// more content after it therefore starts another command.
+		if ch == '\n' || ch == '\r' {
+			if hasCmdCURLNonSpace(src, i+1) {
+				blockWith("a line break that is not a caret continuation starts another command; import only accepts a single cURL invocation")
+				abortedByBlock = true
+				break scan
+			}
+			l.endToken()
+			i = len(src)
+			continue
+		}
+
+		// Quote-independent policy checks. The POSIX lexer rejects command
+		// substitution even inside double quotes, so mixing native cmd double
+		// quotes must not bypass it. Unquoted "&" and ";" are cmd.exe
+		// separators, while a single "&" inside quotes may be ordinary URL
+		// query data; "&&" is chained execution everywhere.
+		switch ch {
+		case '`':
+			blockWith("shell command substitution (`...`) is blocked; GoRequest never invokes a shell")
+			l.emit(ch)
+			i++
+			continue
+		case '$':
+			if i+1 < len(src) && src[i+1] == '(' {
+				blockWith("shell command substitution ($(...)) is blocked; GoRequest never invokes a shell")
+			}
+			l.emit(ch)
+			i++
+			continue
+		case '&':
+			if i+1 < len(src) && src[i+1] == '&' {
+				blockWith("chained cmd execution (&&) is blocked; import only accepts a single cURL invocation")
+				abortedByBlock = true
+				break scan
+			}
+			if !l.inQuotes && !l.cmdQuoted {
+				blockWith("unescaped cmd operator \"&\" is blocked; import only accepts a single cURL invocation")
+				abortedByBlock = true
+				break scan
+			}
+			l.emit(ch)
+			i++
+			continue
+		case ';':
+			if !l.inQuotes && !l.cmdQuoted {
+				blockWith("unquoted cmd command separator \";\" is blocked; import only accepts a single cURL invocation")
+				abortedByBlock = true
+				break scan
+			}
+			l.emit(ch)
+			i++
+			continue
+		}
 
 		if l.cmdQuoted {
 			// cmd.exe does not process carets inside real double quotes; the
@@ -261,34 +333,17 @@ scan:
 			l.emit('"')
 			i++
 			continue
-		case '&', '|', '<', '>':
-			blockWith(fmt.Sprintf("unescaped cmd operator %q is blocked; import only accepts a single caret-escaped cURL invocation without chaining, pipes, or redirections", string(ch)))
-			blockedByOperator = true
+		case '|', '<', '>':
+			blockWith(fmt.Sprintf("unescaped cmd operator %q is blocked; import only accepts a single cURL invocation without pipes or redirections", string(ch)))
+			abortedByBlock = true
 			break scan
-		case '`':
-			// Keep scanning, like the POSIX lexer, so the quote balance stays
-			// meaningful; the value itself is preserved only as inert data.
-			blockWith("shell command substitution (`...`) is blocked; GoRequest never invokes a shell")
-			l.emit(ch)
-			i++
-			continue
-		case '$':
-			if i+1 < len(src) && src[i+1] == '(' {
-				blockWith("shell command substitution ($(...)) is blocked; GoRequest never invokes a shell")
-				l.emit(ch)
-				i++
-				continue
-			}
-			l.emit(ch)
-			i++
-			continue
 		default:
 			l.emit(ch)
 			i++
 		}
 	}
 
-	if !blockedByOperator && (l.cmdQuoted || l.inQuotes) {
+	if !abortedByBlock && (l.cmdQuoted || l.inQuotes) {
 		return nil, losses, true, errors.New("unterminated quote in curl command")
 	}
 	l.endToken()
