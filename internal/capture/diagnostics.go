@@ -56,6 +56,7 @@ type DeviceDiag struct {
 	PacketsRead      uint64
 	PacketsNonIPv4   uint64
 	PacketsFiltered  uint64
+	ReadZeroIgnored  uint64
 	PacketsWritten   uint64
 	WriteDropsNoBufs uint64
 	LastErrorStage   DiagStage
@@ -458,6 +459,7 @@ func (d Diagnostics) Format() string {
 	fmt.Fprintf(&b, "device.packets_read=%d\n", d.Device.PacketsRead)
 	fmt.Fprintf(&b, "device.packets_non_ipv4=%d\n", d.Device.PacketsNonIPv4)
 	fmt.Fprintf(&b, "device.packets_filtered=%d\n", d.Device.PacketsFiltered)
+	fmt.Fprintf(&b, "device.read_zero_ignored=%d\n", d.Device.ReadZeroIgnored)
 	fmt.Fprintf(&b, "device.packets_written=%d\n", d.Device.PacketsWritten)
 	fmt.Fprintf(&b, "device.write_drops_nobufs=%d\n", d.Device.WriteDropsNoBufs)
 	fmt.Fprintf(&b, "counts.flows_active=%d\n", max(0, d.FlowsActive))

@@ -241,3 +241,198 @@ func TestMacAllPublicScopeAndUpstreamPolicy(t *testing.T) {
 		t.Fatalf("DialUpstream on canceled ctx = %v, want ErrDial", err)
 	}
 }
+
+func TestMacReadZeroProbeAndEOFClassification(t *testing.T) {
+	newPair := func(t *testing.T, sockType int) (*os.File, *os.File) {
+		t.Helper()
+		pair, err := unix.Socketpair(unix.AF_UNIX, sockType, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var files [2]*os.File
+		for i, fd := range pair {
+			unix.CloseOnExec(fd)
+			if err := unix.SetNonblock(fd, true); err != nil {
+				t.Fatal(err)
+			}
+			files[i] = os.NewFile(uintptr(fd), "pair")
+			t.Cleanup(func() { _ = files[i].Close() })
+			if err := files[i].SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return files[0], files[1]
+	}
+
+	makeIPv4Frame := func(src, dst [4]byte) []byte {
+		frame := make([]byte, 24)
+		binary.BigEndian.PutUint32(frame[:4], unix.AF_INET)
+		frame[4], frame[7] = 0x45, 20
+		copy(frame[16:20], src[:])
+		copy(frame[20:24], dst[:])
+		return frame
+	}
+
+	t.Run("transient-zero-datagram-then-eagain-recovers", func(t *testing.T) {
+		devFile, peerFile := newPair(t, unix.SOCK_DGRAM)
+		d := &macDevice{
+			ctx:      t.Context(),
+			tun:      net.Interface{MTU: 1280},
+			source:   [4]byte{192, 0, 2, 2},
+			target:   [4]byte{192, 0, 2, 1},
+			file:     devFile,
+			healthFn: func() (string, bool) { return "ok", false },
+		}
+		// Send an isolated 0-byte datagram first so the probe sees EAGAIN.
+		peerRaw, err := peerFile.SyscallConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var writeErr error
+		if err := peerRaw.Control(func(fd uintptr) {
+			_, writeErr = unix.Write(int(fd), nil)
+		}); err != nil || writeErr != nil {
+			t.Fatalf("zero-byte datagram write failed: ctrl=%v write=%v", err, writeErr)
+		}
+
+		want := makeIPv4Frame(d.source, d.target)
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			_, _ = peerFile.Write(want)
+		}()
+
+		buf := make([]byte, d.MTU())
+		n, err := d.ReadPacket(buf)
+		if err != nil || !bytes.Equal(buf[:n], want[4:]) {
+			t.Fatalf("ReadPacket after transient zero datagram = (%d, %v), want packet", n, err)
+		}
+		diag := d.deviceDiag()
+		if diag.ReadZeroIgnored != 1 || diag.PacketsRead != 1 || diag.LastErrorDetail != "none" {
+			t.Fatalf("unexpected diag after transient zero recovery: %+v", diag)
+		}
+	})
+
+	t.Run("zero-datagram-immediately-followed-by-packet-recovers", func(t *testing.T) {
+		devFile, peerFile := newPair(t, unix.SOCK_DGRAM)
+		d := &macDevice{
+			ctx:      t.Context(),
+			tun:      net.Interface{MTU: 1280},
+			source:   [4]byte{192, 0, 2, 2},
+			target:   [4]byte{192, 0, 2, 1},
+			file:     devFile,
+			healthFn: func() (string, bool) { return "ok", false },
+		}
+		peerRaw, err := peerFile.SyscallConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var writeErr error
+		if err := peerRaw.Control(func(fd uintptr) {
+			_, writeErr = unix.Write(int(fd), nil)
+		}); err != nil || writeErr != nil {
+			t.Fatalf("zero-byte datagram write failed: ctrl=%v write=%v", err, writeErr)
+		}
+		want := makeIPv4Frame(d.source, d.target)
+		if _, err := peerFile.Write(want); err != nil {
+			t.Fatal(err)
+		}
+
+		buf := make([]byte, d.MTU())
+		n, err := d.ReadPacket(buf)
+		if err != nil || !bytes.Equal(buf[:n], want[4:]) {
+			t.Fatalf("ReadPacket after queued zero+packet = (%d, %v), want packet", n, err)
+		}
+		diag := d.deviceDiag()
+		if diag.ReadZeroIgnored != 1 || diag.PacketsRead != 1 || diag.LastErrorDetail != "none" {
+			t.Fatalf("unexpected diag after inline packet recovery: %+v", diag)
+		}
+	})
+
+	t.Run("true-peer-eof-reports-hup-and-stops", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			health     string
+			wantDetail string
+		}{
+			{"healthy", "ok", "mac_read_eof_hup_healthy"},
+			{"detached", "tun_missing", "mac_read_eof_hup_tun_missing"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				devFile, peerFile := newPair(t, unix.SOCK_STREAM)
+				_ = peerFile.Close()
+				d := &macDevice{
+					ctx:      t.Context(),
+					tun:      net.Interface{MTU: 1280},
+					file:     devFile,
+					healthFn: func() (string, bool) { return tc.health, false },
+				}
+				buf := make([]byte, d.MTU())
+				if _, err := d.ReadPacket(buf); err != ErrDeviceUnavailable {
+					t.Fatalf("ReadPacket on peer EOF = %v, want ErrDeviceUnavailable", err)
+				}
+				diag := d.deviceDiag()
+				if diag.ReadZeroIgnored != 0 || diag.LastErrorDetail != tc.wantDetail {
+					t.Fatalf("diag = %+v, want ReadZeroIgnored=0 LastErrorDetail=%q", diag, tc.wantDetail)
+				}
+			})
+		}
+	})
+
+	t.Run("unhealthy-device-on-zero-read-fails-with-health-detail", func(t *testing.T) {
+		devFile, peerFile := newPair(t, unix.SOCK_DGRAM)
+		peerRaw, err := peerFile.SyscallConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var writeErr error
+		if err := peerRaw.Control(func(fd uintptr) {
+			_, writeErr = unix.Write(int(fd), nil)
+		}); err != nil || writeErr != nil {
+			t.Fatalf("zero-byte datagram write failed: ctrl=%v write=%v", err, writeErr)
+		}
+		d := &macDevice{
+			ctx:      t.Context(),
+			tun:      net.Interface{MTU: 1280},
+			file:     devFile,
+			healthFn: func() (string, bool) { return "route_missing", false },
+		}
+		buf := make([]byte, d.MTU())
+		if _, err := d.ReadPacket(buf); err != ErrDeviceUnavailable {
+			t.Fatalf("ReadPacket on unhealthy zero read = %v, want ErrDeviceUnavailable", err)
+		}
+		diag := d.deviceDiag()
+		if diag.ReadZeroIgnored != 0 || diag.LastErrorDetail != "mac_read_eof_health_route_missing" || diag.LastHealth != "route_missing" {
+			t.Fatalf("unexpected unhealthy zero-read diag: %+v", diag)
+		}
+	})
+
+	t.Run("zero-burst-is-bounded", func(t *testing.T) {
+		devFile, peerFile := newPair(t, unix.SOCK_DGRAM)
+		peerRaw, err := peerFile.SyscallConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range macMaxConsecutiveZeroReads + 2 {
+			var writeErr error
+			if err := peerRaw.Control(func(fd uintptr) {
+				_, writeErr = unix.Write(int(fd), nil)
+			}); err != nil || writeErr != nil {
+				t.Fatalf("zero-byte burst write failed: ctrl=%v write=%v", err, writeErr)
+			}
+		}
+		d := &macDevice{
+			ctx:      t.Context(),
+			tun:      net.Interface{MTU: 1280},
+			file:     devFile,
+			healthFn: func() (string, bool) { return "ok", false },
+		}
+		buf := make([]byte, d.MTU())
+		if _, err := d.ReadPacket(buf); err != ErrDeviceUnavailable {
+			t.Fatalf("ReadPacket on zero burst = %v, want ErrDeviceUnavailable", err)
+		}
+		diag := d.deviceDiag()
+		if diag.LastErrorDetail != "mac_read_eof_sticky_pollin" && diag.LastErrorDetail != "mac_read_eof_sticky" && diag.LastErrorDetail != "mac_read_eof_zero_burst" {
+			t.Fatalf("unexpected zero-burst diag detail: %+v", diag)
+		}
+	})
+}

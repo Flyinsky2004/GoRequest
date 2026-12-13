@@ -45,6 +45,7 @@ type macDevice struct {
 	packetsRead     atomic.Uint64
 	packetsNonIPv4  atomic.Uint64
 	packetsFiltered atomic.Uint64
+	readZeroIgnored atomic.Uint64
 	packetsWritten  atomic.Uint64
 	writeDropNoBufs atomic.Uint64
 
@@ -118,6 +119,7 @@ func (d *macDevice) deviceDiag() DeviceDiag {
 		PacketsRead:      d.packetsRead.Load(),
 		PacketsNonIPv4:   d.packetsNonIPv4.Load(),
 		PacketsFiltered:  d.packetsFiltered.Load(),
+		ReadZeroIgnored:  d.readZeroIgnored.Load(),
 		PacketsWritten:   d.packetsWritten.Load(),
 		WriteDropsNoBufs: d.writeDropNoBufs.Load(),
 		LastErrorStage:   lastErrStage,

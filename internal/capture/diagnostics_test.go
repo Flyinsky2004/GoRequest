@@ -41,6 +41,7 @@ func TestDiagnosticsPreservesPrimaryCauseAcrossCleanupFailure(t *testing.T) {
 			LastHealth:      "ok",
 			PacketsNonIPv4:  3,
 			PacketsFiltered: 1,
+			ReadZeroIgnored: 2,
 			LastErrorStage:  StageDeviceRead,
 			LastErrorDetail: "mac_read_eof",
 			CleanupDetail:   "mac_route_detach_timeout",
@@ -100,6 +101,7 @@ func TestDiagnosticsPreservesPrimaryCauseAcrossCleanupFailure(t *testing.T) {
 		"device.mtu=1380",
 		"device.health_retries=1",
 		"device.packets_non_ipv4=3",
+		"device.read_zero_ignored=2",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("formatted diagnostics missing %q:\n%s", want, text)

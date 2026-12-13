@@ -485,10 +485,10 @@
 - Seen 1× (2026-12-13).
 
 **区分 Helper 激活成功、会话存活和真实数据往返。**
-- 2026-12-13 GR57 修正监听后，两次单地址验证在 utun 挂载约 15 毫秒后退出，界面显示抓包服务异常终止。后一次成功完成 TCP 往返。前两次中断根因待查，不能据一次成功判断稳定性。
-- 修复 commit：未修复。用户明确选择保留当前版本，停止追加启停与换包。
-- Done right: 区分设备读写、协议栈退出与接口变化，按时间关联 configd 挂载和卸载、目标路由增删、模拟上游收到的请求、客户端回包及界面记录。另查停止后接口与默认路由是否恢复。
-- Seen 1× (2026-12-13).
+- 2026-12-13 GR57 修正监听后，两次单地址验证在 utun 挂载约 15 毫秒后退出，界面显示抓包服务异常终止。后一次成功完成 TCP 往返。2026-12-13 GR58 实机（macOS 27.2.1 arm64）通过新「复制诊断信息」捕获首次现场：`helper.state=enabled`、`open_ms=running_ms=first_error_ms=done_ms=307`、`device.last_health=ok`、`packets_read=0`，首因落在 `device_read` 的 `mac_read_eof`——即 `macDevice.ReadPacket` 首次 `unix.Read` 即返回 `(0, nil)` 并触发即时清理。底层 XNU 触发条件（存活 `SOCK_DGRAM` 瞬时零读 vs 内核真实 `SS_CANTRCVMORE`/`POLLHUP`）待实机复验，不能编造根因。
+- 修复 commit：本轮在 `internal/capture/mac_packet.go` 遇到 `n == 0` 时通过 `raw.Control` 探查 `O_NONBLOCK`、`SO_ERROR`、`poll`（`POLLHUP`/`POLLERR`/`POLLNVAL`）、`UTUN_OPT_IFNAME`、设备健康与一次 `MSG_DONTWAIT` 复读；仅当证实套接字存活（无 HUP/ERR 且复读返回 `EAGAIN` 或真实包）才计入 `device.read_zero_ignored` 并继续（带连续上限防空转），否则按精确脱敏细分子码退出。仍待实机复验。
+- Done right: 区分设备读写、协议栈退出与接口变化，在 datagram `utun` 首次 `read == 0` 时必须先核查套接字与接口内核态再区分瞬时空读和真实断开，并记录可复制的脱敏细分子码与计数。`TestMacReadZeroProbeAndEOFClassification` 覆盖瞬时零读恢复、伴随真包恢复、真实 HUP 退出、不健康零读与零读突发上限。
+- Seen 2× (2026-12-13, 2026-12-13).
 
 **单地址收发通过不能代表已覆盖本机应用的日常网络请求。**
 - 2026-12-13 GR58 用户反馈仍异常终止，且未看到预期的本机请求。GR57 仅对一个合成 IPv4 目标做了 TCP 往返。当前 Config.TargetIPv4、macOS 的主机路由和 stackService.acceptIP 均限定单一目的地址，流列表还区分活动流与已结束记录。中断原因仍待查。
