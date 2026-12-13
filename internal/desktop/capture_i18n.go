@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"strings"
 
 	"gorequest/internal/capture"
 )
@@ -119,6 +120,83 @@ type gr53CaptureMessages struct {
 	UpPrefix           string
 	DownPrefix         string
 	ExitTagPrefix      string
+
+	// GR59 application-protocol badges & filter
+	AppFilterLabel string
+	AppAll         string
+	AppHTTP        string
+	AppHTTPS       string
+	AppQUIC        string
+	AppDNS         string
+	AppSSH         string
+	AppTCP         string
+	AppUDP         string
+
+	// GR59 PCAP export/open and local capture history
+	ExportPCAP            string
+	OpenPCAP              string
+	SaveHistory           string
+	HistoryButton         string
+	HistoryPanelTitle     string
+	HistoryNote           string
+	HistoryEmpty          string
+	HistoryLoadFailed     string
+	HistoryActionFailed   string
+	HistoryOpen           string
+	HistoryRename         string
+	HistoryDelete         string
+	HistoryRenameConfirm  string
+	HistoryRenameCancel   string
+	HistoryRenameEmpty    string
+	HistoryModeProxy      string
+	HistoryModeTUN        string
+	HistoryScopeLoopback  string
+	HistoryEntryMetaFmt   string
+	ExportPCAPSuccessFmt  string
+	ExportPCAPFailed      string
+	OpenPCAPSuccessFmt    string
+	OpenPCAPFailed        string
+	SaveHistorySuccessFmt string
+	SaveHistoryFailed     string
+	OfflineBadge          string
+	OfflineBannerFmt      string
+	OfflineEmpty          string
+	BackToLive            string
+
+	// GR59 flow/packet inspection panel
+	InspectTitle              string
+	InspectClose              string
+	InspectPacketsTitle       string
+	InspectPacketsSummaryFmt  string
+	InspectSearchPlaceholder  string
+	InspectNoPackets          string
+	InspectNoPacketsEncrypted string
+	InspectTabOverview        string
+	InspectTabHex             string
+	InspectTabHTTP            string
+	InspectNoHTTP             string
+	InspectIPv4Title          string
+	InspectTCPTitle           string
+	InspectUDPTitle           string
+	InspectSniffTitle         string
+	InspectSniffNone          string
+	InspectHexRaw             string
+	InspectHexPayload         string
+	InspectHexText            string
+	InspectCopyHex            string
+	InspectHexEmpty           string
+	InspectHTTPTitle          string
+	InspectRequestLine        string
+	InspectRequestHeaders     string
+	InspectRequestBody        string
+	InspectResponseStatus     string
+	InspectResponseHeaders    string
+	InspectResponseBody       string
+	InspectBodyTruncatedFmt   string
+	InspectOpenInRequests     string
+	InspectOpenDraftTitleFmt  string
+	InspectOpenNoProject      string
+	InspectOpenDraftStatus    string
 
 	// Fixed sentinel error localizations (never raw err.Error())
 	ErrMode              string
@@ -268,6 +346,80 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	DownPrefix:         "↓",
 	ExitTagPrefix:      "Exit: ",
 
+	AppFilterLabel: "Protocol",
+	AppAll:         "All",
+	AppHTTP:        "HTTP",
+	AppHTTPS:       "HTTPS",
+	AppQUIC:        "QUIC",
+	AppDNS:         "DNS",
+	AppSSH:         "SSH",
+	AppTCP:         "TCP",
+	AppUDP:         "UDP",
+
+	ExportPCAP:            "Export PCAP",
+	OpenPCAP:              "Open PCAP",
+	SaveHistory:           "Save to History",
+	HistoryButton:         "History",
+	HistoryPanelTitle:     "Capture History",
+	HistoryNote:           "History is stored in this app's local config directory, never inside your project or Git repository.",
+	HistoryEmpty:          "No saved captures yet. Exporting or saving a capture adds it here.",
+	HistoryLoadFailed:     "Could not read local capture history.",
+	HistoryActionFailed:   "The history action failed. Try again.",
+	HistoryOpen:           "Open archive",
+	HistoryRename:         "Rename",
+	HistoryDelete:         "Delete",
+	HistoryRenameConfirm:  "Confirm",
+	HistoryRenameCancel:   "Cancel",
+	HistoryRenameEmpty:    "Enter a name first.",
+	HistoryModeProxy:      "Local proxy",
+	HistoryModeTUN:        "TUN",
+	HistoryScopeLoopback:  "loopback",
+	HistoryEntryMetaFmt:   "%s · %s (%s) · %d flows · %d packets · %s",
+	ExportPCAPSuccessFmt:  "Exported %d packets to PCAP.",
+	ExportPCAPFailed:      "Could not export the PCAP file.",
+	OpenPCAPSuccessFmt:    "Opened %s for offline browsing.",
+	OpenPCAPFailed:        "Could not open the PCAP file. Choose a valid .pcap or .cap capture.",
+	SaveHistorySuccessFmt: "Saved %d packets to local history.",
+	SaveHistoryFailed:     "Could not save the capture to local history.",
+	OfflineBadge:          "Offline archive",
+	OfflineBannerFmt:      "%s · %d flows · %d packets",
+	OfflineEmpty:          "This offline archive contains no flow records.",
+	BackToLive:            "Back to Live",
+
+	InspectTitle:              "Flow details",
+	InspectClose:              "Close",
+	InspectPacketsTitle:       "Packets",
+	InspectPacketsSummaryFmt:  "%d packets",
+	InspectSearchPlaceholder:  "Filter packets by summary, flags, or endpoint…",
+	InspectNoPackets:          "No packets captured for this flow yet. The session buffers packets only after traffic starts.",
+	InspectNoPacketsEncrypted: "No packets captured for this flow. Encrypted HTTPS/QUIC traffic exposes only handshake and ciphertext metadata.",
+	InspectTabOverview:        "Overview",
+	InspectTabHex:             "Hex / ASCII",
+	InspectTabHTTP:            "HTTP",
+	InspectNoHTTP:             "No plaintext HTTP exchange was captured. HTTPS and QUIC payloads are never decrypted.",
+	InspectIPv4Title:          "IPv4",
+	InspectTCPTitle:           "TCP",
+	InspectUDPTitle:           "UDP",
+	InspectSniffTitle:         "Protocol sniffing",
+	InspectSniffNone:          "No application protocol was sniffed for this flow.",
+	InspectHexRaw:             "Raw",
+	InspectHexPayload:         "Payload",
+	InspectHexText:            "Text",
+	InspectCopyHex:            "Copy Hex",
+	InspectHexEmpty:           "No bytes were captured for this packet.",
+	InspectHTTPTitle:          "Plain HTTP exchange",
+	InspectRequestLine:        "Request line",
+	InspectRequestHeaders:     "Request headers",
+	InspectRequestBody:        "Request body",
+	InspectResponseStatus:     "Response status",
+	InspectResponseHeaders:    "Response headers",
+	InspectResponseBody:       "Response body",
+	InspectBodyTruncatedFmt:   "Body truncated at %s.",
+	InspectOpenInRequests:     "Open in Requests",
+	InspectOpenDraftTitleFmt:  "HTTP %s",
+	InspectOpenNoProject:      "Open a project before creating a request draft.",
+	InspectOpenDraftStatus:    "Opened an unsaved request draft.",
+
 	ErrMode:              "Invalid capture mode.",
 	ErrListen:            "Invalid local proxy port. Enter an integer from 1 to 65535 without leading zeros.",
 	ErrTarget:            "Invalid target IPv4. Enter a single global or private unicast IPv4 address (loopback, link-local, 0/8, and 240/4 are rejected).",
@@ -412,6 +564,80 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	DownPrefix:         "↓",
 	ExitTagPrefix:      "出口：",
 
+	AppFilterLabel: "协议",
+	AppAll:         "全部",
+	AppHTTP:        "HTTP",
+	AppHTTPS:       "HTTPS",
+	AppQUIC:        "QUIC",
+	AppDNS:         "DNS",
+	AppSSH:         "SSH",
+	AppTCP:         "TCP",
+	AppUDP:         "UDP",
+
+	ExportPCAP:            "导出 PCAP",
+	OpenPCAP:              "打开 PCAP",
+	SaveHistory:           "保存到历史",
+	HistoryButton:         "历史记录",
+	HistoryPanelTitle:     "抓包历史",
+	HistoryNote:           "历史记录保存在本机应用配置目录，不写入项目目录或 Git 仓库。",
+	HistoryEmpty:          "暂无已保存的抓包。导出或保存抓包后会出现在这里。",
+	HistoryLoadFailed:     "无法读取本地抓包历史。",
+	HistoryActionFailed:   "历史记录操作失败，请重试。",
+	HistoryOpen:           "打开归档",
+	HistoryRename:         "重命名",
+	HistoryDelete:         "删除",
+	HistoryRenameConfirm:  "确认",
+	HistoryRenameCancel:   "取消",
+	HistoryRenameEmpty:    "请先输入名称。",
+	HistoryModeProxy:      "本机代理",
+	HistoryModeTUN:        "TUN",
+	HistoryScopeLoopback:  "回环",
+	HistoryEntryMetaFmt:   "%s · %s（%s） · %d 个流 · %d 个包 · %s",
+	ExportPCAPSuccessFmt:  "已将 %d 个包导出为 PCAP。",
+	ExportPCAPFailed:      "导出 PCAP 文件失败。",
+	OpenPCAPSuccessFmt:    "已打开 %s，进入离线浏览。",
+	OpenPCAPFailed:        "无法打开 PCAP 文件，请选择有效的 .pcap 或 .cap 抓包文件。",
+	SaveHistorySuccessFmt: "已将 %d 个包保存到本地历史。",
+	SaveHistoryFailed:     "保存抓包到本地历史失败。",
+	OfflineBadge:          "离线归档",
+	OfflineBannerFmt:      "%s · %d 个流 · %d 个包",
+	OfflineEmpty:          "该离线归档没有流记录。",
+	BackToLive:            "返回实时会话",
+
+	InspectTitle:              "流详情",
+	InspectClose:              "关闭",
+	InspectPacketsTitle:       "数据包",
+	InspectPacketsSummaryFmt:  "共 %d 个包",
+	InspectSearchPlaceholder:  "按摘要、标志或目标过滤数据包…",
+	InspectNoPackets:          "该流尚未捕获到数据包。实时会话在产生流量后才会缓存数据包。",
+	InspectNoPacketsEncrypted: "该流没有可展示的数据包。HTTPS/QUIC 加密流量仅提供握手与密文元数据。",
+	InspectTabOverview:        "概览",
+	InspectTabHex:             "Hex / ASCII",
+	InspectTabHTTP:            "HTTP",
+	InspectNoHTTP:             "未捕获明文 HTTP 交换。HTTPS 与 QUIC 载荷不会被解密。",
+	InspectIPv4Title:          "IPv4",
+	InspectTCPTitle:           "TCP",
+	InspectUDPTitle:           "UDP",
+	InspectSniffTitle:         "协议嗅探",
+	InspectSniffNone:          "该流未嗅探到应用层协议。",
+	InspectHexRaw:             "原始",
+	InspectHexPayload:         "载荷",
+	InspectHexText:            "文本",
+	InspectCopyHex:            "复制 Hex",
+	InspectHexEmpty:           "该数据包没有捕获到字节。",
+	InspectHTTPTitle:          "明文 HTTP 交换",
+	InspectRequestLine:        "请求行",
+	InspectRequestHeaders:     "请求头",
+	InspectRequestBody:        "请求正文",
+	InspectResponseStatus:     "响应状态",
+	InspectResponseHeaders:    "响应头",
+	InspectResponseBody:       "响应正文",
+	InspectBodyTruncatedFmt:   "正文已在 %s 处截断。",
+	InspectOpenInRequests:     "在请求页打开",
+	InspectOpenDraftTitleFmt:  "HTTP %s",
+	InspectOpenNoProject:      "请先打开项目，再创建请求草稿。",
+	InspectOpenDraftStatus:    "已打开未保存的请求草稿。",
+
 	ErrMode:              "无效的抓包模式。",
 	ErrListen:            "无效的本机监听端口：请填写 1–65535 的十进制整数（不含前导零）。",
 	ErrTarget:            "无效的目标 IPv4：仅接受单个公网或私网单播 IPv4 地址（拒绝回环、链路本地、0/8 与 240/4 等）。",
@@ -503,6 +729,84 @@ func gr53CaptureProtocolLabel(proto capture.Protocol) string {
 	default:
 		return "—"
 	}
+}
+
+// gr59AppProtoText localizes one sniffed application protocol badge.
+func gr59AppProtoText(m *gr53CaptureMessages, ap capture.AppProto) string {
+	switch ap {
+	case capture.AppHTTP:
+		return m.AppHTTP
+	case capture.AppHTTPS:
+		return m.AppHTTPS
+	case capture.AppQUIC:
+		return m.AppQUIC
+	case capture.AppDNS:
+		return m.AppDNS
+	case capture.AppSSH:
+		return m.AppSSH
+	case capture.AppTCP:
+		return m.AppTCP
+	case capture.AppUDP:
+		return m.AppUDP
+	default:
+		return "—"
+	}
+}
+
+// gr59RecordBadgeText prefers the sniffed application protocol in the record
+// row and falls back to the transport/tunnel protocol when nothing was sniffed.
+func gr59RecordBadgeText(m *gr53CaptureMessages, rec capture.Record) string {
+	if rec.Sniff != nil && rec.Sniff.Proto != capture.AppUnknown {
+		return gr59AppProtoText(m, rec.Sniff.Proto)
+	}
+	if rec.AppProto != capture.AppUnknown {
+		return gr59AppProtoText(m, rec.AppProto)
+	}
+	return gr53CaptureProtocolLabel(rec.Protocol)
+}
+
+// gr59SniffSummary renders the compact one-line sniff metadata shown under a
+// record target, e.g. "SNI: api.example.com · h2", "GET /v1/items", or
+// "DNS A example.com".
+func gr59SniffSummary(rec capture.Record) string {
+	s := rec.Sniff
+	if s == nil {
+		return ""
+	}
+	if s.Summary != "" {
+		return s.Summary
+	}
+	switch s.Proto {
+	case capture.AppHTTP:
+		if s.Method != "" || s.Path != "" {
+			return strings.TrimSpace(s.Method + " " + s.Path)
+		}
+		if s.Host != "" {
+			return s.Host
+		}
+	case capture.AppDNS:
+		return strings.TrimSpace("DNS " + s.DNSType + " " + s.DNSQuery)
+	case capture.AppSSH:
+		if s.Version != "" {
+			return s.Version
+		}
+	}
+	if s.SNI != "" {
+		out := "SNI: " + s.SNI
+		if s.ALPN != "" {
+			out += " · " + s.ALPN
+		}
+		return out
+	}
+	if s.Version != "" {
+		return s.Version
+	}
+	return ""
+}
+
+// gr59CaptureAppFilterLabels returns the ordered labels of the protocol filter.
+func gr59CaptureAppFilterLabels(m *gr53CaptureMessages) []string {
+	return []string{m.AppAll, m.AppHTTP, m.AppHTTPS, m.AppQUIC, m.AppDNS, m.AppTCP, m.AppUDP}
 }
 
 // gr53CaptureErrorText maps fixed capture/context sentinel errors to localized

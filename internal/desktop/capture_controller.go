@@ -3,6 +3,8 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -10,6 +12,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"gorequest/internal/capture"
@@ -31,6 +34,10 @@ type gr53CaptureSession interface {
 	Clear()
 	Stop() error
 	Done() <-chan struct{}
+	Packets(uint64) []capture.PacketRecord
+	AllPackets(capture.PacketFilter) []capture.PacketRecord
+	HTTPExchange(uint64) *capture.HTTPExchange
+	PacketCount() int
 }
 
 func gr53CaptureDefaultStart(ctx context.Context, cfg capture.Config) (gr53CaptureSession, error) {
@@ -88,10 +95,37 @@ type gr53CaptureController struct {
 	hookedWin window
 	destroyed bool
 
+	// GR59 flow inspection, offline archive and local history state. Every
+	// field is mutated on the owning window's UI thread only.
+	selFlow           capture.Record
+	hasSelFlow        bool
+	packetQuery       string
+	selPacketSeq      uint64
+	hasSelPacket      bool
+	packetTab         int
+	hexMode           int
+	appFilterIndex    int
+	archive           *capture.CaptureArchive
+	livePacketCount   int
+	exporting         bool
+	opening           bool
+	historyOpen       bool
+	historyEntries    []capture.HistoryEntry
+	historyErr        string
+	historyRenameID   string
+	historyRenameText string
+	historyBusy       bool
+	historyScroll     ui.ScrollState
+
 	// Test-only hooks; always nil / zero in production.
 	startFn          func(context.Context, capture.Config) (gr53CaptureSession, error)
 	refreshInterval  time.Duration
 	writeClipboardFn func(*ui.Context, string) bool
+	saveDialogFn     func() (string, error)
+	openDialogFn     func() (string, error)
+	historyStoreFn   func() (capture.HistoryStore, error)
+	exportPCAPFn     func(string, []capture.PacketRecord) (int, error)
+	openPCAPFn       func(string) (*capture.CaptureArchive, error)
 }
 
 func newGR53CaptureController() *gr53CaptureController {
@@ -462,6 +496,11 @@ func (a *App) GR53CaptureStart() {
 		snap.ListenAddr = ""
 	}
 	c.snapshot = snap
+	c.livePacketCount = max(0, sess.PacketCount())
+	c.hasSelFlow = false
+	c.hasSelPacket = false
+	c.selPacketSeq = 0
+	c.packetQuery = ""
 	c.adoptSnapshotDiag(snap)
 
 	ownerKey := weak.Make(a)
@@ -530,6 +569,11 @@ func (a *App) GR53CaptureClear() {
 		}
 	}
 	c.snapshot.Records = nil
+	c.livePacketCount = 0
+	c.hasSelFlow = false
+	c.hasSelPacket = false
+	c.selPacketSeq = 0
+	c.packetQuery = ""
 }
 
 // GR53CaptureCopyDiagnostics copies the most recent redacted diagnostics
@@ -769,6 +813,7 @@ func (c *gr53CaptureController) applySnapshotOnUI(owner *App, snap capture.Snaps
 			snap.ListenAddr = ""
 		}
 		c.snapshot = snap
+		c.cacheLivePacketCount()
 		c.adoptSnapshotDiag(snap)
 		return
 	}
@@ -780,6 +825,7 @@ func (c *gr53CaptureController) applySnapshotOnUI(owner *App, snap capture.Snaps
 		c.sessionCancel = nil
 	}
 	c.session = nil
+	c.livePacketCount = 0
 	c.stopping = false
 	c.stopDispatched = false
 	c.stopTimedOut = false
@@ -1003,4 +1049,825 @@ func gr53CaptureVisibleRecords(records []capture.Record, targetFilter string, li
 		}
 	}
 	return visible, matched
+}
+
+// --- GR59 flow inspection, offline archives and local history ---------------
+
+// gr59CaptureAppFilters is the ordered application-protocol filter shown in
+// the records filter bar. The first entry means "all protocols".
+var gr59CaptureAppFilters = []capture.AppProto{
+	capture.AppUnknown,
+	capture.AppHTTP,
+	capture.AppHTTPS,
+	capture.AppQUIC,
+	capture.AppDNS,
+	capture.AppTCP,
+	capture.AppUDP,
+}
+
+func (c *gr53CaptureController) selectedAppFilter() capture.AppProto {
+	if c == nil || c.appFilterIndex <= 0 || c.appFilterIndex >= len(gr59CaptureAppFilters) {
+		return capture.AppUnknown
+	}
+	return gr59CaptureAppFilters[c.appFilterIndex]
+}
+
+// gr59RecordAppProto resolves the effective application protocol of a flow
+// for filtering: sniffed metadata wins, then an explicit AppProto, then the
+// transport protocol. A CONNECT tunnel counts as HTTPS because it is an
+// encrypted TLS tunnel even before SNI is sniffed.
+func gr59RecordAppProto(rec capture.Record) capture.AppProto {
+	if rec.Sniff != nil && rec.Sniff.Proto != capture.AppUnknown {
+		return rec.Sniff.Proto
+	}
+	if rec.AppProto != capture.AppUnknown {
+		return rec.AppProto
+	}
+	switch rec.Protocol {
+	case capture.HTTP:
+		return capture.AppHTTP
+	case capture.CONNECT:
+		return capture.AppHTTPS
+	case capture.TCP:
+		return capture.AppTCP
+	case capture.UDP:
+		return capture.AppUDP
+	default:
+		return capture.AppUnknown
+	}
+}
+
+func gr59RecordMatchesApp(rec capture.Record, filter capture.AppProto) bool {
+	if filter == capture.AppUnknown {
+		return true
+	}
+	ap := gr59RecordAppProto(rec)
+	switch filter {
+	case capture.AppTCP:
+		return ap == capture.AppTCP || ap == capture.AppSSH
+	default:
+		return ap == filter
+	}
+}
+
+// gr59FilterRecordsByApp keeps the records matching the selected application
+// protocol. It never mutates the snapshot slices it receives.
+func gr59FilterRecordsByApp(records []capture.Record, filter capture.AppProto) []capture.Record {
+	if filter == capture.AppUnknown || len(records) == 0 {
+		return records
+	}
+	out := make([]capture.Record, 0, len(records))
+	for _, rec := range records {
+		if gr59RecordMatchesApp(rec, filter) {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func gr59SameFlow(a, b capture.Record) bool {
+	if a.ID != 0 || b.ID != 0 {
+		return a.ID == b.ID && a.Target == b.Target
+	}
+	return a.Target != "" && a.Target == b.Target
+}
+
+// cacheLivePacketCount refreshes the cheap packet counter used to enable the
+// export/save actions. It runs on the UI thread while a session is attached.
+func (c *gr53CaptureController) cacheLivePacketCount() {
+	if c == nil {
+		return
+	}
+	if c.session == nil {
+		c.livePacketCount = 0
+		return
+	}
+	c.livePacketCount = max(0, c.session.PacketCount())
+}
+
+// packetCount reports the number of bytes-carrying packets currently available
+// for export or history saving: the offline archive while browsing, otherwise
+// the live session's bounded ring.
+func (c *gr53CaptureController) packetCount() int {
+	if c == nil {
+		return 0
+	}
+	if c.archive != nil {
+		return len(c.archive.Packets)
+	}
+	return max(0, c.livePacketCount)
+}
+
+// packetsForActions returns an owned copy of the packets the PCAP/history
+// actions operate on. Copying on the UI thread keeps the background goroutine
+// from touching live session state.
+func (c *gr53CaptureController) packetsForActions() []capture.PacketRecord {
+	if c == nil {
+		return nil
+	}
+	if c.archive != nil {
+		if len(c.archive.Packets) == 0 {
+			return nil
+		}
+		return append([]capture.PacketRecord(nil), c.archive.Packets...)
+	}
+	if c.session == nil {
+		return nil
+	}
+	return c.session.AllPackets(capture.PacketFilter{})
+}
+
+// recordsForHistory returns the flow records that accompany packetsForActions.
+func (c *gr53CaptureController) recordsForHistory() []capture.Record {
+	if c == nil {
+		return nil
+	}
+	if c.archive != nil {
+		return append([]capture.Record(nil), c.archive.Records...)
+	}
+	out := make([]capture.Record, 0, len(c.snapshot.ActiveFlows)+len(c.snapshot.Records))
+	out = append(out, c.snapshot.ActiveFlows...)
+	out = append(out, c.snapshot.Records...)
+	return out
+}
+
+func (c *gr53CaptureController) historyModeAndScope() (capture.Mode, string) {
+	mode := c.selectedMode()
+	scope := string(capture.ScopeSingleIPv4)
+	if mode == capture.ModeTUN {
+		scope = string(c.selectedScope())
+	}
+	return mode, scope
+}
+
+// flowPackets resolves the packets belonging to the selected flow: by FlowID
+// first, then by the flow's target endpoint. Frozen capture.FilterPackets is
+// the filter of record; a local fallback keeps inspection usable before the
+// backend registration lands, and the search box always calls FilterPackets.
+func (c *gr53CaptureController) flowPackets() []capture.PacketRecord {
+	if c == nil || !c.hasSelFlow {
+		return nil
+	}
+	if c.archive != nil {
+		if c.selFlow.ID != 0 {
+			if got := gr59FilterPackets(c.archive.Packets, capture.PacketFilter{FlowID: c.selFlow.ID}); len(got) > 0 {
+				return got
+			}
+		}
+		if c.selFlow.Target != "" {
+			return gr59FilterPackets(c.archive.Packets, capture.PacketFilter{Endpoint: c.selFlow.Target})
+		}
+		return nil
+	}
+	if c.session == nil {
+		return nil
+	}
+	if c.selFlow.ID != 0 {
+		if got := c.session.Packets(c.selFlow.ID); len(got) > 0 {
+			return got
+		}
+	}
+	if c.selFlow.Target != "" {
+		if got := c.session.AllPackets(capture.PacketFilter{Endpoint: c.selFlow.Target}); len(got) > 0 {
+			return got
+		}
+		return gr59LocalFilterPackets(c.session.AllPackets(capture.PacketFilter{}), capture.PacketFilter{Endpoint: c.selFlow.Target})
+	}
+	return nil
+}
+
+func (c *gr53CaptureController) flowExchange() *capture.HTTPExchange {
+	if c == nil || !c.hasSelFlow {
+		return nil
+	}
+	if c.archive != nil {
+		if ex := c.archive.Exchanges[c.selFlow.ID]; ex != nil {
+			return ex.Clone()
+		}
+		return nil
+	}
+	if c.session == nil {
+		return nil
+	}
+	return c.session.HTTPExchange(c.selFlow.ID)
+}
+
+func gr59FilterPackets(packets []capture.PacketRecord, f capture.PacketFilter) []capture.PacketRecord {
+	if len(packets) == 0 {
+		return nil
+	}
+	if out := capture.FilterPackets(packets, f); out != nil {
+		return out
+	}
+	return gr59LocalFilterPackets(packets, f)
+}
+
+// gr59LocalFilterPackets mirrors PacketFilter for the packet list while the
+// frozen capture hooks are not yet registered in this worktree.
+func gr59LocalFilterPackets(packets []capture.PacketRecord, f capture.PacketFilter) []capture.PacketRecord {
+	q := strings.ToLower(strings.TrimSpace(f.Query))
+	limit := f.Limit
+	var out []capture.PacketRecord
+	for _, pkt := range packets {
+		if f.FlowID != 0 && pkt.FlowID != f.FlowID {
+			continue
+		}
+		if f.Endpoint != "" && pkt.Src != f.Endpoint && pkt.Dst != f.Endpoint {
+			continue
+		}
+		if f.AppProto != capture.AppUnknown && pkt.AppProto != f.AppProto {
+			continue
+		}
+		if f.Direction != "" && pkt.Direction != f.Direction {
+			continue
+		}
+		if q != "" {
+			hay := strings.ToLower(pkt.Summary + " " + pkt.Src + " " + pkt.Dst + " " + string(pkt.AppProto) + " " + string(pkt.Direction))
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
+		out = append(out, pkt)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+// GR59CaptureSelectFlow selects one flow record for the inspection panel. A
+// second click on the selected row closes the panel.
+func (a *App) GR59CaptureSelectFlow(rec capture.Record) {
+	c := a.gr53Capture(false)
+	if c == nil || c.destroyed {
+		return
+	}
+	if c.hasSelFlow && gr59SameFlow(c.selFlow, rec) {
+		a.GR59CaptureCloseInspect()
+		return
+	}
+	c.selFlow = rec
+	c.hasSelFlow = true
+	c.packetQuery = ""
+	c.selPacketSeq = 0
+	c.hasSelPacket = false
+	c.packetTab = 0
+	c.hexMode = 0
+}
+
+// GR59CaptureCloseInspect hides the flow detail panel.
+func (a *App) GR59CaptureCloseInspect() {
+	c := a.gr53Capture(false)
+	if c == nil {
+		return
+	}
+	c.hasSelFlow = false
+	c.hasSelPacket = false
+	c.selPacketSeq = 0
+	c.packetQuery = ""
+}
+
+// GR59CaptureSelectPacket selects one packet of the inspected flow.
+func (a *App) GR59CaptureSelectPacket(seq uint64) {
+	c := a.gr53Capture(false)
+	if c == nil {
+		return
+	}
+	c.selPacketSeq = seq
+	c.hasSelPacket = true
+}
+
+// GR59CaptureBackToLive leaves offline archive browsing without touching the
+// live session, which keeps running in the background.
+func (a *App) GR59CaptureBackToLive() {
+	c := a.gr53Capture(false)
+	if c == nil {
+		return
+	}
+	c.archive = nil
+	c.hasSelFlow = false
+	c.hasSelPacket = false
+	c.selPacketSeq = 0
+	c.packetQuery = ""
+}
+
+func gr59PCAPDefaultName(now time.Time) string {
+	return "gorequest-capture-" + now.Format("20060102-150405") + ".pcap"
+}
+
+func gr59CaptureArchiveName(now time.Time) string {
+	return "gorequest-capture-" + now.Format("20060102-150405")
+}
+
+func gr59OpenHistoryStore(fn func() (capture.HistoryStore, error)) (capture.HistoryStore, error) {
+	if fn != nil {
+		return fn()
+	}
+	return capture.OpenHistoryStore("")
+}
+
+func (a *App) gr59DialogParent() *mygo.Window {
+	if a == nil || a.win == nil {
+		return nil
+	}
+	if nw, ok := a.win.(nativeWindower); ok {
+		return nw.nativeWindow()
+	}
+	return nil
+}
+
+// gr59FeedbackOnUI records a toast from inside a win.Update callback. queueFeedback
+// would schedule a nested Update when the view is not running; the enclosing
+// Update already requests the next frame, so the pending toast is enough.
+func (a *App) gr59FeedbackOnUI(title, detail, kind string) {
+	if a == nil || title == "" {
+		return
+	}
+	a.feedbackPending = &feedbackToast{title: title, description: detail, kind: kind}
+}
+
+// GR59CaptureExportPCAP opens a native save dialog and writes the current
+// packets asynchronously. Successful exports are imported into local history
+// when possible; an import failure never turns the export into a failure.
+func (a *App) GR59CaptureExportPCAP() {
+	if a == nil {
+		return
+	}
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil || ctrl.destroyed || ctrl.exporting || ctrl.packetCount() == 0 {
+		return
+	}
+	packets := ctrl.packetsForActions()
+	if len(packets) == 0 {
+		return
+	}
+	m := a.gr53CaptureMsg()
+	parent := a.gr59DialogParent()
+	save := ctrl.saveDialogFn
+	export := ctrl.exportPCAPFn
+	storeFn := ctrl.historyStoreFn
+	ownerKey, win := weak.Make(a), a.win
+	ctrl.exporting = true
+	go func() {
+		path := ""
+		var err error
+		if save != nil {
+			path, err = save()
+		} else {
+			path, err = mygo.Dialog.Save(mygo.SaveDialogOptions{
+				Parent:      parent,
+				Title:       m.ExportPCAP,
+				DefaultPath: gr59PCAPDefaultName(time.Now()),
+				ButtonLabel: m.ExportPCAP,
+				Filters:     []mygo.FileFilter{{Name: "PCAP", Extensions: []string{"pcap", "cap"}}},
+			})
+		}
+		path = strings.TrimSpace(path)
+		if err != nil || path == "" {
+			if win == nil || win.IsDestroyed() {
+				return
+			}
+			win.Update(func() {
+				owner := ownerKey.Value()
+				if owner == nil || owner.closed || owner.win != win {
+					return
+				}
+				if c := owner.gr53Capture(false); c != nil {
+					c.exporting = false
+				}
+				if err != nil {
+					owner.status = m.ExportPCAPFailed
+					owner.gr59FeedbackOnUI(m.ExportPCAPFailed, "", "error")
+				}
+			})
+			return
+		}
+		exportFn := export
+		if exportFn == nil {
+			exportFn = capture.ExportPCAPFile
+		}
+		n, exportErr := exportFn(path, packets)
+		if exportErr == nil {
+			if store, serr := gr59OpenHistoryStore(storeFn); serr == nil && store != nil {
+				_, _ = store.ImportFile(filepath.Base(path), path, "exported")
+			}
+		}
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			owner := ownerKey.Value()
+			if owner == nil || owner.closed || owner.win != win {
+				return
+			}
+			c := owner.gr53Capture(false)
+			if c == nil {
+				return
+			}
+			c.exporting = false
+			if exportErr != nil {
+				owner.status = m.ExportPCAPFailed
+				owner.gr59FeedbackOnUI(m.ExportPCAPFailed, "", "error")
+				return
+			}
+			title := fmt.Sprintf(m.ExportPCAPSuccessFmt, n)
+			owner.status = title
+			owner.gr59FeedbackOnUI(title, "", "success")
+			if c.historyOpen {
+				owner.gr59CaptureReloadHistory()
+			}
+		})
+	}()
+}
+
+// GR59CaptureOpenPCAP opens an external .pcap/.cap file asynchronously and
+// enters offline browsing without touching the live session.
+func (a *App) GR59CaptureOpenPCAP() {
+	if a == nil {
+		return
+	}
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil || ctrl.destroyed || ctrl.opening {
+		return
+	}
+	m := a.gr53CaptureMsg()
+	parent := a.gr59DialogParent()
+	openDlg := ctrl.openDialogFn
+	openFile := ctrl.openPCAPFn
+	ownerKey, win := weak.Make(a), a.win
+	ctrl.opening = true
+	go func() {
+		path := ""
+		var err error
+		if openDlg != nil {
+			path, err = openDlg()
+		} else {
+			var paths []string
+			paths, err = mygo.Dialog.Open(mygo.OpenDialogOptions{
+				Parent:  parent,
+				Title:   m.OpenPCAP,
+				Filters: []mygo.FileFilter{{Name: "PCAP", Extensions: []string{"pcap", "cap"}}},
+			})
+			if len(paths) > 0 {
+				path = paths[0]
+			}
+		}
+		path = strings.TrimSpace(path)
+		var arc *capture.CaptureArchive
+		if err == nil && path != "" {
+			openFn := openFile
+			if openFn == nil {
+				openFn = capture.OpenPCAPFile
+			}
+			arc, err = openFn(path)
+			if err == nil && arc == nil {
+				err = capture.ErrInvalidPCAP
+			}
+		}
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			owner := ownerKey.Value()
+			if owner == nil || owner.closed || owner.win != win {
+				return
+			}
+			c := owner.gr53Capture(false)
+			if c == nil {
+				return
+			}
+			c.opening = false
+			if err != nil {
+				owner.status = m.OpenPCAPFailed
+				owner.gr59FeedbackOnUI(m.OpenPCAPFailed, "", "error")
+				return
+			}
+			if arc == nil || path == "" {
+				return
+			}
+			if arc.Name == "" {
+				arc.Name = filepath.Base(path)
+			}
+			if arc.SourcePath == "" {
+				arc.SourcePath = path
+			}
+			c.archive = arc
+			c.historyOpen = false
+			c.historyErr = ""
+			c.hasSelFlow = false
+			c.hasSelPacket = false
+			c.selPacketSeq = 0
+			c.packetQuery = ""
+			title := fmt.Sprintf(m.OpenPCAPSuccessFmt, arc.Name)
+			owner.status = title
+			owner.gr59FeedbackOnUI(title, "", "success")
+		})
+	}()
+}
+
+// GR59CaptureSaveHistory stores the current packets and flow records in the
+// local capture history.
+func (a *App) GR59CaptureSaveHistory() {
+	if a == nil {
+		return
+	}
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil || ctrl.destroyed || ctrl.historyBusy || ctrl.packetCount() == 0 {
+		return
+	}
+	packets := ctrl.packetsForActions()
+	if len(packets) == 0 {
+		return
+	}
+	records := ctrl.recordsForHistory()
+	mode, scope := ctrl.historyModeAndScope()
+	name := gr59CaptureArchiveName(time.Now())
+	storeFn := ctrl.historyStoreFn
+	ownerKey, win := weak.Make(a), a.win
+	m := a.gr53CaptureMsg()
+	ctrl.historyBusy = true
+	go func() {
+		store, err := gr59OpenHistoryStore(storeFn)
+		if err == nil && store == nil {
+			err = capture.ErrHistoryUnavailable
+		}
+		var entry capture.HistoryEntry
+		if err == nil {
+			entry, err = store.Save(name, mode, scope, "saved", records, packets)
+		}
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			owner := ownerKey.Value()
+			if owner == nil || owner.closed || owner.win != win {
+				return
+			}
+			c := owner.gr53Capture(false)
+			if c == nil {
+				return
+			}
+			c.historyBusy = false
+			if err != nil {
+				c.historyErr = m.SaveHistoryFailed
+				owner.status = m.SaveHistoryFailed
+				owner.gr59FeedbackOnUI(m.SaveHistoryFailed, "", "error")
+				return
+			}
+			title := fmt.Sprintf(m.SaveHistorySuccessFmt, entry.PacketCount)
+			owner.status = title
+			owner.gr59FeedbackOnUI(title, "", "success")
+			if c.historyOpen {
+				owner.gr59CaptureReloadHistory()
+			}
+		})
+	}()
+}
+
+// GR59CaptureToggleHistory shows or hides the local capture history panel.
+func (a *App) GR59CaptureToggleHistory() {
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil || ctrl.destroyed {
+		return
+	}
+	ctrl.historyOpen = !ctrl.historyOpen
+	if ctrl.historyOpen {
+		a.gr59CaptureReloadHistory()
+	}
+}
+
+// gr59CaptureReloadHistory lists the local history store off the UI thread.
+func (a *App) gr59CaptureReloadHistory() {
+	if a == nil {
+		return
+	}
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil || ctrl.destroyed {
+		return
+	}
+	storeFn := ctrl.historyStoreFn
+	ownerKey, win := weak.Make(a), a.win
+	m := a.gr53CaptureMsg()
+	ctrl.historyBusy = true
+	go func() {
+		store, err := gr59OpenHistoryStore(storeFn)
+		var entries []capture.HistoryEntry
+		if err == nil && store != nil {
+			entries, err = store.List()
+		} else if err == nil {
+			err = capture.ErrHistoryUnavailable
+		}
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			owner := ownerKey.Value()
+			if owner == nil || owner.closed || owner.win != win {
+				return
+			}
+			c := owner.gr53Capture(false)
+			if c == nil {
+				return
+			}
+			c.historyBusy = false
+			if err != nil {
+				c.historyErr = m.HistoryLoadFailed
+				c.historyEntries = nil
+				return
+			}
+			c.historyErr = ""
+			c.historyEntries = entries
+		})
+	}()
+}
+
+// GR59CaptureOpenHistoryEntry loads one locally stored archive into offline
+// browsing.
+func (a *App) GR59CaptureOpenHistoryEntry(id string) {
+	if a == nil || id == "" {
+		return
+	}
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil || ctrl.destroyed || ctrl.historyBusy {
+		return
+	}
+	storeFn := ctrl.historyStoreFn
+	ownerKey, win := weak.Make(a), a.win
+	m := a.gr53CaptureMsg()
+	ctrl.historyBusy = true
+	go func() {
+		store, err := gr59OpenHistoryStore(storeFn)
+		var (
+			arc   *capture.CaptureArchive
+			entry capture.HistoryEntry
+		)
+		if err == nil && store != nil {
+			arc, entry, err = store.Load(id)
+		} else if err == nil {
+			err = capture.ErrHistoryUnavailable
+		}
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			owner := ownerKey.Value()
+			if owner == nil || owner.closed || owner.win != win {
+				return
+			}
+			c := owner.gr53Capture(false)
+			if c == nil {
+				return
+			}
+			c.historyBusy = false
+			if err != nil || arc == nil {
+				c.historyErr = m.HistoryLoadFailed
+				return
+			}
+			if arc.Name == "" {
+				arc.Name = entry.Name
+			}
+			c.archive = arc
+			c.historyOpen = false
+			c.historyErr = ""
+			c.hasSelFlow = false
+			c.hasSelPacket = false
+			c.selPacketSeq = 0
+			c.packetQuery = ""
+		})
+	}()
+}
+
+// GR59CaptureStartHistoryRename starts the inline rename of one history row.
+func (a *App) GR59CaptureStartHistoryRename(entry capture.HistoryEntry) {
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil || ctrl.destroyed {
+		return
+	}
+	ctrl.historyRenameID = entry.ID
+	ctrl.historyRenameText = entry.Name
+	ctrl.historyErr = ""
+}
+
+// GR59CaptureCancelHistoryRename discards the inline rename draft.
+func (a *App) GR59CaptureCancelHistoryRename() {
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil {
+		return
+	}
+	ctrl.historyRenameID = ""
+	ctrl.historyRenameText = ""
+}
+
+// GR59CaptureCommitHistoryRename persists the inline rename draft.
+func (a *App) GR59CaptureCommitHistoryRename() {
+	if a == nil {
+		return
+	}
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil || ctrl.destroyed || ctrl.historyBusy {
+		return
+	}
+	id := ctrl.historyRenameID
+	name := strings.TrimSpace(ctrl.historyRenameText)
+	m := a.gr53CaptureMsg()
+	if id == "" {
+		return
+	}
+	if name == "" {
+		ctrl.historyErr = m.HistoryRenameEmpty
+		return
+	}
+	storeFn := ctrl.historyStoreFn
+	ownerKey, win := weak.Make(a), a.win
+	ctrl.historyBusy = true
+	go func() {
+		store, err := gr59OpenHistoryStore(storeFn)
+		if err == nil && store == nil {
+			err = capture.ErrHistoryUnavailable
+		}
+		if err == nil {
+			_, err = store.Rename(id, name)
+		}
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			owner := ownerKey.Value()
+			if owner == nil || owner.closed || owner.win != win {
+				return
+			}
+			c := owner.gr53Capture(false)
+			if c == nil {
+				return
+			}
+			c.historyBusy = false
+			if err != nil {
+				c.historyErr = m.HistoryActionFailed
+				return
+			}
+			c.historyErr = ""
+			c.historyRenameID = ""
+			c.historyRenameText = ""
+			for i := range c.historyEntries {
+				if c.historyEntries[i].ID == id {
+					c.historyEntries[i].Name = name
+					break
+				}
+			}
+		})
+	}()
+}
+
+// GR59CaptureDeleteHistoryEntry removes one locally stored archive.
+func (a *App) GR59CaptureDeleteHistoryEntry(id string) {
+	if a == nil || id == "" {
+		return
+	}
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil || ctrl.destroyed || ctrl.historyBusy {
+		return
+	}
+	storeFn := ctrl.historyStoreFn
+	ownerKey, win := weak.Make(a), a.win
+	m := a.gr53CaptureMsg()
+	ctrl.historyBusy = true
+	go func() {
+		store, err := gr59OpenHistoryStore(storeFn)
+		if err == nil && store == nil {
+			err = capture.ErrHistoryUnavailable
+		}
+		if err == nil {
+			err = store.Delete(id)
+		}
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			owner := ownerKey.Value()
+			if owner == nil || owner.closed || owner.win != win {
+				return
+			}
+			c := owner.gr53Capture(false)
+			if c == nil {
+				return
+			}
+			c.historyBusy = false
+			if err != nil {
+				c.historyErr = m.HistoryActionFailed
+				return
+			}
+			c.historyErr = ""
+			if c.historyRenameID == id {
+				c.historyRenameID = ""
+				c.historyRenameText = ""
+			}
+			kept := c.historyEntries[:0]
+			for _, entry := range c.historyEntries {
+				if entry.ID != id {
+					kept = append(kept, entry)
+				}
+			}
+			c.historyEntries = kept
+		})
+	}()
 }
