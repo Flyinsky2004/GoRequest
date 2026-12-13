@@ -495,3 +495,9 @@
 - 修复 commit：未修复，交 GR58。现有单目标模式的覆盖限制与会话异常终止应分别验收。
 - Done right: 明确显示抓包范围和记录时机。使用多个受控目的地址和独立客户端核对覆盖范围，在失败后保留可复制的脱敏诊断，不能仅凭一条成功记录判断整机捕获或稳定性。
 - Seen 1× (2026-12-13).
+
+**按版本半字节识别 IPv4 前，必须结合记录协议来源和明文 ASCII 载荷排除误判。**
+- GR59-F 首轮 `8291908` 的 `parsePacketView` 只凭 `len(raw) >= 20 && raw[0]>>4 == 4` 与 IHL 范围判断 IPv4；代理模式产出的明文 HTTP 记录（`L4Proto=TCP`、`PayloadOffset=0`）以 `GET ...`（'G'=0x47，IHL 28）或 `HTTP/1.1 ...`（'H'=0x48，IHL 32）开头，长度足够时被误判为 IPv4，导致 `HasIPv4=true`、`PayloadLen=0`、`PayloadText` 为空、`Sniff=nil`，代理 HTTP 包检查失效。独立验收在提交后指出。
+- 修复 commit：本轮返工提交（哈希见 result.txt）。
+- Done right: 识别 IPv4 前先看 `pkt.L4Proto`：HTTP/CONNECT 直接排除；TCP/UDP 要求 `raw[9]` 分别为 6/17；空提示只接受 1/6/17 控制字节协议；另要求 IP TotalLen ≥ IHL。用 ≥40 字节的 GET/HTTP 响应样例在 `L4Proto=TCP` 与空值下回归 `HasIPv4=false`、`PayloadLen==len(raw)`、`PayloadText==string(raw)`。
+- Seen 1× (2026-12-13).

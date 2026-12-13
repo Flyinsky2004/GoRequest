@@ -14,6 +14,7 @@ const (
 	ipv4MinHeaderLen = 20
 	tcpMinHeaderLen  = 20
 	udpHeaderLen     = 8
+	ipProtoICMP      = 1
 	ipProtoTCP       = 6
 	ipProtoUDP       = 17
 	hexDumpLineBytes = 16
@@ -49,7 +50,7 @@ func parsePacketView(pkt PacketRecord) PacketView {
 	var payload []byte
 	if len(raw) >= ipv4MinHeaderLen && raw[0]>>4 == 4 {
 		ihl := int(raw[0]&0x0f) * 4
-		if ihl >= ipv4MinHeaderLen && ihl <= len(raw) {
+		if ihl >= ipv4MinHeaderLen && ihl <= len(raw) && looksLikeIPv4(pkt, raw, ihl) {
 			payload = parseIPv4View(&view, raw, ihl)
 		}
 	}
@@ -73,6 +74,35 @@ func parsePacketView(pkt PacketRecord) PacketView {
 	view.PayloadHex = formatHexDump(payload)
 	view.PayloadText = formatPrintablePayload(payload, payloadTextLimit)
 	return view
+}
+
+// looksLikeIPv4 guards the version-nibble check against plaintext L4 payloads
+// captured in proxy mode: HTTP segments such as "GET ..." ('G' = 0x47, IHL 28)
+// or "HTTP/1.1 ..." ('H' = 0x48, IHL 32) share the IPv4 nibble once long
+// enough. Records explicitly marked HTTP/CONNECT never parse as IPv4, and a
+// transport hint must agree with the IP protocol byte.
+func looksLikeIPv4(pkt PacketRecord, raw []byte, ihl int) bool {
+	switch pkt.L4Proto {
+	case HTTP, CONNECT:
+		return false
+	case TCP:
+		if raw[9] != ipProtoTCP {
+			return false
+		}
+	case UDP:
+		if raw[9] != ipProtoUDP {
+			return false
+		}
+	default:
+		// No transport hint (or an unknown one): accept only the control-byte
+		// protocols used by wire captures; ASCII letters never match.
+		switch raw[9] {
+		case ipProtoICMP, ipProtoTCP, ipProtoUDP:
+		default:
+			return false
+		}
+	}
+	return int(binary.BigEndian.Uint16(raw[2:4])) >= ihl
 }
 
 // parseIPv4View fills IPv4 and transport fields for a datagram whose IPv4

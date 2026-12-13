@@ -218,6 +218,67 @@ func TestGR59ParseProxyPayload(t *testing.T) {
 	}
 }
 
+// Proxy-mode plaintext HTTP records are L4 payloads, but "GET ..." ('G'=0x47,
+// IHL 28) and "HTTP/1.1 ..." ('H'=0x48, IHL 32) share the IPv4 version nibble.
+// They must never be parsed as IPv4 headers.
+func TestGR59ParseASCIIPayloadIsNotIPv4(t *testing.T) {
+	payloads := [][]byte{
+		[]byte("GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n"),
+		[]byte("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n"),
+	}
+	for _, raw := range payloads {
+		if len(raw) < 40 {
+			t.Fatalf("fixture %q is %d bytes, want at least 40", raw[:8], len(raw))
+		}
+		for _, l4 := range []Protocol{TCP, ""} {
+			view := parsePacketView(PacketRecord{
+				Direction:     DirUp,
+				L4Proto:       l4,
+				PayloadOffset: 0,
+				Raw:           raw,
+			})
+			if view.HasIPv4 || view.HasTCP || view.HasUDP {
+				t.Fatalf("payload %q l4=%q parsed as headers: %+v", raw[:8], l4, view)
+			}
+			if view.PayloadOffset != 0 || view.PayloadLen != len(raw) || view.PayloadText != string(raw) {
+				t.Fatalf("payload %q l4=%q window: offset=%d len=%d text=%q",
+					raw[:8], l4, view.PayloadOffset, view.PayloadLen, view.PayloadText)
+			}
+		}
+	}
+}
+
+func TestGR59ParseIPv4GuardRequiresConsistentHints(t *testing.T) {
+	wire := gr59Join(
+		gr59TestIPv4(20, 40, 5, ipProtoTCP, 64, [4]byte{192, 0, 2, 9}, [4]byte{192, 0, 2, 10}),
+		gr59TestTCP(5, 0x10, 1, 2, 3, 4, 5),
+	)
+	// Records explicitly marked as proxy HTTP/CONNECT are never IPv4, even when
+	// the bytes form a valid header.
+	for _, l4 := range []Protocol{HTTP, CONNECT} {
+		view := parsePacketView(PacketRecord{Raw: wire, L4Proto: l4, PayloadOffset: 0})
+		if view.HasIPv4 || view.HasTCP || view.PayloadLen != len(wire) {
+			t.Fatalf("l4=%q parsed as IPv4: ipv4=%v tcp=%v len=%d", l4, view.HasIPv4, view.HasTCP, view.PayloadLen)
+		}
+	}
+
+	// A transport hint must agree with the IP protocol byte.
+	mismatch := gr59Join(
+		gr59TestIPv4(20, 28, 6, ipProtoUDP, 64, [4]byte{192, 0, 2, 11}, [4]byte{192, 0, 2, 12}),
+		gr59TestUDP(1000, 2000, 8),
+	)
+	if view := parsePacketView(PacketRecord{Raw: mismatch, L4Proto: TCP}); view.HasIPv4 {
+		t.Fatal("TCP hint accepted a UDP IP protocol byte")
+	}
+
+	// A declared total length below the header length is not IPv4.
+	shortTotal := append([]byte(nil), wire...)
+	binary.BigEndian.PutUint16(shortTotal[2:4], 10)
+	if view := parsePacketView(PacketRecord{Raw: shortTotal}); view.HasIPv4 {
+		t.Fatal("IP total length below IHL accepted as IPv4")
+	}
+}
+
 func TestGR59ParseTruncatedAndMalformedPackets(t *testing.T) {
 	validTCP := gr59Join(
 		gr59TestIPv4(20, 44, 1, ipProtoTCP, 64, [4]byte{192, 0, 2, 1}, [4]byte{192, 0, 2, 2}),
