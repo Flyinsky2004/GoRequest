@@ -101,10 +101,10 @@
 - Seen 1× (2026-11-10).
 
 **测试和文档核对断言必须对照实际输出规则，不能凭“应该长这样”的直觉写期望值。**
-- F04（`cc/F04-sdk`，共同基线 `08eb3d66`）`model_test.go` 的 `TestCJKModelAndFieldNames` 对可选字段断言 `"类型 string"`，而 Go 后端对非必填字段渲染为 `Optional[string]`；测试首次运行即失败，需回头核对 `goPropertyType` 才定位，浪费一轮验证。详见 `docs/task-results/F04.md`。 2026-11-11 临时核对 Flova 故事板时用“请求在上”字面子串匹配实际的“请求编辑在上”，造成断言误报；这是核对脚本错误，不能据此判定故事板布局错误。
-- 修复 commit：`0859b95`（F04 本卡提交，修正与报告同次提交）。 2026-11-11 临时核对脚本按语义容纳等价描述，无独立修复 commit。
+- F04（`cc/F04-sdk`，共同基线 `08eb3d66`）`model_test.go` 的 `TestCJKModelAndFieldNames` 对可选字段断言 `"类型 string"`，而 Go 后端对非必填字段渲染为 `Optional[string]`；测试首次运行即失败，需回头核对 `goPropertyType` 才定位，浪费一轮验证。详见 `docs/task-results/F04.md`。 2026-11-11 临时核对 Flova 故事板时用“请求在上”字面子串匹配实际的“请求编辑在上”，造成断言误报；这是核对脚本错误，不能据此判定故事板布局错误。 2026-12-13 GR59-F 自写 `packet_view_test.go` 初稿把非 IPv4 回退路径的载荷长度按 0 断言（实际应为整个 Raw）、UTF-8 截断少算 1 字节、深拷贝断言拿被修改后的副本与原文比较；TCP data offset 越界用例还因 helper 按 offset 分配头部而从未走到夹紧分支，首次运行 `go test -run TestGR59` 才暴露。
+- 修复 commit：`0859b95`（F04 本卡提交，修正与报告同次提交）。 2026-11-11 临时核对脚本按语义容纳等价描述，无独立修复 commit。 2026-12-13 GR59-F 在工作区逐条重算期望值并把越界夹具改为固定 20 字节 TCP 头后覆写 data offset，无独立提交，哈希见 result.txt。
 - Done right: 写断言前先读后端映射函数（本例 `goPropertyType`/`tsType`），按必填/可空/可选三种组合各取一个真实样例；断言可执行的最小片段（`名称 string`、`类型 Optional[string]`、`fields["类型"]`）而不是整段文本。 自然语言文档核对必要事实和语义，避免无关措辞差异触发失败。
-- Seen 2× (2026-11-10, 2026-11-11).
+- Seen 3× (2026-11-10, 2026-11-11, 2026-12-13).
 
 **本机 PATH 上的工具链版本不满足生成物要求时，测试必须明确 skip 并说明“未执行”，不能报失败也不能报通过。**
 - F04 中 `TestTypeScriptTypecheckIfAvailable` 直接调用 PATH 上的 `tsc`，本机为 TypeScript 2.9.2，无法解析生成物的 `.ts` import specifier 与 `rewriteRelativeImportExtensions`；表现为编译错误，容易被误读为生成器缺陷。
