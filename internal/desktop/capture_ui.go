@@ -267,11 +267,22 @@ func (a *App) gr53RenderCaptureScopeCard(c *ui.Context, p uikit.Palette, m *gr53
 }
 
 func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, narrow bool) {
+	// In offline browsing the record list comes from the opened archive while
+	// the live session keeps running in the background untouched.
+	sourceActive, sourceRecords := ctrl.snapshot.ActiveFlows, ctrl.snapshot.Records
+	activeCount, recordsTotal := ctrl.snapshot.Active, len(ctrl.snapshot.Records)
+	if ctrl.archive != nil {
+		sourceActive, sourceRecords = nil, ctrl.archive.Records
+		activeCount, recordsTotal = 0, len(ctrl.archive.Records)
+	}
+	appFilter := ctrl.selectedAppFilter()
+	sourceActive = gr59FilterRecordsByApp(sourceActive, appFilter)
+	sourceRecords = gr59FilterRecordsByApp(sourceRecords, appFilter)
 	// ActiveFlows arrive oldest-first; the shared helper walks from the end so
 	// live rows show newest-first above the retained records.
-	visibleActive, activeMatched := gr53CaptureVisibleRecords(ctrl.snapshot.ActiveFlows, ctrl.filterText, gr53CaptureMaxRenderRows)
-	visible, matched := gr53CaptureVisibleRecords(ctrl.snapshot.Records, ctrl.filterText, gr53CaptureMaxRenderRows)
-	filtering := strings.TrimSpace(ctrl.filterText) != ""
+	visibleActive, activeMatched := gr53CaptureVisibleRecords(sourceActive, ctrl.filterText, gr53CaptureMaxRenderRows)
+	visible, matched := gr53CaptureVisibleRecords(sourceRecords, ctrl.filterText, gr53CaptureMaxRenderRows)
+	filtering := strings.TrimSpace(ctrl.filterText) != "" || appFilter != capture.AppUnknown
 
 	pane := ui.Column(c).Gap(10)
 	if narrow {
@@ -280,31 +291,77 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 		pane.Grow(1).MinWidth(0).FillHeight().Padding(16)
 	}
 	pane.Children(func() {
+		if ctrl.archive != nil {
+			a.gr59RenderCaptureOfflineBanner(c, p, m, ctrl)
+		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, m.ResultsTitle).FontSize(14).FontWeight(700).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			ui.Text(c, fmt.Sprintf(m.ActiveFlowsFmt, ctrl.snapshot.Active)).FontSize(11).TextColor(p.Muted).SingleLine()
-			ui.Text(c, fmt.Sprintf(m.RecordsSummaryFmt, len(ctrl.snapshot.Records), capture.MaxRecords)).FontSize(11).TextColor(p.Muted).SingleLine()
+			ui.Text(c, fmt.Sprintf(m.ActiveFlowsFmt, activeCount)).FontSize(11).TextColor(p.Muted).SingleLine()
+			ui.Text(c, fmt.Sprintf(m.RecordsSummaryFmt, recordsTotal, capture.MaxRecords)).FontSize(11).TextColor(p.Muted).SingleLine()
+		})
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			hasPackets := ctrl.packetCount() > 0
+			if uikit.ActionCursor(ui.Button(c, m.ExportPCAP).Disabled(!hasPackets || ctrl.exporting)).Clicked() {
+				a.GR59CaptureExportPCAP()
+			}
+			if uikit.ActionCursor(ui.Button(c, m.OpenPCAP).Disabled(ctrl.opening)).Clicked() {
+				a.GR59CaptureOpenPCAP()
+			}
+			if uikit.ActionCursor(ui.Button(c, m.SaveHistory).Disabled(!hasPackets || ctrl.historyBusy)).Clicked() {
+				a.GR59CaptureSaveHistory()
+			}
+			if uikit.ActionCursor(ui.Button(c, m.HistoryButton)).Clicked() {
+				a.GR59CaptureToggleHistory()
+			}
 		})
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			uikit.TextInput(c, &ctrl.filterText).Grow(1).MinWidth(0).Placeholder(m.FilterPlaceholder).Label(m.FilterPlaceholder)
 			if filtering {
 				ui.Text(c, fmt.Sprintf(m.FilteredSummaryFmt, activeMatched+matched)).FontSize(11).TextColor(p.Muted).SingleLine().Shrink(0)
 			}
-			if ctrl.filterText != "" {
+			if ctrl.filterText != "" || appFilter != capture.AppUnknown {
 				if uikit.ActionCursor(ui.Button(c, m.ClearFilter)).Clicked() {
 					ctrl.filterText = ""
+					ctrl.appFilterIndex = 0
 				}
+			}
+		})
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, m.AppFilterLabel).FontSize(11).TextColor(p.Muted).Shrink(0)
+			idx := ctrl.appFilterIndex
+			entries := make([]uikit.TabEntry, 0, len(gr59CaptureAppFilters))
+			for _, label := range gr59CaptureAppFilterLabels(m) {
+				entries = append(entries, uikit.TabEntry{Label: label})
+			}
+			seg, changed := uikit.Segments(c, p, &idx, entries)
+			seg.Grow(1).MinWidth(0)
+			if changed {
+				ctrl.appFilterIndex = idx
 			}
 		})
 		if matched > len(visible) {
 			uikit.HintText(c, p, uikit.NoticeInfo, fmt.Sprintf(m.RenderCapFmt, len(visible), matched, capture.MaxRecords))
 		}
 
+		if ctrl.historyOpen {
+			history := func() { a.gr59RenderCaptureHistoryPanel(c, p, m, ctrl) }
+			if narrow {
+				history()
+			} else {
+				ui.Scroll(c).Key("capture-history").Grow(1).MinHeight(0).FillWidth().TrackScroll(&ctrl.historyScroll).
+					Children(func() { ui.Column(c).FillWidth().Gap(6).Children(history) })
+			}
+			return
+		}
+
 		rows := func() {
 			if len(visibleActive) == 0 && len(visible) == 0 {
 				hint := m.NoMatchingRecords
-				if !filtering && len(ctrl.snapshot.Records) == 0 && len(ctrl.snapshot.ActiveFlows) == 0 {
+				if !filtering && recordsTotal == 0 && activeCount == 0 {
 					hint = m.NoRecords
+					if ctrl.archive != nil {
+						hint = m.OfflineEmpty
+					}
 				}
 				ui.Text(c, hint).FontSize(12).TextColor(p.Muted).Padding(12, 0)
 				return
@@ -312,27 +369,121 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 			// Live flows render first (newest first) above finished records;
 			// they are never hidden behind the "no records yet" empty state.
 			for i, rec := range visibleActive {
-				gr53RenderCaptureRecordRow(c, p, m, i, rec, narrow, true)
+				a.gr59RenderCaptureRecordRow(c, p, m, ctrl, i, rec, narrow, true)
 			}
 			for i, rec := range visible {
-				gr53RenderCaptureRecordRow(c, p, m, len(visibleActive)+i, rec, narrow, false)
+				a.gr59RenderCaptureRecordRow(c, p, m, ctrl, len(visibleActive)+i, rec, narrow, false)
 			}
 		}
 		if narrow {
 			rows()
+			if ctrl.hasSelFlow {
+				a.gr59RenderCaptureInspect(c, p, m, ctrl, true)
+			}
 		} else {
 			ui.Scroll(c).Key("capture-records").Grow(1).MinHeight(0).FillWidth().TrackScroll(&ctrl.recordsScroll).
 				Children(func() { ui.Column(c).FillWidth().Gap(6).Children(rows) })
+			if ctrl.hasSelFlow {
+				a.gr59RenderCaptureInspect(c, p, m, ctrl, false)
+			}
 		}
 	})
 }
 
-func gr53RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, idx int, rec capture.Record, narrow, active bool) {
+// gr59RenderCaptureOfflineBanner shows the opened archive summary and the
+// explicit way back to the still-running live session.
+func (a *App) gr59RenderCaptureOfflineBanner(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController) {
+	if ctrl == nil || ctrl.archive == nil {
+		return
+	}
+	fg, bg, border := uikit.NoticeColors(p, uikit.NoticeInfo)
+	name := ctrl.archive.Name
+	if name == "" {
+		name = "—"
+	}
+	ui.Row(c).FillWidth().Padding(8, 10).Gap(8).AlignItems(ui.Center).Radius(6).
+		Background(bg).BorderWidth(1).BorderColor(border).Children(func() {
+		ui.Text(c, m.OfflineBadge).FontSize(11).FontWeight(700).TextColor(fg).Shrink(0)
+		ui.Text(c, fmt.Sprintf(m.OfflineBannerFmt, name, len(ctrl.archive.Records), len(ctrl.archive.Packets))).
+			FontSize(12).TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		if uikit.ActionCursor(ui.Button(c, m.BackToLive)).Clicked() {
+			a.GR59CaptureBackToLive()
+		}
+	})
+}
+
+// gr59RenderCaptureHistoryPanel lists every locally stored capture archive
+// with open, inline rename and delete actions.
+func (a *App) gr59RenderCaptureHistoryPanel(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController) {
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Text(c, m.HistoryPanelTitle).FontSize(14).FontWeight(700).TextColor(p.Text)
+		ui.Text(c, m.HistoryNote).FontSize(11).TextColor(p.Muted)
+		if ctrl.historyErr != "" {
+			uikit.NoticeBanner(c, p, uikit.NoticeDanger, ctrl.historyErr)
+		}
+		if len(ctrl.historyEntries) == 0 {
+			ui.Text(c, m.HistoryEmpty).FontSize(12).TextColor(p.Muted).Padding(12, 0)
+			return
+		}
+		for i, entry := range ctrl.historyEntries {
+			a.gr59RenderCaptureHistoryRow(c, p, m, ctrl, i, entry)
+		}
+	})
+}
+
+func (a *App) gr59RenderCaptureHistoryRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, idx int, entry capture.HistoryEntry) {
+	ui.Column(c).Key(fmt.Sprintf("gr59-history-%d", idx)).FillWidth().Gap(4).Padding(8, 10).
+		Background(p.BG).Radius(6).BorderWidth(1).BorderColor(p.Hairline).Children(func() {
+		if ctrl.historyRenameID == entry.ID {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				in := uikit.TextInput(c, &ctrl.historyRenameText).Grow(1).MinWidth(0).Label(m.HistoryRename)
+				if in.Submitted() {
+					a.GR59CaptureCommitHistoryRename()
+				}
+				if uikit.ActionCursor(uikit.PrimaryButton(c, m.HistoryRenameConfirm).Disabled(ctrl.historyBusy)).Clicked() {
+					a.GR59CaptureCommitHistoryRename()
+				}
+				if uikit.ActionCursor(ui.Button(c, m.HistoryRenameCancel)).Clicked() {
+					a.GR59CaptureCancelHistoryRename()
+				}
+			})
+			return
+		}
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, entry.Name).FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(entry.Name)
+			if uikit.ActionCursor(ui.Button(c, m.HistoryOpen).Disabled(ctrl.historyBusy)).Clicked() {
+				a.GR59CaptureOpenHistoryEntry(entry.ID)
+			}
+			if uikit.ActionCursor(ui.Button(c, m.HistoryRename).Disabled(ctrl.historyBusy)).Clicked() {
+				a.GR59CaptureStartHistoryRename(entry)
+			}
+			if uikit.ActionCursor(ui.Button(c, m.HistoryDelete).Disabled(ctrl.historyBusy)).Clicked() {
+				a.GR59CaptureDeleteHistoryEntry(entry.ID)
+			}
+		})
+		ui.Text(c, gr59CaptureHistoryMeta(m, entry)).FontSize(11).TextColor(p.Muted).SingleLine().Ellipsis("…")
+	})
+}
+
+func gr59CaptureHistoryMeta(m *gr53CaptureMessages, entry capture.HistoryEntry) string {
+	mode, scope := m.HistoryModeProxy, m.HistoryScopeLoopback
+	if entry.Mode == capture.ModeTUN {
+		mode = m.HistoryModeTUN
+		scope = m.ScopeSingleLabel
+		if capture.Scope(entry.Scope) == capture.ScopeAllPublicIPv4 {
+			scope = m.ScopeAllPublicLabel
+		}
+	}
+	ts := entry.CreatedAt.Local().Format("2006-01-02 15:04")
+	return fmt.Sprintf(m.HistoryEntryMetaFmt, ts, mode, scope, entry.FlowCount, entry.PacketCount, formatByteSize(entry.FileSize))
+}
+
+func (a *App) gr59RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, idx int, rec capture.Record, narrow, active bool) {
 	timeText := m.TimeUnknown
 	if !rec.Started.IsZero() {
 		timeText = rec.Started.Local().Format("15:04:05")
 	}
-	protoText := gr53CaptureProtocolLabel(rec.Protocol)
+	protoText := gr59RecordBadgeText(m, rec)
 	targetText := rec.Target
 	if targetText == "" {
 		targetText = m.TargetEmpty
@@ -346,9 +497,18 @@ func gr53RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMe
 	}
 	durText := formatDuration(rec.Duration)
 	bytesText := fmt.Sprintf("%s %s  %s %s", m.UpPrefix, formatByteSize(rec.UpBytes), m.DownPrefix, formatByteSize(rec.DownBytes))
+	summary := gr59SniffSummary(rec)
+	selected := ctrl != nil && ctrl.hasSelFlow && gr59SameFlow(ctrl.selFlow, rec)
 
-	ui.Column(c).Key(fmt.Sprintf("gr53-rec-%d", idx)).FillWidth().Gap(3).Padding(8, 10).
-		Background(p.BG).Radius(6).BorderWidth(1).BorderColor(p.Hairline).Children(func() {
+	row := ui.Column(c).Key(fmt.Sprintf("gr53-rec-%d", idx)).FillWidth().Gap(3).Padding(8, 10).
+		Background(p.BG).Radius(6).BorderWidth(1).BorderColor(p.Hairline)
+	if selected {
+		row.BorderColor(p.Accent).Background(p.Hover)
+	}
+	if uikit.ActionCursor(row).Clicked() {
+		a.GR59CaptureSelectFlow(rec)
+	}
+	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, timeText).Font("monospace").FontSize(11).TextColor(p.Muted).SingleLine().Shrink(0)
 			ui.Row(c).Padding(1, 6).Radius(4).Background(p.Hover).Shrink(0).Children(func() {
@@ -365,6 +525,10 @@ func gr53RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMe
 				ui.Text(c, resultText).Font("monospace").FontSize(11).FontWeight(700).TextColor(resultColor).SingleLine().Shrink(0)
 			}
 		})
+		if summary != "" {
+			ui.Text(c, summary).Font("monospace").FontSize(11).TextColor(p.Muted).
+				SingleLine().Ellipsis("…").Tooltip(summary)
+		}
 		if narrow {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				if resultText != "" {

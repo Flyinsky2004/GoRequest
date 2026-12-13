@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -175,8 +176,10 @@ type gr53CaptureTestStubSession struct {
 	done      chan struct{}
 	doneOnce  sync.Once
 
-	mu   sync.Mutex
-	snap capture.Snapshot
+	mu        sync.Mutex
+	snap      capture.Snapshot
+	packets   []capture.PacketRecord
+	exchanges map[uint64]*capture.HTTPExchange
 
 	stopFn     func(*gr53CaptureTestStubSession) error
 	stopCalls  atomic.Int32
@@ -235,6 +238,48 @@ func (s *gr53CaptureTestStubSession) finish(state capture.State, err error) {
 	s.snap.Active = 0
 	s.mu.Unlock()
 	s.doneOnce.Do(func() { close(s.done) })
+}
+
+func (s *gr53CaptureTestStubSession) Packets(flowID uint64) []capture.PacketRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return gr59LocalFilterPackets(s.clonePacketsLocked(), capture.PacketFilter{FlowID: flowID})
+}
+
+func (s *gr53CaptureTestStubSession) AllPackets(f capture.PacketFilter) []capture.PacketRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return gr59LocalFilterPackets(s.clonePacketsLocked(), f)
+}
+
+func (s *gr53CaptureTestStubSession) HTTPExchange(flowID uint64) *capture.HTTPExchange {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.exchanges[flowID].Clone()
+}
+
+func (s *gr53CaptureTestStubSession) PacketCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.packets)
+}
+
+func (s *gr53CaptureTestStubSession) clonePacketsLocked() []capture.PacketRecord {
+	if len(s.packets) == 0 {
+		return nil
+	}
+	out := make([]capture.PacketRecord, len(s.packets))
+	for i := range s.packets {
+		out[i] = s.packets[i].Clone()
+	}
+	return out
+}
+
+func (s *gr53CaptureTestStubSession) setInspectData(packets []capture.PacketRecord, exchanges map[uint64]*capture.HTTPExchange) {
+	s.mu.Lock()
+	s.packets = packets
+	s.exchanges = exchanges
+	s.mu.Unlock()
 }
 
 func TestGR53CaptureMessagesCoverEveryField(t *testing.T) {
@@ -1254,5 +1299,533 @@ func TestGR53CaptureDoesNotMutateProjectOrPersist(t *testing.T) {
 	}
 	if a.mockState(false) != nil {
 		t.Fatal("capture workflow touched Mock server state")
+	}
+}
+
+// gr59TestHistoryStore is an in-memory capture.HistoryStore used to exercise
+// the local history panel without touching the user's config directory.
+type gr59TestHistoryStore struct {
+	mu       sync.Mutex
+	dir      string
+	entries  []capture.HistoryEntry
+	archives map[string]*capture.CaptureArchive
+	nextID   int
+
+	saves, imports, renames, deletes int
+}
+
+func newGR59TestHistoryStore(dir string) *gr59TestHistoryStore {
+	return &gr59TestHistoryStore{dir: dir, archives: map[string]*capture.CaptureArchive{}}
+}
+
+func (s *gr59TestHistoryStore) Dir() string { return s.dir }
+
+func (s *gr59TestHistoryStore) List() ([]capture.HistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]capture.HistoryEntry(nil), s.entries...), nil
+}
+
+func (s *gr59TestHistoryStore) addEntryLocked(name string, mode capture.Mode, scope, source string, flowCount, packetCount int, size int64) capture.HistoryEntry {
+	s.nextID++
+	entry := capture.HistoryEntry{
+		ID:          fmt.Sprintf("hist-%d", s.nextID),
+		Name:        name,
+		CreatedAt:   time.Date(2026, 12, 13, 10, 30, 0, 0, time.UTC),
+		Mode:        mode,
+		Scope:       scope,
+		FlowCount:   flowCount,
+		PacketCount: packetCount,
+		FileSize:    size,
+		Source:      source,
+	}
+	s.entries = append(s.entries, entry)
+	return entry
+}
+
+func (s *gr59TestHistoryStore) Save(name string, mode capture.Mode, scope, source string, records []capture.Record, packets []capture.PacketRecord) (capture.HistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.addEntryLocked(name, mode, scope, source, len(records), len(packets), int64(1024+len(packets)*64))
+	s.archives[entry.ID] = &capture.CaptureArchive{
+		Name:      name,
+		CreatedAt: entry.CreatedAt,
+		Records:   append([]capture.Record(nil), records...),
+		Packets:   append([]capture.PacketRecord(nil), packets...),
+		Exchanges: map[uint64]*capture.HTTPExchange{},
+	}
+	s.saves++
+	return entry, nil
+}
+
+func (s *gr59TestHistoryStore) ImportFile(name, srcPath, source string) (capture.HistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.addEntryLocked(name, capture.ModeProxy, string(capture.ScopeSingleIPv4), source, 1, 1, 1024)
+	s.archives[entry.ID] = &capture.CaptureArchive{Name: name, CreatedAt: entry.CreatedAt, SourcePath: srcPath}
+	s.imports++
+	return entry, nil
+}
+
+func (s *gr59TestHistoryStore) Load(id string) (*capture.CaptureArchive, capture.HistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.entries {
+		if entry.ID != id {
+			continue
+		}
+		arc := s.archives[id]
+		if arc == nil {
+			return nil, entry, capture.ErrHistoryNotFound
+		}
+		cp := *arc
+		return &cp, entry, nil
+	}
+	return nil, capture.HistoryEntry{}, capture.ErrHistoryNotFound
+}
+
+func (s *gr59TestHistoryStore) Rename(id, newName string) (capture.HistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.entries {
+		if s.entries[i].ID == id {
+			s.entries[i].Name = newName
+			s.renames++
+			return s.entries[i], nil
+		}
+	}
+	return capture.HistoryEntry{}, capture.ErrHistoryNotFound
+}
+
+func (s *gr59TestHistoryStore) Delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.entries[:0]
+	found := false
+	for _, entry := range s.entries {
+		if entry.ID == id {
+			found = true
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	if !found {
+		return capture.ErrHistoryNotFound
+	}
+	s.entries = kept
+	delete(s.archives, id)
+	s.deletes++
+	return nil
+}
+
+func (s *gr59TestHistoryStore) snapshot() []capture.HistoryEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]capture.HistoryEntry(nil), s.entries...)
+}
+
+func (s *gr59TestHistoryStore) counters() (saves, imports, renames, deletes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saves, s.imports, s.renames, s.deletes
+}
+
+func TestGR59CaptureInspectFlowPacketsAndHex(t *testing.T) {
+	a, ps, w := openGR53CaptureTestProject(t, "Capture Inspect")
+	m := a.gr53CaptureMsg()
+	a.GR53OpenCapture()
+	ctrl := a.gr53Capture(false)
+	ctrl.refreshInterval = 15 * time.Millisecond
+
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	httpRec := capture.Record{
+		ID: 7, Started: now, Duration: 20 * time.Millisecond,
+		Mode: capture.ModeProxy, Exit: capture.Direct, Protocol: capture.HTTP,
+		AppProto: capture.AppHTTP, Target: "api.example.com:80", StatusCode: 200,
+		Sniff: &capture.SniffInfo{
+			Proto: capture.AppHTTP, Version: "HTTP/1.1", Host: "api.example.com",
+			Method: "GET", Path: "/v1/items", Summary: "GET /v1/items",
+		},
+	}
+	httpsRec := capture.Record{
+		ID: 8, Started: now.Add(time.Second), Active: true,
+		Mode: capture.ModeProxy, Exit: capture.Direct, Protocol: capture.CONNECT,
+		Target: "secure.example.net:443",
+		Sniff: &capture.SniffInfo{
+			Proto: capture.AppHTTPS, Version: "TLS 1.3",
+			SNI: "secure.example.net", ALPN: "h2", Summary: "SNI: secure.example.net · h2",
+		},
+	}
+	tcpRec := capture.Record{
+		ID: 9, Started: now.Add(2 * time.Second),
+		Mode: capture.ModeProxy, Exit: capture.Direct, Protocol: capture.TCP,
+		AppProto: capture.AppTCP, Target: "10.0.0.9:9000",
+	}
+	packet := capture.PacketRecord{
+		Seq: 1, FlowID: 8, Timestamp: now, Direction: capture.DirUp,
+		Src: "10.0.0.2:52000", Dst: "93.184.216.34:443",
+		L4Proto: capture.TCP, AppProto: capture.AppHTTPS,
+		TotalLen: 100, CapturedLen: 44, TCPFlags: 0x18,
+		Raw:     []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"),
+		Summary: "PSH,ACK",
+	}
+	exchange := &capture.HTTPExchange{
+		FlowID: 7, Scheme: "http", Method: "GET", Host: "api.example.com",
+		Path: "/v1/items", URL: "http://api.example.com/v1/items", Proto: "HTTP/1.1",
+		RequestHeaders:  []capture.HTTPHeader{{Name: "X-Demo", Value: "1"}},
+		StatusCode:      200,
+		StatusText:      "OK",
+		ResponseHeaders: []capture.HTTPHeader{{Name: "Content-Type", Value: "text/plain"}},
+		ResponseBody:    []byte("ok"),
+	}
+
+	var stub *gr53CaptureTestStubSession
+	ctrl.startFn = func(parent context.Context, cfg capture.Config) (gr53CaptureSession, error) {
+		stub = newGR53CaptureTestStubSession(parent, cfg, capture.Snapshot{
+			State:       capture.Running,
+			ListenAddr:  cfg.ListenAddr(),
+			Active:      1,
+			ActiveFlows: []capture.Record{httpsRec},
+			Records:     []capture.Record{httpRec, tcpRec},
+		})
+		stub.setInspectData([]capture.PacketRecord{packet}, map[uint64]*capture.HTTPExchange{7: exchange})
+		return stub, nil
+	}
+	w.do(func() { a.GR53CaptureStart() })
+	if stub == nil {
+		t.Fatal("capture session did not start")
+	}
+
+	tt := ui.NewTester(w.view(a), 1240, 900)
+	tt.Frame()
+	for _, want := range []string{
+		httpsRec.Target, httpRec.Target, tcpRec.Target,
+		"SNI: secure.example.net · h2", "GET /v1/items",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+
+	// The application-protocol filter applies to active flows and records.
+	if err := tt.Click(m.AppHTTPS); err != nil {
+		t.Fatalf("click HTTPS filter: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(httpsRec.Target) {
+		t.Fatal("HTTPS filter hid the sniffed HTTPS flow")
+	}
+	if tt.HasText(httpRec.Target) || tt.HasText(tcpRec.Target) {
+		t.Fatal("HTTPS filter did not hide other protocols")
+	}
+	if err := tt.Click(m.ClearFilter); err != nil {
+		t.Fatalf("reset protocol filter: %v", err)
+	}
+	tt.Frame()
+	for _, target := range []string{httpsRec.Target, httpRec.Target, tcpRec.Target} {
+		if !tt.HasText(target) {
+			t.Fatalf("reset did not restore %q", target)
+		}
+	}
+
+	// Selecting a flow opens the inspection panel with its packets.
+	if err := tt.Click(httpsRec.Target); err != nil {
+		t.Fatalf("select HTTPS flow: %v", err)
+	}
+	tt.Frame()
+	if !ctrl.hasSelFlow || ctrl.selFlow.ID != httpsRec.ID {
+		t.Fatalf("flow selection = %+v", ctrl.selFlow)
+	}
+	for _, want := range []string{m.InspectTitle, m.InspectPacketsTitle, "#1", m.InspectTabHex, m.InspectNoHTTP} {
+		if !tt.HasText(want) {
+			t.Fatalf("inspection panel missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+
+	// Hex/ASCII switches between the raw dump and the payload text preview.
+	if err := tt.Click(m.InspectTabHex); err != nil {
+		t.Fatalf("open Hex tab: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("48 54 54 50") {
+		t.Fatalf("raw hex dump missing; texts=%v", tt.Texts())
+	}
+	if err := tt.Click(m.InspectHexText); err != nil {
+		t.Fatalf("switch to payload text: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("HTTP/1.1 200 OK") {
+		t.Fatalf("payload text preview missing; texts=%v", tt.Texts())
+	}
+
+	// Closing the panel restores the full record list for the next selection.
+	if err := tt.Click(m.InspectClose); err != nil {
+		t.Fatalf("close inspection panel: %v", err)
+	}
+	tt.Frame()
+	if ctrl.hasSelFlow || tt.HasText(m.InspectTitle) {
+		t.Fatal("inspection panel did not close")
+	}
+
+	// A flow without packets explains why the list is empty.
+	if err := tt.Click(tcpRec.Target); err != nil {
+		t.Fatalf("select packet-less flow: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(m.InspectNoPackets) {
+		t.Fatalf("missing empty-packet hint; texts=%v", tt.Texts())
+	}
+	if err := tt.Click(m.InspectClose); err != nil {
+		t.Fatalf("close packet-less inspection panel: %v", err)
+	}
+	tt.Frame()
+
+	// The plaintext HTTP flow exposes the HTTP tab and the request handoff.
+	if err := tt.Click(httpRec.Target); err != nil {
+		t.Fatalf("select HTTP flow: %v", err)
+	}
+	w.do(func() { ctrl.packetTab = 2 })
+	tt.Frame()
+	for _, want := range []string{
+		"GET /v1/items HTTP/1.1", "X-Demo: 1", "200 OK",
+		"Content-Type: text/plain", "ok",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("HTTP exchange missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText(m.InspectNoHTTP) {
+		t.Fatal("plaintext HTTP flow still shows the no-plaintext hint")
+	}
+
+	beforeReqs := len(ps.project.Requests)
+	if err := tt.Click(m.InspectOpenInRequests); err != nil {
+		t.Fatalf("open captured exchange in Requests: %v", err)
+	}
+	tt.Frame()
+	if a.captureSelected() {
+		t.Fatal("Open in Requests did not return to the Requests page")
+	}
+	if len(ps.tabs) == 0 {
+		t.Fatal("Open in Requests did not create a draft tab")
+	}
+	tab := ps.tabs[len(ps.tabs)-1]
+	if tab.Kind != "request" || tab.Method != "GET" || tab.URL != exchange.URL || !tab.Dirty {
+		t.Fatalf("draft tab = %+v", tab)
+	}
+	if tab.Entry != nil {
+		t.Fatal("draft tab must not reference a stored request entry")
+	}
+	foundHeader := false
+	for _, row := range tab.HeaderRows {
+		if row != nil && row.Name == "X-Demo" && row.Value == "1" {
+			foundHeader = true
+		}
+	}
+	if !foundHeader {
+		t.Fatal("draft tab lost the captured request headers")
+	}
+	if len(ps.project.Requests) != beforeReqs {
+		t.Fatal("Open in Requests modified the project's requests")
+	}
+}
+
+func TestGR59CaptureExportOpenPCAPAndHistory(t *testing.T) {
+	for _, lang := range []language{langEnglish, langSimplifiedChinese} {
+		t.Run(string(lang), func(t *testing.T) {
+			a, _, w := openGR53CaptureTestProject(t, "Capture PCAP "+string(lang))
+			a.mgr.cfg.cfg.Language = string(lang)
+			m := a.gr53CaptureMsg()
+			a.GR53OpenCapture()
+			ctrl := a.gr53Capture(false)
+			ctrl.refreshInterval = 15 * time.Millisecond
+
+			now := time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC)
+			rec := capture.Record{
+				ID: 4, Started: now, Duration: 30 * time.Millisecond,
+				Mode: capture.ModeProxy, Exit: capture.Direct, Protocol: capture.HTTP,
+				AppProto: capture.AppHTTP, Target: "192.0.2.10:80", StatusCode: 200,
+			}
+			packet := capture.PacketRecord{
+				Seq: 1, FlowID: 4, Timestamp: now, Direction: capture.DirUp,
+				Src: "10.0.0.2:50000", Dst: "192.0.2.10:80", L4Proto: capture.TCP,
+				AppProto: capture.AppHTTP, TotalLen: 60, CapturedLen: 20,
+				TCPFlags: 0x18, Raw: []byte("GET / HTTP/1.1\r\n"),
+			}
+			var stub *gr53CaptureTestStubSession
+			ctrl.startFn = func(parent context.Context, cfg capture.Config) (gr53CaptureSession, error) {
+				stub = newGR53CaptureTestStubSession(parent, cfg, capture.Snapshot{
+					State: capture.Running, ListenAddr: cfg.ListenAddr(),
+					Records: []capture.Record{rec},
+				})
+				stub.setInspectData([]capture.PacketRecord{packet}, nil)
+				return stub, nil
+			}
+			w.do(func() { a.GR53CaptureStart() })
+
+			store := newGR59TestHistoryStore(t.TempDir())
+			ctrl.historyStoreFn = func() (capture.HistoryStore, error) { return store, nil }
+
+			var exportPath string
+			var exportPackets atomic.Int32
+			exportDir := t.TempDir()
+			exportFile := filepath.Join(exportDir, "gorequest-capture-test.pcap")
+			ctrl.saveDialogFn = func() (string, error) { return exportFile, nil }
+			ctrl.exportPCAPFn = func(path string, packets []capture.PacketRecord) (int, error) {
+				exportPath = path
+				exportPackets.Store(int32(len(packets)))
+				return len(packets), nil
+			}
+
+			tt := ui.NewTester(w.view(a), 1240, 900)
+			tt.Frame()
+			for _, want := range []string{m.ExportPCAP, m.OpenPCAP, m.SaveHistory, m.HistoryButton} {
+				if !tt.HasText(want) {
+					t.Fatalf("missing toolbar action %q; texts=%v", want, tt.Texts())
+				}
+			}
+			if err := tt.Click(m.ExportPCAP); err != nil {
+				t.Fatalf("export PCAP: %v", err)
+			}
+			gr53CaptureWaitCond(t, w, "PCAP export and history import", func() bool {
+				_, imports, _, _ := store.counters()
+				return !ctrl.exporting && exportPackets.Load() == 1 && imports == 1
+			})
+			if exportPath != exportFile || !strings.HasSuffix(exportPath, ".pcap") {
+				t.Fatalf("export path = %q", exportPath)
+			}
+
+			// Opening an external capture enters offline browsing without
+			// stopping the live session underneath.
+			offlineRec := capture.Record{
+				ID: 21, Started: now, Mode: capture.ModeProxy, Exit: capture.Direct,
+				Protocol: capture.HTTP, AppProto: capture.AppHTTP, Target: "offline.example:8080",
+			}
+			offlineArchive := &capture.CaptureArchive{
+				Name:    "offline.pcap",
+				Records: []capture.Record{offlineRec},
+				Packets: []capture.PacketRecord{{Seq: 5, FlowID: 21, Timestamp: now,
+					Direction: capture.DirUp, Src: "10.0.0.2:1", Dst: "10.0.0.3:8080",
+					L4Proto: capture.TCP, AppProto: capture.AppHTTP, TotalLen: 40, CapturedLen: 40}},
+				Exchanges: map[uint64]*capture.HTTPExchange{},
+			}
+			ctrl.openDialogFn = func() (string, error) { return "/tmp/offline.pcap", nil }
+			ctrl.openPCAPFn = func(string) (*capture.CaptureArchive, error) { return offlineArchive, nil }
+			if err := tt.Click(m.OpenPCAP); err != nil {
+				t.Fatalf("open PCAP: %v", err)
+			}
+			gr53CaptureWaitCond(t, w, "offline archive opened", func() bool {
+				return !ctrl.opening && ctrl.archive != nil
+			})
+			tt.Frame()
+			banner := fmt.Sprintf(m.OfflineBannerFmt, "offline.pcap", 1, 1)
+			if !tt.HasText(m.OfflineBadge) || !tt.HasText(banner) || !tt.HasText(m.BackToLive) {
+				t.Fatalf("offline banner missing; texts=%v", tt.Texts())
+			}
+			if !tt.HasText(offlineRec.Target) {
+				t.Fatal("offline archive record not rendered")
+			}
+			if stub == nil || stub.parentCtx.Err() != nil {
+				t.Fatal("offline browsing disturbed the live session")
+			}
+			if err := tt.Click(m.BackToLive); err != nil {
+				t.Fatalf("back to live: %v", err)
+			}
+			gr53CaptureWaitCond(t, w, "back to live", func() bool { return ctrl.archive == nil })
+			tt.Frame()
+			if !tt.HasText(rec.Target) || tt.HasText(offlineRec.Target) {
+				t.Fatal("Back to Live did not restore the live record list")
+			}
+
+			// Saving the live capture to local history.
+			if err := tt.Click(m.SaveHistory); err != nil {
+				t.Fatalf("save history: %v", err)
+			}
+			gr53CaptureWaitCond(t, w, "capture saved to history", func() bool {
+				saves, _, _, _ := store.counters()
+				return !ctrl.historyBusy && saves == 1
+			})
+
+			// The history panel lists the saved and exported archives.
+			if err := tt.Click(m.HistoryButton); err != nil {
+				t.Fatalf("toggle history: %v", err)
+			}
+			gr53CaptureWaitCond(t, w, "history listed", func() bool {
+				return ctrl.historyOpen && !ctrl.historyBusy && len(ctrl.historyEntries) == 2
+			})
+			tt.Frame()
+			entries := store.snapshot()
+			if len(entries) != 2 {
+				t.Fatalf("history entries = %d, want 2", len(entries))
+			}
+			for _, entry := range entries {
+				if !tt.HasText(entry.Name) {
+					t.Fatalf("history row %q missing; texts=%v", entry.Name, tt.Texts())
+				}
+			}
+			if !tt.HasText(m.HistoryPanelTitle) || !tt.HasText(m.HistoryNote) {
+				t.Fatalf("history panel chrome missing; texts=%v", tt.Texts())
+			}
+
+			// Inline rename persists through the store and refreshes the row.
+			if err := tt.Click(m.HistoryRename); err != nil {
+				t.Fatalf("start rename: %v", err)
+			}
+			tt.Frame()
+			if ctrl.historyRenameID == "" {
+				t.Fatal("rename editor did not open")
+			}
+			w.do(func() { ctrl.historyRenameText = "renamed-archive" })
+			tt.Frame()
+			if err := tt.Click(m.HistoryRenameConfirm); err != nil {
+				t.Fatalf("confirm rename: %v", err)
+			}
+			gr53CaptureWaitCond(t, w, "history renamed", func() bool {
+				_, _, renames, _ := store.counters()
+				return renames == 1 && !ctrl.historyBusy && ctrl.historyRenameID == ""
+			})
+			tt.Frame()
+			if !tt.HasText("renamed-archive") {
+				t.Fatalf("renamed history row missing; texts=%v", tt.Texts())
+			}
+
+			// Opening a stored archive enters offline browsing.
+			if err := tt.Click(m.HistoryOpen); err != nil {
+				t.Fatalf("open history archive: %v", err)
+			}
+			gr53CaptureWaitCond(t, w, "history archive opened", func() bool {
+				return !ctrl.historyBusy && ctrl.archive != nil
+			})
+			tt.Frame()
+			if !tt.HasText(m.OfflineBadge) || ctrl.archive == nil || !tt.HasText(ctrl.archive.Name) {
+				t.Fatalf("history archive banner missing; texts=%v", tt.Texts())
+			}
+			if err := tt.Click(m.BackToLive); err != nil {
+				t.Fatalf("back to live from history: %v", err)
+			}
+			gr53CaptureWaitCond(t, w, "back to live from history", func() bool { return ctrl.archive == nil })
+
+			// Delete removes rows; deleting both empties the panel.
+			if err := tt.Click(m.HistoryButton); err != nil {
+				t.Fatalf("reopen history: %v", err)
+			}
+			gr53CaptureWaitCond(t, w, "history reopened", func() bool {
+				return ctrl.historyOpen && !ctrl.historyBusy && len(ctrl.historyEntries) == 2
+			})
+			for want := 2; want >= 1; want-- {
+				if err := tt.Click(m.HistoryDelete); err != nil {
+					t.Fatalf("delete history row: %v", err)
+				}
+				wantLeft := want - 1
+				gr53CaptureWaitCond(t, w, "history row deleted", func() bool {
+					_, _, _, deletes := store.counters()
+					return !ctrl.historyBusy && deletes == 2-wantLeft && len(ctrl.historyEntries) == wantLeft
+				})
+				tt.Frame()
+			}
+			if !tt.HasText(m.HistoryEmpty) {
+				t.Fatalf("empty history hint missing; texts=%v", tt.Texts())
+			}
+		})
 	}
 }
