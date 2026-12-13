@@ -76,6 +76,10 @@ func (a *App) capturePageChanged() {
 		a.gr59CaptureReloadHistory()
 		if a.capture.selectedMode() == capture.ModeTUN {
 			a.manageCaptureHelper(capture.HelperInspect)
+		} else {
+			// Leaving TUN ends the helper visit even when the settings sheet
+			// stays open. A late reply must not affect a later TUN visit.
+			a.capture.helper.leave()
 		}
 		return
 	}

@@ -585,3 +585,9 @@
 - 修复 commit：本轮返修提交（哈希见 result.txt）。
 - Done right: 加载与下载各持代次，下载启动时推进 loadGen 并结束 loading；加载回调仅在同一代次下写状态；窗口关闭也推进代次；用“加载阻塞→下载成功→释放旧加载”的用例断言数据库保留且 stale 计数增加。
 - Seen 1× (2026-12-14).
+
+**离开 TUN 模式和离开抓包页都要结束当前 Helper 请求。**
+- 2026-12-14 GR60-U 在 `b4dd41d` 给抓包页增加历史和 IP 库加载时，`capturePageChanged` 在代理模式提前返回，跳过了原有的 `helper.leave()`。切回 TUN 时旧请求可能阻止新探测或回写过期状态。复核 `c8cb5fe` 时发现。
+- 修复 commit：随本次 GR60-U 收尾修正，哈希见任务账本 §60。
+- Done right: 页面仍打开时单独处理退出 TUN 的取消和状态清空。用 `TestGR60SwitchToProxyEndsHelperVisit` 验证切换后保留设置窗口、取消旧探测、拒绝延迟完成。本轮仅编译该用例。
+- Seen 1× (2026-12-14).

@@ -985,3 +985,27 @@ func gr60LoadTestGeoDB(t *testing.T) *ipgeo.Database {
 	}
 	return db
 }
+
+func TestGR60SwitchToProxyEndsHelperVisit(t *testing.T) {
+	a, _, w := openGR53CaptureTestProject(t, "Capture mode switch")
+	w.do(func() {
+		a.GR53OpenCapture()
+		ctrl := a.gr53Capture(false)
+		// Start a pending visit without contacting the platform helper.
+		ctrl.settingsOpen = true
+		ctrl.modeIndex = 1
+		ctx, req := ctrl.helper.begin(capture.HelperInspect)
+		if req == nil {
+			t.Fatal("could not start helper visit")
+		}
+		defer req.cancel()
+		a.GR53CaptureSetMode(capture.ModeProxy)
+		if ctx.Err() != context.Canceled || ctrl.helper.pending != nil || !ctrl.settingsOpen {
+			t.Fatal("switching to proxy must cancel the helper and keep settings open")
+		}
+		ctrl.helper.finish(req, capture.HelperEnabled, nil)
+		if ctrl.helper.ready() {
+			t.Fatal("a stale completion authorized a later TUN visit")
+		}
+	})
+}
