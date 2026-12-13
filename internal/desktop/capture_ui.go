@@ -24,20 +24,15 @@ func (a *App) GR53BuildCaptureProjectMenuItems(mm *ui.Menu) {
 	}
 }
 
-// captureWorkspace replaces the entire request split. Wide windows keep the
-// filter pinned above its own scroll viewport. Compact windows have one scroll
-// owner, so the record list cannot trap the wheel below the configuration.
+// captureWorkspace replaces the entire request split. Wide windows use a fixed
+// history sidebar plus a scrollable result pane; the settings that used to sit
+// in the old config column now live in a scrollable settings sheet opened from
+// the sidebar. Compact windows keep one scroll owner so the record list cannot
+// trap the wheel, and collapse history below a toggle while leaving the
+// Start/Stop/Clear/Diagnostics actions pinned in the header.
 func (a *App) captureWorkspace(c *ui.Context, p uikit.Palette) {
 	ctrl, m := a.capture, a.gr53CaptureMsg()
 	width, _ := c.Size()
-	config := func() {
-		a.gr53RenderCaptureBanners(c, p, m, ctrl)
-		a.gr53RenderCaptureConfigCard(c, p, m, ctrl)
-		if runtime.GOOS == "darwin" && ctrl.selectedMode() == capture.ModeTUN {
-			a.captureHelperPanel(c, p, m, ctrl)
-		}
-		a.gr53RenderCaptureScopeCard(c, p, m, ctrl)
-	}
 	ui.Column(c).Key("capture-workspace").FillWidth().Grow(1).MinHeight(0).Background(p.BG).Children(func() {
 		// Narrow windows stack title and the four header actions on separate
 		// rows so Start/Stop/Clear/Copy Diagnostics stay inside the viewport.
@@ -45,16 +40,14 @@ func (a *App) captureWorkspace(c *ui.Context, p uikit.Palette) {
 		if width < 840 {
 			ui.Scroll(c).Key("capture-page").Grow(1).MinHeight(0).FillWidth().TrackScroll(&ctrl.pageScroll).Children(func() {
 				ui.Column(c).FillWidth().Gap(14).Padding(14).Children(func() {
-					config()
+					a.gr60RenderCaptureNarrowPanel(c, p, m, ctrl)
 					a.gr53RenderCaptureResults(c, p, m, ctrl, true)
 				})
 			})
 			return
 		}
 		ui.Row(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			ui.Scroll(c).Key("capture-config").Width(356).Shrink(0).FillHeight().TrackScroll(&ctrl.configScroll).Children(func() {
-				ui.Column(c).FillWidth().Padding(16).Gap(14).Children(config)
-			})
+			a.gr60RenderCaptureHistorySidebar(c, p, m, ctrl)
 			ui.Box(c).Width(1).FillHeight().Background(p.Hairline)
 			a.gr53RenderCaptureResults(c, p, m, ctrl, false)
 		})
@@ -291,6 +284,9 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 		pane.Grow(1).MinWidth(0).FillHeight().Padding(16)
 	}
 	pane.Children(func() {
+		// Start/stop/cleanup/diagnostic banners belong to the main panel, not
+		// only to the settings sheet, so an error is visible where Start lives.
+		a.gr53RenderCaptureBanners(c, p, m, ctrl)
 		if ctrl.archive != nil {
 			a.gr59RenderCaptureOfflineBanner(c, p, m, ctrl)
 		}
@@ -310,10 +306,8 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 			if uikit.ActionCursor(ui.Button(c, m.SaveHistory).Disabled(!hasPackets || ctrl.historyBusy)).Clicked() {
 				a.GR59CaptureSaveHistory()
 			}
-			if uikit.ActionCursor(ui.Button(c, m.HistoryButton)).Clicked() {
-				a.GR59CaptureToggleHistory()
-			}
 		})
+		a.gr60RenderCaptureAutoSaveRow(c, p, m)
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			uikit.TextInput(c, &ctrl.filterText).Grow(1).MinWidth(0).Placeholder(m.FilterPlaceholder).Label(m.FilterPlaceholder)
 			if filtering {
@@ -343,17 +337,6 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 			uikit.HintText(c, p, uikit.NoticeInfo, fmt.Sprintf(m.RenderCapFmt, len(visible), matched, capture.MaxRecords))
 		}
 
-		if ctrl.historyOpen {
-			history := func() { a.gr59RenderCaptureHistoryPanel(c, p, m, ctrl) }
-			if narrow {
-				history()
-			} else {
-				ui.Scroll(c).Key("capture-history").Grow(1).MinHeight(0).FillWidth().TrackScroll(&ctrl.historyScroll).
-					Children(func() { ui.Column(c).FillWidth().Gap(6).Children(history) })
-			}
-			return
-		}
-
 		rows := func() {
 			if len(visibleActive) == 0 && len(visible) == 0 {
 				hint := m.NoMatchingRecords
@@ -375,16 +358,17 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 				a.gr59RenderCaptureRecordRow(c, p, m, ctrl, len(visibleActive)+i, rec, narrow, false)
 			}
 		}
+		dockInspect := ctrl.hasSelFlow && !a.gr60InspectModalPref()
 		if narrow {
 			rows()
-			if ctrl.hasSelFlow {
-				a.gr59RenderCaptureInspect(c, p, m, ctrl, true)
+			if dockInspect {
+				a.gr59RenderCaptureInspect(c, p, m, ctrl, true, false)
 			}
 		} else {
 			ui.Scroll(c).Key("capture-records").Grow(1).MinHeight(0).FillWidth().TrackScroll(&ctrl.recordsScroll).
 				Children(func() { ui.Column(c).FillWidth().Gap(6).Children(rows) })
-			if ctrl.hasSelFlow {
-				a.gr59RenderCaptureInspect(c, p, m, ctrl, false)
+			if dockInspect {
+				a.gr59RenderCaptureInspect(c, p, m, ctrl, false, false)
 			}
 		}
 	})
@@ -498,6 +482,15 @@ func (a *App) gr59RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53
 	durText := formatDuration(rec.Duration)
 	bytesText := fmt.Sprintf("%s %s  %s %s", m.UpPrefix, formatByteSize(rec.UpBytes), m.DownPrefix, formatByteSize(rec.DownBytes))
 	summary := gr59SniffSummary(rec)
+	// Local attribution is purely additive: targets that are domains, private
+	// addresses, or absent from the database contribute no text.
+	if geo := a.gr60GeoForTarget(ctrl, rec.Target); geo != "" {
+		if summary != "" {
+			summary += " · " + geo
+		} else {
+			summary = geo
+		}
+	}
 	selected := ctrl != nil && ctrl.hasSelFlow && gr59SameFlow(ctrl.selFlow, rec)
 
 	row := ui.Column(c).Key(fmt.Sprintf("gr53-rec-%d", idx)).FillWidth().Gap(3).Padding(8, 10).

@@ -156,6 +156,33 @@ func TestConfigLastProjectPersistAndClear(t *testing.T) {
 	}
 }
 
+func TestConfigCapturePrefsDefaultOffAndPersistIndependently(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := newConfigStore(path)
+	if s.captureAutoSaveHistory() || s.captureInspectModal() {
+		t.Fatal("both capture preferences must default to false")
+	}
+	s.setCaptureAutoSaveHistory(true)
+	s.setCaptureInspectModal(true)
+	s2 := newConfigStore(path)
+	if !s2.captureAutoSaveHistory() || !s2.captureInspectModal() {
+		t.Fatalf("capture preferences did not persist: auto=%v modal=%v",
+			s2.captureAutoSaveHistory(), s2.captureInspectModal())
+	}
+	// Turning one preference off must not overwrite the other, and must not
+	// disturb unrelated blocks such as request history.
+	s2.setHistoryRetentionDays(30)
+	s2.setCaptureAutoSaveHistory(false)
+	s3 := newConfigStore(path)
+	if s3.captureAutoSaveHistory() || !s3.captureInspectModal() {
+		t.Fatalf("capture preferences overwrote each other: auto=%v modal=%v",
+			s3.captureAutoSaveHistory(), s3.captureInspectModal())
+	}
+	if s3.historyRetentionDays() != 30 {
+		t.Fatalf("capture preference write clobbered request history: %d", s3.historyRetentionDays())
+	}
+}
+
 func TestConfigRestoreTogglePersist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	s := newConfigStore(path)

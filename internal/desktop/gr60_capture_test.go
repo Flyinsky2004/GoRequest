@@ -1,0 +1,767 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"gorequest/internal/capture"
+	"gorequest/internal/ipgeo"
+)
+
+// gr60TestHistoryStore is an in-memory capture.HistoryStore that records what
+// the auto-save path wrote and can block or fail deterministically.
+type gr60TestHistoryStore struct {
+	mu          sync.Mutex
+	dir         string
+	entries     []capture.HistoryEntry
+	nextID      int
+	saves       int
+	deletes     int
+	saveErr     error
+	lastMode    capture.Mode
+	lastScope   string
+	lastRecords []capture.Record
+	lastPackets []capture.PacketRecord
+
+	// beforeSave blocks Save until it is closed; saveStarted receives one
+	// signal when Save is entered. saved and deleted signal completed writes
+	// so tests synchronize on real events instead of sleeping.
+	beforeSave  chan struct{}
+	saveStarted chan struct{}
+	saved       chan struct{}
+	deleted     chan struct{}
+}
+
+func newGR60TestHistoryStore(dir string) *gr60TestHistoryStore {
+	return &gr60TestHistoryStore{
+		dir:     dir,
+		saved:   make(chan struct{}, 8),
+		deleted: make(chan struct{}, 8),
+	}
+}
+
+func (s *gr60TestHistoryStore) Dir() string { return s.dir }
+
+func (s *gr60TestHistoryStore) List() ([]capture.HistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]capture.HistoryEntry(nil), s.entries...), nil
+}
+
+func (s *gr60TestHistoryStore) Save(name string, mode capture.Mode, scope, source string, records []capture.Record, packets []capture.PacketRecord) (capture.HistoryEntry, error) {
+	if s.saveStarted != nil {
+		select {
+		case s.saveStarted <- struct{}{}:
+		default:
+		}
+	}
+	if s.beforeSave != nil {
+		<-s.beforeSave
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.saveErr != nil {
+		return capture.HistoryEntry{}, s.saveErr
+	}
+	s.nextID++
+	entry := capture.HistoryEntry{
+		ID:          fmt.Sprintf("gr60-hist-%d", s.nextID),
+		Name:        name,
+		CreatedAt:   time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC),
+		Mode:        mode,
+		Scope:       scope,
+		FlowCount:   len(records),
+		PacketCount: len(packets),
+		FileSize:    int64(2048 + len(packets)*64),
+		Source:      source,
+	}
+	s.entries = append(s.entries, entry)
+	s.saves++
+	s.lastMode = mode
+	s.lastScope = scope
+	s.lastRecords = append([]capture.Record(nil), records...)
+	s.lastPackets = append([]capture.PacketRecord(nil), packets...)
+	select {
+	case s.saved <- struct{}{}:
+	default:
+	}
+	return entry, nil
+}
+
+func (s *gr60TestHistoryStore) ImportFile(name, srcPath, source string) (capture.HistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextID++
+	entry := capture.HistoryEntry{
+		ID:        fmt.Sprintf("gr60-hist-%d", s.nextID),
+		Name:      name,
+		CreatedAt: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC),
+		Source:    source,
+		PCAPPath:  srcPath,
+		FileSize:  1024,
+	}
+	s.entries = append(s.entries, entry)
+	return entry, nil
+}
+
+func (s *gr60TestHistoryStore) Load(id string) (*capture.CaptureArchive, capture.HistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.entries {
+		if entry.ID == id {
+			return &capture.CaptureArchive{
+				Name:      entry.Name,
+				CreatedAt: entry.CreatedAt,
+				Records:   []capture.Record{{ID: 1, Target: "offline.example:80", Protocol: capture.HTTP}},
+				Packets:   []capture.PacketRecord{{Seq: 1, FlowID: 1}},
+			}, entry, nil
+		}
+	}
+	return nil, capture.HistoryEntry{}, capture.ErrHistoryNotFound
+}
+
+func (s *gr60TestHistoryStore) Rename(id, newName string) (capture.HistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.entries {
+		if s.entries[i].ID == id {
+			s.entries[i].Name = newName
+			return s.entries[i], nil
+		}
+	}
+	return capture.HistoryEntry{}, capture.ErrHistoryNotFound
+}
+
+func (s *gr60TestHistoryStore) Delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.entries[:0]
+	found := false
+	for _, entry := range s.entries {
+		if entry.ID == id {
+			found = true
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	if !found {
+		return capture.ErrHistoryNotFound
+	}
+	s.entries = kept
+	s.deletes++
+	select {
+	case s.deleted <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (s *gr60TestHistoryStore) counters() (saves, deletes int, entries int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saves, s.deletes, len(s.entries)
+}
+
+func (s *gr60TestHistoryStore) lastWrite() (capture.Mode, string, []capture.Record, []capture.PacketRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastMode, s.lastScope,
+		append([]capture.Record(nil), s.lastRecords...),
+		append([]capture.PacketRecord(nil), s.lastPackets...)
+}
+
+func (s *gr60TestHistoryStore) addEntry(name string) capture.HistoryEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextID++
+	entry := capture.HistoryEntry{
+		ID:          fmt.Sprintf("gr60-hist-%d", s.nextID),
+		Name:        name,
+		CreatedAt:   time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC),
+		Mode:        capture.ModeProxy,
+		Scope:       string(capture.ScopeSingleIPv4),
+		FlowCount:   1,
+		PacketCount: 1,
+		FileSize:    1024,
+	}
+	s.entries = append(s.entries, entry)
+	return entry
+}
+
+func gr60TestPacket(flowID uint64) capture.PacketRecord {
+	return capture.PacketRecord{
+		Seq: 1, FlowID: flowID,
+		Timestamp: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC),
+		Direction: capture.DirUp,
+		Src:       "10.0.0.2:52000", Dst: "93.184.216.34:80",
+		L4Proto: capture.TCP, AppProto: capture.AppHTTP,
+		TotalLen: 100, CapturedLen: 44, TCPFlags: 0x18,
+		Raw:     []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"),
+		Summary: "PSH,ACK",
+	}
+}
+
+// gr60StartStubSession installs a stub session with one HTTP record, one packet
+// and one plaintext exchange, then starts it on the UI thread.
+func gr60StartStubSession(t *testing.T, a *App, w *gr53CaptureTestWindow, cfgHook func(*gr53CaptureController)) *gr53CaptureTestStubSession {
+	t.Helper()
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil {
+		t.Fatal("capture controller missing")
+	}
+	if cfgHook != nil {
+		cfgHook(ctrl)
+	}
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	rec := capture.Record{
+		ID: 7, Started: now, Duration: 20 * time.Millisecond,
+		Mode: capture.ModeProxy, Exit: capture.Direct, Protocol: capture.HTTP,
+		AppProto: capture.AppHTTP, HasHTTP: true, Target: "api.example.com:80", StatusCode: 200,
+		Sniff: &capture.SniffInfo{Proto: capture.AppHTTP, Version: "HTTP/1.1",
+			Host: "api.example.com", Method: "GET", Path: "/v1/items", Summary: "GET /v1/items"},
+	}
+	exchange := &capture.HTTPExchange{
+		FlowID: 7, Scheme: "http", Method: "GET", Host: "api.example.com",
+		Path: "/v1/items", URL: "http://api.example.com/v1/items", Proto: "HTTP/1.1",
+		RequestHeaders:  []capture.HTTPHeader{{Name: "X-Demo", Value: "1"}},
+		StatusCode:      200,
+		StatusText:      "OK",
+		ResponseHeaders: []capture.HTTPHeader{{Name: "Content-Type", Value: "text/plain"}},
+		ResponseBody:    []byte("ok"),
+	}
+	var stub *gr53CaptureTestStubSession
+	ctrl.startFn = func(parent context.Context, cfg capture.Config) (gr53CaptureSession, error) {
+		stub = newGR53CaptureTestStubSession(parent, cfg, capture.Snapshot{
+			State:      capture.Running,
+			ListenAddr: cfg.ListenAddr(),
+			Active:     1,
+			Records:    []capture.Record{rec},
+		})
+		stub.setInspectData([]capture.PacketRecord{gr60TestPacket(7)}, map[uint64]*capture.HTTPExchange{7: exchange})
+		return stub, nil
+	}
+	w.do(func() { a.GR53CaptureStart() })
+	if stub == nil || ctrl.session == nil {
+		t.Fatal("stub session did not start")
+	}
+	return stub
+}
+
+func TestGR60CaptureMessagesAndSettingsLayout(t *testing.T) {
+	for _, lang := range []language{langEnglish, langSimplifiedChinese} {
+		for _, width := range []int{1240, 640} {
+			t.Run(fmt.Sprintf("%s/w%d", lang, width), func(t *testing.T) {
+				a, _, w := openGR53CaptureTestProject(t, fmt.Sprintf("GR60 Settings %s %d", lang, width))
+				a.mgr.cfg.cfg.Language = string(lang)
+				m := a.gr53CaptureMsg()
+				store := newGR60TestHistoryStore(t.TempDir())
+				store.addEntry("existing-archive")
+				a.GR53OpenCapture()
+				ctrl := a.gr53Capture(false)
+				ctrl.historyStoreFn = func() (capture.HistoryStore, error) { return store, nil }
+				a.gr59CaptureReloadHistory()
+
+				tt := ui.NewTester(w.view(a), width, 900)
+				tt.Frame()
+				if !tt.HasText(m.SettingsLabel) || !tt.HasText(m.AutoSaveLabel) {
+					t.Fatalf("missing settings or auto-save entry: %v", tt.Texts())
+				}
+				if width >= 840 {
+					gr53CaptureWaitCond(t, w, "history sidebar listed", func() bool {
+						return !ctrl.historyBusy && len(ctrl.historyEntries) == 1
+					})
+					tt.Frame()
+					if !tt.HasText(m.HistoryPanelTitle) || !tt.HasText("existing-archive") {
+						t.Fatalf("wide history sidebar missing: %v", tt.Texts())
+					}
+				} else {
+					// Narrow history is collapsed until its toggle is used.
+					if tt.HasText("existing-archive") {
+						t.Fatal("narrow history should start collapsed")
+					}
+					if err := tt.Click(m.HistoryButton); err != nil {
+						t.Fatalf("expand narrow history: %v", err)
+					}
+					gr53CaptureWaitCond(t, w, "narrow history listed", func() bool {
+						return !ctrl.historyBusy && len(ctrl.historyEntries) == 1
+					})
+					tt.Frame()
+					if !tt.HasText("existing-archive") {
+						t.Fatalf("narrow expanded history missing: %v", tt.Texts())
+					}
+				}
+
+				gr60OpenCaptureSettings(t, tt, a, m)
+				for _, want := range []string{
+					m.SettingsTitle, m.AutoSaveLabel, m.AutoSaveHint,
+					m.InspectDefaultLabel, m.GeoTitle, m.GeoAttribution, m.GeoLicense,
+				} {
+					if !tt.HasText(want) {
+						t.Fatalf("settings sheet missing %q; texts=%v", want, tt.Texts())
+					}
+				}
+				// Auto-save is opt-in and persists across a config reload.
+				if a.mgr.cfg.captureAutoSaveHistory() {
+					t.Fatal("auto-save must default to off")
+				}
+				if err := tt.Click(m.AutoSaveLabel); err != nil {
+					t.Fatalf("toggle auto-save: %v", err)
+				}
+				tt.Frame()
+				if !a.mgr.cfg.captureAutoSaveHistory() {
+					t.Fatal("auto-save toggle did not persist")
+				}
+				if !newConfigStore(a.mgr.cfg.path).captureAutoSaveHistory() {
+					t.Fatal("auto-save preference did not survive a config reload")
+				}
+				// The detail layout preference is remembered independently.
+				if err := tt.Click(m.InspectModalLabel); err != nil {
+					t.Fatalf("choose large detail window: %v", err)
+				}
+				tt.Frame()
+				if !a.mgr.cfg.captureInspectModal() {
+					t.Fatal("detail layout preference did not persist")
+				}
+				if err := tt.Click(m.InspectDockLabel); err != nil {
+					t.Fatalf("choose docked details: %v", err)
+				}
+				tt.Frame()
+				if a.mgr.cfg.captureInspectModal() {
+					t.Fatal("docked detail preference did not persist")
+				}
+			})
+		}
+	}
+}
+
+func TestGR60CaptureInspectDockModalToggleAndCopy(t *testing.T) {
+	a, _, w := openGR53CaptureTestProject(t, "GR60 Inspect")
+	m := a.gr53CaptureMsg()
+	a.GR53OpenCapture()
+	ctrl := a.gr53Capture(false)
+	gr60StartStubSession(t, a, w, func(c *gr53CaptureController) { c.refreshInterval = 15 * time.Millisecond })
+
+	var copied string
+	ctrl.writeClipboardFn = func(_ *ui.Context, text string) bool {
+		copied = text
+		return true
+	}
+	tt := ui.NewTester(w.view(a), 1240, 900)
+	tt.Frame()
+	if err := tt.Click("api.example.com:80"); err != nil {
+		t.Fatalf("select HTTP flow: %v", err)
+	}
+	tt.Frame()
+	if !ctrl.hasSelFlow || !tt.HasText(m.InspectTitle) || ctrl.inspectModalOpen {
+		t.Fatalf("docked detail missing: hasSel=%v modal=%v", ctrl.hasSelFlow, ctrl.inspectModalOpen)
+	}
+	// Record-level copies use the real captured values.
+	if err := tt.Click(m.InspectCopyTarget); err != nil {
+		t.Fatalf("copy target: %v", err)
+	}
+	if copied != "api.example.com:80" {
+		t.Fatalf("copied target = %q", copied)
+	}
+	if err := tt.Click(m.InspectCopyRecord); err != nil {
+		t.Fatalf("copy record: %v", err)
+	}
+	if !strings.Contains(copied, "api.example.com:80") || strings.Contains(copied, "HTTP/1.1 200 OK") {
+		t.Fatalf("record copy leaked payload or missed metadata: %q", copied)
+	}
+
+	// Switch to the large window; selection, packet and tab state survive.
+	w.do(func() { ctrl.packetQuery = "PSH" })
+	if err := tt.Click(m.InspectOpenLarge); err != nil {
+		t.Fatalf("open large detail window: %v", err)
+	}
+	tt.Frame()
+	if !a.mgr.cfg.captureInspectModal() || !ctrl.inspectModalOpen || !tt.HasText(m.InspectDockBelow) {
+		t.Fatal("large detail window did not open or remember its layout")
+	}
+	if ctrl.packetQuery != "PSH" {
+		t.Fatalf("layout switch lost the packet filter: %q", ctrl.packetQuery)
+	}
+	// Escape closes the window without reopening it on the next frame.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if ctrl.inspectModalOpen || tt.HasText(m.InspectTitle) {
+		t.Fatal("dismissed detail window reopened by itself")
+	}
+	// Re-selecting the same record reopens it in the remembered place.
+	if err := tt.Click("api.example.com:80"); err != nil {
+		t.Fatalf("reselect flow: %v", err)
+	}
+	tt.Frame()
+	if !ctrl.inspectModalOpen || !tt.HasText(m.InspectDockBelow) {
+		t.Fatal("re-selecting the record did not reopen the large window")
+	}
+	// Dock back below and verify the same state is kept.
+	if err := tt.Click(m.InspectDockBelow); err != nil {
+		t.Fatalf("dock detail: %v", err)
+	}
+	tt.Frame()
+	if a.mgr.cfg.captureInspectModal() || ctrl.inspectModalOpen || !tt.HasText(m.InspectOpenLarge) {
+		t.Fatal("docking the detail window failed or lost its state")
+	}
+
+	// Packet field copy: the first Copy button copies the Src value.
+	tt.Frame()
+	if err := tt.Click(m.InspectCopyValue); err != nil {
+		t.Fatalf("copy packet field: %v", err)
+	}
+	if copied != gr60TestPacket(7).Src {
+		t.Fatalf("copied packet field = %q", copied)
+	}
+	// Full packet Hex and payload text are explicit, separate actions.
+	if err := tt.Click(m.InspectTabHex); err != nil {
+		t.Fatalf("open Hex tab: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click(m.InspectCopyHex); err != nil {
+		t.Fatalf("copy full packet hex: %v", err)
+	}
+	if !strings.Contains(copied, "48 54 54 50") {
+		t.Fatalf("full packet hex copy missing bytes: %q", copied)
+	}
+	if err := tt.Click(m.InspectCopyText); err != nil {
+		t.Fatalf("copy payload text: %v", err)
+	}
+	if !strings.Contains(copied, "HTTP/1.1 200 OK") {
+		t.Fatalf("payload text copy missing text: %q", copied)
+	}
+
+	// HTTP request/response copies preserve headers, order and body newlines.
+	w.do(func() { ctrl.packetTab = 2 })
+	tt.Frame()
+	if err := tt.Click(m.InspectCopyRequest); err != nil {
+		t.Fatalf("copy request: %v", err)
+	}
+	wantRequest := "GET /v1/items HTTP/1.1\r\nX-Demo: 1\r\n"
+	if !strings.HasPrefix(copied, wantRequest) {
+		t.Fatalf("request copy = %q", copied)
+	}
+	if err := tt.Click(m.InspectCopyResponse); err != nil {
+		t.Fatalf("copy response: %v", err)
+	}
+	if copied != "200 OK\r\nContent-Type: text/plain\r\n\r\nok" {
+		t.Fatalf("response copy = %q", copied)
+	}
+	// The first header-value copy is the request X-Demo value.
+	if err := tt.Click(m.InspectCopyValue); err != nil {
+		t.Fatalf("copy header value: %v", err)
+	}
+	if copied != "1" {
+		t.Fatalf("header value copy = %q", copied)
+	}
+	if !ctrl.hasSelFlow || ctrl.selFlow.ID != 7 {
+		t.Fatal("copy actions changed the selected flow")
+	}
+}
+
+func TestGR60CaptureAutoSaveOffOnceAndAfterStopActions(t *testing.T) {
+	t.Run("off-writes-nothing", func(t *testing.T) {
+		a, _, w := openGR53CaptureTestProject(t, "GR60 AutoSave Off")
+		a.GR53OpenCapture()
+		ctrl := a.gr53Capture(false)
+		store := newGR60TestHistoryStore(t.TempDir())
+		ctrl.historyStoreFn = func() (capture.HistoryStore, error) { return store, nil }
+		stub := gr60StartStubSession(t, a, w, func(c *gr53CaptureController) { c.refreshInterval = 15 * time.Millisecond })
+		w.do(func() { a.GR53CaptureStop() })
+		gr53CaptureWaitCond(t, w, "stopped", func() bool { return ctrl.session == nil && ctrl.final != nil })
+		if saves, _, _ := store.counters(); saves != 0 {
+			t.Fatalf("auto-save wrote %d archives while off", saves)
+		}
+		if stub == nil {
+			t.Fatal("missing stub")
+		}
+		// The frozen final capture still serves manual save and export.
+		gr53CaptureWaitCond(t, w, "history idle", func() bool { return !ctrl.historyBusy })
+		w.do(func() { a.GR59CaptureSaveHistory() })
+		gr53CaptureWaitCond(t, w, "manual save after stop", func() bool {
+			saves, _, _ := store.counters()
+			return saves == 1 && !ctrl.historyBusy
+		})
+		mode, scope, records, packets := store.lastWrite()
+		if mode != capture.ModeProxy || scope != string(capture.ScopeSingleIPv4) ||
+			len(records) != 1 || len(packets) != 1 {
+			t.Fatalf("manual save from frozen data = mode %s scope %q records %d packets %d",
+				mode, scope, len(records), len(packets))
+		}
+		var exported int
+		ctrl.saveDialogFn = func() (string, error) { return filepath.Join(t.TempDir(), "gr60.pcap"), nil }
+		ctrl.exportPCAPFn = func(_ string, packets []capture.PacketRecord) (int, error) {
+			exported = len(packets)
+			return len(packets), nil
+		}
+		w.do(func() { a.GR59CaptureExportPCAP() })
+		gr53CaptureWaitCond(t, w, "export after stop", func() bool {
+			return !ctrl.exporting && exported == 1
+		})
+		// Clear drops the frozen copy, so cleared records cannot be re-saved.
+		w.do(func() { a.GR53CaptureClear() })
+		if ctrl.final != nil || ctrl.packetCount() != 0 {
+			t.Fatal("Clear did not release the frozen final capture")
+		}
+	})
+
+	t.Run("on-saves-exactly-once-with-frozen-config", func(t *testing.T) {
+		a, _, w := openGR53CaptureTestProject(t, "GR60 AutoSave On")
+		a.mgr.cfg.setCaptureAutoSaveHistory(true)
+		a.GR53OpenCapture()
+		ctrl := a.gr53Capture(false)
+		store := newGR60TestHistoryStore(t.TempDir())
+		ctrl.historyStoreFn = func() (capture.HistoryStore, error) { return store, nil }
+		gr60StartStubSession(t, a, w, func(c *gr53CaptureController) {
+			c.refreshInterval = 15 * time.Millisecond
+			c.modeIndex = 1
+			c.tunScopeIndex = 0
+			c.targetIPv4Text = "192.0.2.10"
+		})
+		w.do(func() { a.GR53CaptureStop() })
+		gr53CaptureWaitCond(t, w, "auto-save once", func() bool {
+			saves, _, _ := store.counters()
+			return ctrl.session == nil && saves == 1 && !ctrl.autoSaving
+		})
+		mode, scope, records, packets := store.lastWrite()
+		if mode != capture.ModeTUN || scope != string(capture.ScopeSingleIPv4) {
+			t.Fatalf("auto-save config = mode %s scope %q", mode, scope)
+		}
+		if len(records) != 1 || len(packets) != 1 {
+			t.Fatalf("auto-save data = %d records %d packets", len(records), len(packets))
+		}
+		// A second stop of the same finished session does not save again.
+		w.do(func() { a.GR53CaptureStop() })
+		if saves, _, _ := store.counters(); saves != 1 {
+			t.Fatalf("session saved %d times", saves)
+		}
+		// Starting a new session releases the previous frozen data.
+		a.GR53CaptureSetMode(capture.ModeProxy)
+		gr60StartStubSession(t, a, w, nil)
+		if ctrl.final != nil {
+			t.Fatal("new session kept the previous frozen capture")
+		}
+	})
+
+	t.Run("save-failure-is-visible", func(t *testing.T) {
+		a, _, w := openGR53CaptureTestProject(t, "GR60 AutoSave Fail")
+		a.mgr.cfg.setCaptureAutoSaveHistory(true)
+		a.GR53OpenCapture()
+		ctrl := a.gr53Capture(false)
+		store := newGR60TestHistoryStore(t.TempDir())
+		store.saveErr = errors.New("disk full")
+		ctrl.historyStoreFn = func() (capture.HistoryStore, error) { return store, nil }
+		gr60StartStubSession(t, a, w, func(c *gr53CaptureController) { c.refreshInterval = 15 * time.Millisecond })
+		w.do(func() { a.GR53CaptureStop() })
+		m := a.gr53CaptureMsg()
+		gr53CaptureWaitCond(t, w, "auto-save failure", func() bool {
+			return ctrl.session == nil && !ctrl.autoSaving && ctrl.historyErr == m.AutoSaveFailed
+		})
+		tt := ui.NewTester(w.view(a), 1240, 900)
+		tt.Frame()
+		if !tt.HasText(m.AutoSaveFailed) {
+			t.Fatalf("auto-save failure not visible: %v", tt.Texts())
+		}
+	})
+
+	t.Run("window-close-saves-running-session", func(t *testing.T) {
+		a, _, w := openGR53CaptureTestProject(t, "GR60 AutoSave Close")
+		a.mgr.cfg.setCaptureAutoSaveHistory(true)
+		a.GR53OpenCapture()
+		ctrl := a.gr53Capture(false)
+		store := newGR60TestHistoryStore(t.TempDir())
+		ctrl.historyStoreFn = func() (capture.HistoryStore, error) { return store, nil }
+		gr60StartStubSession(t, a, w, func(c *gr53CaptureController) { c.refreshInterval = 15 * time.Millisecond })
+		w.Close()
+		select {
+		case <-store.saved:
+		case <-time.After(3 * time.Second):
+			t.Fatal("window close did not auto-save the running session")
+		}
+		if saves, _, _ := store.counters(); saves != 1 {
+			t.Fatalf("window close saved %d archives", saves)
+		}
+	})
+
+	t.Run("clear-cancels-a-pending-auto-save", func(t *testing.T) {
+		a, _, w := openGR53CaptureTestProject(t, "GR60 AutoSave Clear")
+		a.mgr.cfg.setCaptureAutoSaveHistory(true)
+		a.GR53OpenCapture()
+		ctrl := a.gr53Capture(false)
+		store := newGR60TestHistoryStore(t.TempDir())
+		store.beforeSave = make(chan struct{})
+		store.saveStarted = make(chan struct{}, 1)
+		ctrl.historyStoreFn = func() (capture.HistoryStore, error) { return store, nil }
+		gr60StartStubSession(t, a, w, func(c *gr53CaptureController) { c.refreshInterval = 15 * time.Millisecond })
+		w.do(func() { a.GR53CaptureStop() })
+		gr53CaptureWaitCond(t, w, "auto-save blocked in store", func() bool { return ctrl.final != nil })
+		select {
+		case <-store.saveStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("auto-save never reached the store")
+		}
+		w.do(func() { a.GR53CaptureClear() })
+		close(store.beforeSave)
+		select {
+		case <-store.deleted:
+		case <-time.After(3 * time.Second):
+			t.Fatal("cleared capture was not removed from history")
+		}
+		if saves, deletes, entries := store.counters(); saves != 1 || deletes != 1 || entries != 0 {
+			t.Fatalf("cleared capture resurrected: saves=%d deletes=%d entries=%d", saves, deletes, entries)
+		}
+	})
+}
+
+func TestGR60CaptureGeoStatesAndLookups(t *testing.T) {
+	if got, want := gr60FormatLocation(ipgeo.Location{
+		Country: "China", CountryCode: "CN", Continent: "Asia", ContinentCode: "AS",
+	}), "China (CN) · Asia (AS)"; got != want {
+		t.Fatalf("location format = %q, want %q", got, want)
+	}
+	if got, want := gr60FormatLocation(ipgeo.Location{CountryCode: "CN", ContinentCode: "AS"}), "CN · AS"; got != want {
+		t.Fatalf("code-only location format = %q, want %q", got, want)
+	}
+
+	t.Run("missing-database-stays-offline", func(t *testing.T) {
+		a, _, w := openGR53CaptureTestProject(t, "GR60 Geo Missing")
+		ctrl := a.gr53Capture(true)
+		ctrl.geoDirFn = func() string { return t.TempDir() }
+		a.GR53OpenCapture()
+		a.capturePageChanged()
+		gr53CaptureWaitCond(t, w, "geo load attempt", func() bool {
+			return !ctrl.geo.loading && ctrl.geo.attempted && ctrl.geo.missing
+		})
+		m := a.gr53CaptureMsg()
+		tt := ui.NewTester(w.view(a), 1240, 900)
+		tt.Frame()
+		gr60OpenCaptureSettings(t, tt, a, m)
+		for _, want := range []string{m.GeoMissing, m.GeoDownload, m.GeoAttribution, m.GeoLicense} {
+			if !tt.HasText(want) {
+				t.Fatalf("missing geo state %q; texts=%v", want, tt.Texts())
+			}
+		}
+	})
+
+	t.Run("loading-state-and-download-failure", func(t *testing.T) {
+		a, _, w := openGR53CaptureTestProject(t, "GR60 Geo Loading")
+		ctrl := a.gr53Capture(true)
+		loadRelease := make(chan struct{})
+		ctrl.geoDirFn = func() string { return t.TempDir() }
+		ctrl.geoLoadFn = func(string) (*ipgeo.Database, error) {
+			<-loadRelease
+			return nil, os.ErrNotExist
+		}
+		a.GR53OpenCapture()
+		m := a.gr53CaptureMsg()
+		gr53CaptureWaitCond(t, w, "geo loading", func() bool { return ctrl.geo.loading })
+		tt := ui.NewTester(w.view(a), 1240, 900)
+		tt.Frame()
+		gr60OpenCaptureSettings(t, tt, a, m)
+		if !tt.HasText(m.GeoLoading) {
+			t.Fatalf("missing loading state; texts=%v", tt.Texts())
+		}
+		close(loadRelease)
+		gr53CaptureWaitCond(t, w, "geo load failed", func() bool {
+			return !ctrl.geo.loading && (ctrl.geo.loadFailed || ctrl.geo.missing)
+		})
+		ctrl.geoDownloadFn = func(context.Context, string) (*ipgeo.Database, error) {
+			return nil, errors.New("network down")
+		}
+		tt.Frame()
+		if err := tt.Click(m.GeoDownload); err != nil {
+			t.Fatalf("download geo database: %v", err)
+		}
+		gr53CaptureWaitCond(t, w, "geo download failed", func() bool {
+			return !ctrl.geo.downloading && ctrl.geo.loadFailed
+		})
+		tt.Frame()
+		if !tt.HasText(m.GeoDownloadFailed) {
+			t.Fatalf("download failure not visible: %v", tt.Texts())
+		}
+	})
+
+	t.Run("download-success-updates-list-and-language-cache", func(t *testing.T) {
+		db := gr60LoadTestGeoDB(t)
+		a, _, w := openGR53CaptureTestProject(t, "GR60 Geo Ready")
+		a.GR53OpenCapture()
+		ctrl := a.gr53Capture(false)
+		ctrl.geoDirFn = func() string { return t.TempDir() }
+		ctrl.geoDownloadFn = func(context.Context, string) (*ipgeo.Database, error) { return db, nil }
+		m := a.gr53CaptureMsg()
+		now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+		ctrl.snapshot.Records = []capture.Record{{
+			ID: 3, Started: now, Mode: capture.ModeProxy, Exit: capture.Direct,
+			Protocol: capture.HTTP, AppProto: capture.AppHTTP, Target: "8.8.8.8:80", StatusCode: 200,
+		}}
+		tt := ui.NewTester(w.view(a), 1240, 900)
+		tt.Frame()
+		gr60OpenCaptureSettings(t, tt, a, m)
+		if err := tt.Click(m.GeoDownload); err != nil {
+			t.Fatalf("download geo database: %v", err)
+		}
+		gr53CaptureWaitCond(t, w, "geo database installed", func() bool {
+			return !ctrl.geo.downloading && ctrl.geo.db != nil
+		})
+		geo := a.gr60GeoForTarget(ctrl, "8.8.8.8:80")
+		if geo == "" {
+			t.Fatal("public target was not geolocated")
+		}
+		tt.Frame()
+		if !tt.HasText(geo) {
+			t.Fatalf("geo line %q not rendered; texts=%v", geo, tt.Texts())
+		}
+		if got := a.gr60GeoForTarget(ctrl, "192.168.1.1:80"); got != "" {
+			t.Fatalf("private address was geolocated: %q", got)
+		}
+		if got := a.gr60GeoForTarget(ctrl, "example.com:443"); got != "" {
+			t.Fatalf("domain was geolocated: %q", got)
+		}
+		// A language change invalidates the bounded cache.
+		a.gr60GeoForTarget(ctrl, "8.8.8.8:80")
+		if ctrl.geo.cacheLang != langEnglish {
+			t.Fatalf("cache language = %q", ctrl.geo.cacheLang)
+		}
+		a.mgr.cfg.cfg.Language = string(langSimplifiedChinese)
+		a.gr60GeoForTarget(ctrl, "8.8.8.8:80")
+		if ctrl.geo.cacheLang != langSimplifiedChinese {
+			t.Fatalf("cache language after switch = %q", ctrl.geo.cacheLang)
+		}
+		// The cache stays bounded.
+		for i := 0; i < gr60GeoCacheMax+64; i++ {
+			a.gr60GeoForTarget(ctrl, fmt.Sprintf("8.8.%d.%d:80", i/256, i%256))
+		}
+		if len(ctrl.geo.cache) > gr60GeoCacheMax {
+			t.Fatalf("geo cache grew to %d entries", len(ctrl.geo.cache))
+		}
+	})
+}
+
+// gr60LoadTestGeoDB loads the repository's pinned database copy into a private
+// temp directory. It skips, rather than failing, when the resource is absent.
+func gr60LoadTestGeoDB(t *testing.T) *ipgeo.Database {
+	t.Helper()
+	src := filepath.Join("..", "..", "resource", "dbip-country-lite-2026-11.mmdb")
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Skipf("pinned IP database resource unavailable: %v", err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "dbip-country-lite-2026-11.mmdb"), data, 0o600); err != nil {
+		t.Fatalf("write test IP database: %v", err)
+	}
+	db, err := ipgeo.Load(dir)
+	if err != nil {
+		t.Fatalf("load test IP database: %v", err)
+	}
+	return db
+}

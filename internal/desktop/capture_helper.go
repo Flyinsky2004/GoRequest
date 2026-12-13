@@ -67,12 +67,24 @@ func (h *captureHelper) finish(req *captureHelperRequest, state capture.HelperSt
 	h.state, h.err = state, err
 }
 
-// Check once per entry into the TUN page, never on a periodic repaint.
+// Check once per entry into the TUN page, never on a periodic repaint. Entering
+// the capture page also refreshes the history sidebar and makes the one
+// asynchronous attempt to load the installed IP database.
 func (a *App) capturePageChanged() {
-	if a.captureSelected() && a.capture.selectedMode() == capture.ModeTUN {
-		a.manageCaptureHelper(capture.HelperInspect)
-	} else if a.capture != nil {
+	if a.captureSelected() {
+		a.gr60EnsureGeoLoaded()
+		a.gr59CaptureReloadHistory()
+		if a.capture.selectedMode() == capture.ModeTUN {
+			a.manageCaptureHelper(capture.HelperInspect)
+		}
+		return
+	}
+	if a.capture != nil {
 		a.capture.helper.leave()
+		// Window-level sheets belong to the capture page; close them on the
+		// way out so returning does not resurrect a stale settings dialog.
+		a.capture.settingsOpen = false
+		a.capture.inspectModalOpen = false
 	}
 }
 

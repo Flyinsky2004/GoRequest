@@ -98,21 +98,29 @@ func (a *App) navHeader(c *ui.Context, p uikit.Palette) {
 				ui.Text(c, "GoRequest").Bold().FontSize(17).TextColor(p.Text).SingleLine()
 			})
 			if !stack {
-				a.workspaceTabs(c, p, m, tabWidth)
+				// Leave 6 DIP below the tabs in the non-stacked path. The gap
+				// is taken out of the tab strip instead of the header height,
+				// so the separator under the header keeps its position (the
+				// compact-band chrome layout is pinned there).
+				ui.Column(c).Padding(0, 0, 5, 0).Children(func() {
+					a.workspaceTabs(c, p, m, tabWidth, 23)
+				})
 			}
 			windowDragSpacer(c, 0)
 		})
 		if stack {
+			// The stacked row already carries its own 6-DIP bottom padding;
+			// never add a second gap here.
 			ui.Row(c).Padding(0, 12, 6, 12).Children(func() {
-				a.workspaceTabs(c, p, m, min(tabWidth, (width-28)/2))
+				a.workspaceTabs(c, p, m, min(tabWidth, (width-28)/2), 28)
 			})
 		}
 	})
 }
 
-func (a *App) workspaceTabs(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, width float32) {
+func (a *App) workspaceTabs(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, width float32, height float32) {
 	selected := a.captureSelected()
-	ui.Row(c).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Height(28).
+	ui.Row(c).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Height(height).
 		Padding(2).Radius(7).Background(p.Hover).Children(func() {
 		for i, label := range []string{a.msg().RequestsGroup, m.CaptureTab} {
 			active := (i == 1) == selected

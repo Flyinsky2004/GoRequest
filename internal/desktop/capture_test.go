@@ -168,6 +168,22 @@ func openGR53CaptureTestProject(t *testing.T, name string) (*App, *projectState,
 	return a, a.ps, last
 }
 
+// gr60OpenCaptureSettings opens the capture settings sheet through its visible
+// sidebar entry. Configuration controls moved there in GR60, so tests that used
+// to read them from the page open the sheet first.
+func gr60OpenCaptureSettings(t *testing.T, tt *ui.Tester, a *App, m *gr53CaptureMessages) *gr53CaptureController {
+	t.Helper()
+	if err := tt.Click(m.SettingsLabel); err != nil {
+		t.Fatalf("open capture settings: %v", err)
+	}
+	tt.Frame()
+	ctrl := a.gr53Capture(false)
+	if ctrl == nil || !ctrl.settingsOpen {
+		t.Fatal("capture settings sheet did not open")
+	}
+	return ctrl
+}
+
 // gr53CaptureTestStubSession is a thread-safe test stub implementing
 // gr53CaptureSession so tests can verify UI lifecycle, cancellation, timeouts,
 // auth errors, and record filtering without opening host sockets or devices.
@@ -366,10 +382,16 @@ func TestGR53CaptureMenuReachabilityAndBilingual(t *testing.T) {
 				t.Fatalf("click capture menu item: %v", err)
 			}
 			tt.Frame()
-			for _, want := range []string{m.Title, m.Start, m.Stop, m.Clear, m.CaptureTab, m.ScopeHTTPSNotice} {
+			for _, want := range []string{m.Title, m.Start, m.Stop, m.Clear, m.CaptureTab, m.SettingsLabel} {
 				if !tt.HasText(want) {
 					t.Fatalf("capture page missing %q; texts=%v", want, tt.Texts())
 				}
+			}
+			// Risk and scope notices moved into the settings sheet; they must
+			// still be reachable from the page's settings entry.
+			gr60OpenCaptureSettings(t, tt, a, m)
+			if !tt.HasText(m.ScopeHTTPSNotice) {
+				t.Fatalf("settings sheet missing %q; texts=%v", m.ScopeHTTPSNotice, tt.Texts())
 			}
 			if a.capture == nil || !a.captureSelected() || a.capture.session != nil {
 				t.Fatalf("opening page must not implicitly start a session: %+v", a.capture)
@@ -387,6 +409,8 @@ func TestGR53CaptureModeExitVisibilityAndFrozenConfig(t *testing.T) {
 
 	tt := ui.NewTester(w.view(a), 1200, 860)
 	tt.Frame()
+	// Capture configuration lives in the settings sheet in GR60.
+	gr60OpenCaptureSettings(t, tt, a, m)
 
 	// Proxy + Direct: Listen Port visible; Target IPv4 & Upstream hidden.
 	if !tt.HasText(m.ListenPortLabel) {
@@ -832,6 +856,7 @@ func TestGR53CaptureRecordsFilterCapClearNarrowAndThemes(t *testing.T) {
 					t.Fatalf("dark=%v control %q outside narrow viewport: %+v", dark, label, r)
 				}
 			}
+			gr60OpenCaptureSettings(t, tt, a, m)
 			for _, text := range []string{
 				fmt.Sprintf(m.ListenAddrActiveFmt, "127.0.0.1:8080"),
 				fmt.Sprintf(m.RenderCapFmt, gr53CaptureMaxRenderRows, 150, capture.MaxRecords),
@@ -1186,11 +1211,13 @@ func TestGR58CaptureActiveFlowsAndAllPublicScope(t *testing.T) {
 	})
 
 	// TUN scope defaults to a single IPv4 target and keeps the target input.
+	// Scope, target and egress controls live in the settings sheet in GR60.
 	w.do(func() {
 		a.GR53CaptureSetMode(capture.ModeTUN)
 		ctrl.targetIPv4Text = "192.0.2.10"
 	})
 	tt.Frame()
+	gr60OpenCaptureSettings(t, tt, a, m)
 	for _, want := range []string{m.ScopeLabel, m.ScopeSingleLabel, m.ScopeAllPublicLabel, m.TargetIPv4Label} {
 		if !tt.HasText(want) {
 			t.Fatalf("single-IPv4 scope missing %q", want)
@@ -1704,7 +1731,7 @@ func TestGR59CaptureExportOpenPCAPAndHistory(t *testing.T) {
 
 			tt := ui.NewTester(w.view(a), 1240, 900)
 			tt.Frame()
-			for _, want := range []string{m.ExportPCAP, m.OpenPCAP, m.SaveHistory, m.HistoryButton} {
+			for _, want := range []string{m.ExportPCAP, m.OpenPCAP, m.SaveHistory, m.AutoSaveLabel, m.SettingsLabel} {
 				if !tt.HasText(want) {
 					t.Fatalf("missing toolbar action %q; texts=%v", want, tt.Texts())
 				}
@@ -1771,12 +1798,10 @@ func TestGR59CaptureExportOpenPCAPAndHistory(t *testing.T) {
 				return !ctrl.historyBusy && saves == 1
 			})
 
-			// The history panel lists the saved and exported archives.
-			if err := tt.Click(m.HistoryButton); err != nil {
-				t.Fatalf("toggle history: %v", err)
-			}
+			// The always-visible history sidebar lists the saved and exported
+			// archives after their actions refresh it.
 			gr53CaptureWaitCond(t, w, "history listed", func() bool {
-				return ctrl.historyOpen && !ctrl.historyBusy && len(ctrl.historyEntries) == 2
+				return !ctrl.historyBusy && len(ctrl.historyEntries) == 2
 			})
 			tt.Frame()
 			entries := store.snapshot()
@@ -1830,12 +1855,10 @@ func TestGR59CaptureExportOpenPCAPAndHistory(t *testing.T) {
 			}
 			gr53CaptureWaitCond(t, w, "back to live from history", func() bool { return ctrl.archive == nil })
 
-			// Delete removes rows; deleting both empties the panel.
-			if err := tt.Click(m.HistoryButton); err != nil {
-				t.Fatalf("reopen history: %v", err)
-			}
-			gr53CaptureWaitCond(t, w, "history reopened", func() bool {
-				return ctrl.historyOpen && !ctrl.historyBusy && len(ctrl.historyEntries) == 2
+			// Delete removes rows from the always-visible sidebar; deleting both
+			// empties the list again.
+			gr53CaptureWaitCond(t, w, "history still listed", func() bool {
+				return !ctrl.historyBusy && len(ctrl.historyEntries) == 2
 			})
 			for want := 2; want >= 1; want-- {
 				if err := tt.Click(m.HistoryDelete); err != nil {

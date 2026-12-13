@@ -63,6 +63,23 @@ type appConfig struct {
 	// lives outside the project; this block only controls how much is captured
 	// and how long one project's file is kept.
 	History historyPrefs `json:"history,omitempty"`
+
+	// Capture holds the GR60 capture workspace preferences. They are separate
+	// from the request history block above so the two features never overwrite
+	// each other's choices.
+	Capture capturePrefs `json:"capture,omitempty"`
+}
+
+// capturePrefs are the GR60 capture workspace preferences. Both default to the
+// safe false value: no automatic capture-history writes, and flow details stay
+// docked in the capture page instead of opening a large window.
+type capturePrefs struct {
+	// AutoSaveHistory enables saving the final state of every live capture
+	// session to local history when it stops (or the window closes).
+	AutoSaveHistory *bool `json:"autoSaveHistory,omitempty"`
+	// InspectModal remembers whether flow details open in a large window
+	// instead of the docked lower panel.
+	InspectModal *bool `json:"inspectModal,omitempty"`
 }
 
 // historyPrefs are optional; an absent block keeps the safe defaults (redacted
@@ -269,6 +286,43 @@ func (s *configStore) setHistoryRetentionDays(days int) {
 		return
 	}
 	s.cfg.History.RetentionDays = days
+	_ = s.save()
+}
+
+// captureAutoSaveHistory reports whether stopping or closing a live capture
+// session should save it to local capture history. Absent or false keeps the
+// default of never writing capture data without an explicit action.
+func (s *configStore) captureAutoSaveHistory() bool {
+	return s != nil && s.cfg.Capture.AutoSaveHistory != nil && *s.cfg.Capture.AutoSaveHistory
+}
+
+func (s *configStore) setCaptureAutoSaveHistory(v bool) {
+	if s == nil {
+		return
+	}
+	if s.cfg.Capture.AutoSaveHistory != nil && *s.cfg.Capture.AutoSaveHistory == v {
+		return
+	}
+	b := v
+	s.cfg.Capture.AutoSaveHistory = &b
+	_ = s.save()
+}
+
+// captureInspectModal reports whether flow details open in a large window.
+// Absent or false keeps the original docked lower panel.
+func (s *configStore) captureInspectModal() bool {
+	return s != nil && s.cfg.Capture.InspectModal != nil && *s.cfg.Capture.InspectModal
+}
+
+func (s *configStore) setCaptureInspectModal(v bool) {
+	if s == nil {
+		return
+	}
+	if s.cfg.Capture.InspectModal != nil && *s.cfg.Capture.InspectModal == v {
+		return
+	}
+	b := v
+	s.cfg.Capture.InspectModal = &b
 	_ = s.save()
 }
 

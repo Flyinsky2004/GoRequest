@@ -87,7 +87,10 @@ func TestGR55WorkspaceSwitchAndShortcuts(t *testing.T) {
 			tt.SetSize(1440, 820)
 			tt.Frame()
 			filter, ok := tt.Find(m.FilterPlaceholder)
-			if !ok || filter.X < 350 || filter.W < 700 || ctrl.recordsScroll.MaxY < 200 {
+			// GR60 replaced the 356-DIP configuration column with a 304-DIP
+			// history sidebar, so the result pane (and its filter) starts a
+			// little further left but still fills the remaining viewport.
+			if !ok || filter.X < 300 || filter.W < 700 || ctrl.recordsScroll.MaxY < 200 {
 				t.Fatalf("records did not fill the remaining viewport: filter=%+v maxY=%g", filter, ctrl.recordsScroll.MaxY)
 			}
 			ctrl.recordsScroll.Y = 200
@@ -250,7 +253,11 @@ func TestGR55HelperOnlyInDarwinTUN(t *testing.T) {
 	if tt.HasText(m.HelperTitle) || hasExactLabel(tt, m.InstallHelper) {
 		t.Fatal("proxy should not offer Helper installation")
 	}
-	w.do(func() { a.GR53CaptureSetMode(capture.ModeTUN) })
+	// The Helper panel lives inside the capture settings sheet in GR60.
+	w.do(func() {
+		a.GR53CaptureSetMode(capture.ModeTUN)
+		a.capture.settingsOpen = true
+	})
 	if runtime.GOOS == "darwin" {
 		gr53CaptureWaitCond(t, w, "read-only inspection", func() bool {
 			return a.capture.helper.pending == nil && a.capture.helper.state != ""

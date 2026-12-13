@@ -231,6 +231,7 @@ func (a *App) View(c *ui.Context) {
 	a.expireUndo()
 	a.envEditorModal(c, t)
 	a.settingsModal(c, t)
+	a.gr60CaptureModals(c, t)
 	// The manager-level update dialog sits above the Settings sheet it can be
 	// opened from, but below the close/send guards so a critical confirmation
 	// is never hidden by an update prompt.

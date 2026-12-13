@@ -555,3 +555,9 @@
 - 修复 commit：无独立修复提交（工作区 `git checkout -- go.mod go.sum` 后手写 maxminddb require 与两条 go.sum，随本卡代码提交 `ff94e5a` 交付）。
 - Done right: 依赖白名单受限时手写必要 require/go.sum，并以 `go build -mod=readonly ./...` 验证最小 go.sum 足够；不要沿用 tidy 的全仓整理结果，暂存前复查依赖 diff 只含本卡条目。
 - Seen 1× (2026-12-14).
+
+**限定文件白名单的改动中，禁止对整个目录批量 gofmt，必须先按白名单逐个格式化。**
+- 2026-12-14 GR60-U 工作区收尾执行 `gofmt -w internal/desktop/*.go`，顺带删除了白名单外 `oauth_test.go` 的行尾空行并使其出现在 `git status`；尚未提交，已用 `git checkout --` 还原，无功能影响。
+- 修复 commit：无（工作区当场还原，未进入历史提交；本卡提交哈希见 result.txt）。
+- Done right: 只对 `git status` 中确认属于本卡白名单的 Go 文件执行 gofmt，或先用显式文件清单驱动；格式化后立即 `git status -sb` 复核没有多出文件，发现越界改动用 `git checkout -- <file>` 还原而不是将错就错提交。
+- Seen 1× (2026-12-14).

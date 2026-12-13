@@ -198,6 +198,44 @@ type gr53CaptureMessages struct {
 	InspectOpenNoProject      string
 	InspectOpenDraftStatus    string
 
+	// GR60 capture settings, auto-save, copy actions and IP geolocation.
+	SettingsLabel       string
+	SettingsTitle       string
+	AutoSaveLabel       string
+	AutoSaveHint        string
+	AutoSaveSuccessFmt  string
+	AutoSaveFailed      string
+	InspectDefaultLabel string
+	InspectDockLabel    string
+	InspectModalLabel   string
+	WindowsTrustNotice  string
+
+	GeoTitle           string
+	GeoVersionFmt      string
+	GeoMissing         string
+	GeoLoading         string
+	GeoReadyFmt        string
+	GeoLoadFailed      string
+	GeoDownload        string
+	GeoDownloading     string
+	GeoCancelDownload  string
+	GeoDownloadFailed  string
+	GeoDownloadSuccess string
+	GeoNoDirectory     string
+	GeoAttribution     string
+	GeoLicense         string
+	GeoLabel           string
+
+	InspectOpenLarge    string
+	InspectDockBelow    string
+	InspectCopyTarget   string
+	InspectCopyRecord   string
+	InspectCopyRequest  string
+	InspectCopyResponse string
+	InspectCopyValue    string
+	InspectCopyText     string
+	CopyFailed          string
+
 	// Fixed sentinel error localizations (never raw err.Error())
 	ErrMode              string
 	ErrListen            string
@@ -420,6 +458,43 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	InspectOpenNoProject:      "Open a project before creating a request draft.",
 	InspectOpenDraftStatus:    "Opened an unsaved request draft.",
 
+	SettingsLabel:       "Settings",
+	SettingsTitle:       "Capture Settings",
+	AutoSaveLabel:       "Auto-save capture records",
+	AutoSaveHint:        "Saves the final packets to local history when the session stops. Files stay on this machine and can contain sensitive traffic metadata.",
+	AutoSaveSuccessFmt:  "Saved %d packets to local history automatically.",
+	AutoSaveFailed:      "Automatic save failed. Use Save to History to retry.",
+	InspectDefaultLabel: "Flow details",
+	InspectDockLabel:    "Dock below",
+	InspectModalLabel:   "Large window",
+	WindowsTrustNotice:  "Windows TUN uses only the Wintun DLL that ships with and is verified by this same build (paired installer or portable package). Official Wintun components are required. GoRequest runs as a standard user; starting TUN may show a UAC prompt. Not every downloaded build is trusted: use only a complete signed installer or portable package from this project.",
+
+	GeoTitle:           "IP Geolocation",
+	GeoVersionFmt:      "DB-IP Lite %s",
+	GeoMissing:         "No local IP database. Click Download to fetch the pinned DB-IP Lite database; nothing is downloaded until you click.",
+	GeoLoading:         "Loading the local IP database…",
+	GeoReadyFmt:        "Ready. Lookups run in memory and never use DNS.",
+	GeoLoadFailed:      "The local IP database could not be loaded. Download a verified copy to retry.",
+	GeoDownload:        "Download IP Database",
+	GeoDownloading:     "Downloading the IP database…",
+	GeoCancelDownload:  "Cancel Download",
+	GeoDownloadFailed:  "IP database download failed. Check the network and retry.",
+	GeoDownloadSuccess: "IP database installed. Countries and continents update immediately.",
+	GeoNoDirectory:     "No writable user config directory is available, so the IP database cannot be stored. Locations stay unavailable.",
+	GeoAttribution:     "IP Geolocation by DB-IP",
+	GeoLicense:         "https://db-ip.com/ · CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
+	GeoLabel:           "Location",
+
+	InspectOpenLarge:    "Open in Large Window",
+	InspectDockBelow:    "Dock Below",
+	InspectCopyTarget:   "Copy Target",
+	InspectCopyRecord:   "Copy Record",
+	InspectCopyRequest:  "Copy Request",
+	InspectCopyResponse: "Copy Response",
+	InspectCopyValue:    "Copy",
+	InspectCopyText:     "Copy Text",
+	CopyFailed:          "Nothing was copied. Check clipboard access and try again.",
+
 	ErrMode:              "Invalid capture mode.",
 	ErrListen:            "Invalid local proxy port. Enter an integer from 1 to 65535 without leading zeros.",
 	ErrTarget:            "Invalid target IPv4. Enter a single global or private unicast IPv4 address (loopback, link-local, 0/8, and 240/4 are rejected).",
@@ -637,6 +712,43 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	InspectOpenDraftTitleFmt:  "HTTP %s",
 	InspectOpenNoProject:      "请先打开项目，再创建请求草稿。",
 	InspectOpenDraftStatus:    "已打开未保存的请求草稿。",
+
+	SettingsLabel:       "设置",
+	SettingsTitle:       "抓包设置",
+	AutoSaveLabel:       "自动保存抓包记录",
+	AutoSaveHint:        "会话停止时把最终数据包保存到本机历史；文件只留在本机，可能包含敏感流量元数据。",
+	AutoSaveSuccessFmt:  "已自动保存 %d 个包到本地历史。",
+	AutoSaveFailed:      "自动保存失败，可点击“保存到历史”重试。",
+	InspectDefaultLabel: "流详情位置",
+	InspectDockLabel:    "停靠下方",
+	InspectModalLabel:   "大窗口",
+	WindowsTrustNotice:  "Windows TUN 仅使用与本版本同批提供并校验的 Wintun DLL（配对安装包或便携包），且必须为官方 Wintun 组件。桌面端以普通权限运行，启动 TUN 可能弹出 UAC 提示。并非所有下载版本都受信，请只使用本项目提供的完整签名安装包或便携包。",
+
+	GeoTitle:           "IP 归属地",
+	GeoVersionFmt:      "DB-IP Lite %s",
+	GeoMissing:         "尚未安装本地 IP 库。点击“下载 IP 库”获取固定版本；点击前不会联网。",
+	GeoLoading:         "正在加载本地 IP 库…",
+	GeoReadyFmt:        "已就绪。查询全部在内存中完成，不会发起 DNS。",
+	GeoLoadFailed:      "本地 IP 库加载失败，请下载校验过的版本后重试。",
+	GeoDownload:        "下载 IP 库",
+	GeoDownloading:     "正在下载 IP 库…",
+	GeoCancelDownload:  "取消下载",
+	GeoDownloadFailed:  "IP 库下载失败，请检查网络后重试。",
+	GeoDownloadSuccess: "IP 库已安装，列表与详情中的归属地会立即更新。",
+	GeoNoDirectory:     "没有可写的用户配置目录，无法保存 IP 库，归属地信息将保持不可用。",
+	GeoAttribution:     "IP Geolocation by DB-IP",
+	GeoLicense:         "https://db-ip.com/ · CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
+	GeoLabel:           "归属地",
+
+	InspectOpenLarge:    "在大窗口查看",
+	InspectDockBelow:    "停靠下方",
+	InspectCopyTarget:   "复制目标",
+	InspectCopyRecord:   "复制整条记录",
+	InspectCopyRequest:  "复制请求",
+	InspectCopyResponse: "复制响应",
+	InspectCopyValue:    "复制",
+	InspectCopyText:     "复制文本",
+	CopyFailed:          "未复制任何内容，请检查剪贴板权限后重试。",
 
 	ErrMode:              "无效的抓包模式。",
 	ErrListen:            "无效的本机监听端口：请填写 1–65535 的十进制整数（不含前导零）。",

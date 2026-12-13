@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"gorequest/internal/capture"
+	"gorequest/internal/ipgeo"
 )
 
 const (
@@ -53,8 +54,8 @@ func gr53CaptureDefaultStart(ctx context.Context, cfg capture.Config) (gr53Captu
 // project mutation) and its fields are mutated exclusively on the owning
 // window's UI thread.
 type gr53CaptureController struct {
-	helper                                  captureHelper
-	configScroll, recordsScroll, pageScroll ui.ScrollState
+	helper                    captureHelper
+	recordsScroll, pageScroll ui.ScrollState
 
 	// Editable draft inputs (frozen while session != nil).
 	modeIndex      int    // 0 = ModeProxy, 1 = ModeTUN
@@ -109,13 +110,23 @@ type gr53CaptureController struct {
 	livePacketCount   int
 	exporting         bool
 	opening           bool
-	historyOpen       bool
 	historyEntries    []capture.HistoryEntry
 	historyErr        string
 	historyRenameID   string
 	historyRenameText string
 	historyBusy       bool
+	historyNarrowOpen bool
 	historyScroll     ui.ScrollState
+	historyGeneration uint64
+
+	// GR60 window-level state: the settings sheet, the flow-detail window, a
+	// session state frozen at stop so its packets stay inspectable, and the
+	// async auto-save marker. All mutated on the owning window's UI thread.
+	settingsOpen     bool
+	inspectModalOpen bool
+	autoSaving       bool
+	final            *gr60FinalCapture
+	geo              gr60GeoState
 
 	// Test-only hooks; always nil / zero in production.
 	startFn          func(context.Context, capture.Config) (gr53CaptureSession, error)
@@ -126,6 +137,9 @@ type gr53CaptureController struct {
 	historyStoreFn   func() (capture.HistoryStore, error)
 	exportPCAPFn     func(string, []capture.PacketRecord) (int, error)
 	openPCAPFn       func(string) (*capture.CaptureArchive, error)
+	geoDirFn         func() string
+	geoLoadFn        func(string) (*ipgeo.Database, error)
+	geoDownloadFn    func(context.Context, string) (*ipgeo.Database, error)
 }
 
 func newGR53CaptureController() *gr53CaptureController {
@@ -143,6 +157,14 @@ func (a *App) gr53Capture(create bool) *gr53CaptureController {
 			return nil
 		}
 		a.capture = newGR53CaptureController()
+		// Keep local capture history beside the app config (the same
+		// GoRequest/capture-history directory in production). A manager whose
+		// config lives in a temp directory therefore never touches the real
+		// user profile, and tests that install their own store still override
+		// this hook.
+		a.capture.historyStoreFn = func() (capture.HistoryStore, error) {
+			return capture.OpenHistoryStore(a.gr60CaptureDataDir("capture-history"))
+		}
 	}
 	a.capture.ensureWindowHook(a)
 	return a.capture
@@ -478,6 +500,10 @@ func (a *App) GR53CaptureStart() {
 
 	c.generation++
 	gen := c.generation
+	// A new live session releases the frozen packets of the previous one, as
+	// the in-memory caps intend; the previous session's auto-save, if any, has
+	// its own copy and is not affected.
+	c.final = nil
 	c.session = sess
 	c.sessionCancel = cancel
 	c.stopPolling = make(chan struct{})
@@ -488,6 +514,7 @@ func (a *App) GR53CaptureStart() {
 	c.stopTimedOut = false
 	c.cleanupFailed = false
 	c.startErr = nil
+	c.autoSaving = false
 	c.frozenCfg = sess.Config()
 	c.hasFrozenCfg = true
 
@@ -570,10 +597,17 @@ func (a *App) GR53CaptureClear() {
 	}
 	c.snapshot.Records = nil
 	c.livePacketCount = 0
+	// Clear drops the frozen copy too, so cleared records cannot reappear and
+	// an auto-save that has not reached the store yet is abandoned.
+	if c.final != nil {
+		c.final.canceled.Store(true)
+		c.final = nil
+	}
 	c.hasSelFlow = false
 	c.hasSelPacket = false
 	c.selPacketSeq = 0
 	c.packetQuery = ""
+	c.inspectModalOpen = false
 }
 
 // GR53CaptureCopyDiagnostics copies the most recent redacted diagnostics
@@ -771,12 +805,22 @@ func (a *App) gr53CaptureOnWindowClosed() {
 	}
 	c.destroyed = true
 	c.helper.leave()
+	c.gr60CancelGeo()
 	c.generation++
 	c.closeStopPolling()
 	c.closeAbortWatch()
 	if c.sessionCancel != nil {
 		c.sessionCancel()
 		c.sessionCancel = nil
+	}
+	// Closing the window ends the live session. Freeze what is still needed
+	// only when auto-save is enabled: the window is going away, so no
+	// inspection can use the copy afterwards. A session that already stopped
+	// was finalized by its Done path.
+	if c.final == nil && c.session != nil &&
+		a.mgr != nil && a.mgr.cfg != nil && a.mgr.cfg.captureAutoSaveHistory() {
+		final := c.finalizeSession(c.session.Snapshot())
+		a.gr60AfterSessionFinished(c, final)
 	}
 	if sess := c.session; sess != nil {
 		c.session = nil
@@ -824,6 +868,10 @@ func (c *gr53CaptureController) applySnapshotOnUI(owner *App, snap capture.Snaps
 		c.sessionCancel()
 		c.sessionCancel = nil
 	}
+	// Freeze the final packets and records before the session handle is
+	// released: inspection, export, manual save and auto-save then all read
+	// the same stopped snapshot.
+	final := c.finalizeSession(snap)
 	c.session = nil
 	c.livePacketCount = 0
 	c.stopping = false
@@ -839,6 +887,9 @@ func (c *gr53CaptureController) applySnapshotOnUI(owner *App, snap capture.Snaps
 		if owner != nil && !owner.captureSelected() {
 			owner.status = owner.gr53CaptureMsg().CleanupFailedNotice
 		}
+	}
+	if owner != nil {
+		owner.gr60AfterSessionFinished(c, final)
 	}
 }
 
@@ -1155,7 +1206,13 @@ func (c *gr53CaptureController) packetCount() int {
 	if c.archive != nil {
 		return len(c.archive.Packets)
 	}
-	return max(0, c.livePacketCount)
+	if c.session != nil {
+		return max(0, c.livePacketCount)
+	}
+	if c.final != nil {
+		return len(c.final.packets)
+	}
+	return 0
 }
 
 // packetsForActions returns an owned copy of the packets the PCAP/history
@@ -1171,10 +1228,13 @@ func (c *gr53CaptureController) packetsForActions() []capture.PacketRecord {
 		}
 		return append([]capture.PacketRecord(nil), c.archive.Packets...)
 	}
-	if c.session == nil {
-		return nil
+	if c.session != nil {
+		return c.session.AllPackets(capture.PacketFilter{})
 	}
-	return c.session.AllPackets(capture.PacketFilter{})
+	if c.final != nil {
+		return append([]capture.PacketRecord(nil), c.final.packets...)
+	}
+	return nil
 }
 
 // recordsForHistory returns the flow records that accompany packetsForActions.
@@ -1185,6 +1245,9 @@ func (c *gr53CaptureController) recordsForHistory() []capture.Record {
 	if c.archive != nil {
 		return append([]capture.Record(nil), c.archive.Records...)
 	}
+	if c.session == nil && c.final != nil {
+		return append([]capture.Record(nil), c.final.records...)
+	}
 	out := make([]capture.Record, 0, len(c.snapshot.ActiveFlows)+len(c.snapshot.Records))
 	out = append(out, c.snapshot.ActiveFlows...)
 	out = append(out, c.snapshot.Records...)
@@ -1192,6 +1255,16 @@ func (c *gr53CaptureController) recordsForHistory() []capture.Record {
 }
 
 func (c *gr53CaptureController) historyModeAndScope() (capture.Mode, string) {
+	// The frozen configuration of the session that produced the packets wins
+	// after stop; the draft inputs may already show a different mode.
+	if c != nil && c.session == nil && c.final != nil && c.final.hasCfg {
+		mode := c.final.cfg.Mode
+		scope := string(capture.ScopeSingleIPv4)
+		if mode == capture.ModeTUN {
+			scope = string(c.final.cfg.EffectiveScope())
+		}
+		return mode, scope
+	}
 	mode := c.selectedMode()
 	scope := string(capture.ScopeSingleIPv4)
 	if mode == capture.ModeTUN {
@@ -1220,6 +1293,17 @@ func (c *gr53CaptureController) flowPackets() []capture.PacketRecord {
 		return nil
 	}
 	if c.session == nil {
+		if c.final == nil {
+			return nil
+		}
+		if c.selFlow.ID != 0 {
+			if got := gr59FilterPackets(c.final.packets, capture.PacketFilter{FlowID: c.selFlow.ID}); len(got) > 0 {
+				return got
+			}
+		}
+		if c.selFlow.Target != "" {
+			return gr59FilterPackets(c.final.packets, capture.PacketFilter{Endpoint: c.selFlow.Target})
+		}
 		return nil
 	}
 	if c.selFlow.ID != 0 {
@@ -1247,6 +1331,12 @@ func (c *gr53CaptureController) flowExchange() *capture.HTTPExchange {
 		return nil
 	}
 	if c.session == nil {
+		if c.final == nil {
+			return nil
+		}
+		if ex := c.final.exchanges[c.selFlow.ID]; ex != nil {
+			return ex.Clone()
+		}
 		return nil
 	}
 	return c.session.HTTPExchange(c.selFlow.ID)
@@ -1296,14 +1386,20 @@ func gr59LocalFilterPackets(packets []capture.PacketRecord, f capture.PacketFilt
 }
 
 // GR59CaptureSelectFlow selects one flow record for the inspection panel. A
-// second click on the selected row closes the panel.
+// second click on a visible selected row closes the panel; clicking a still
+// selected row while the detail is hidden reopens it in the preferred place.
 func (a *App) GR59CaptureSelectFlow(rec capture.Record) {
 	c := a.gr53Capture(false)
 	if c == nil || c.destroyed {
 		return
 	}
+	modal := a.gr60InspectModalPref()
 	if c.hasSelFlow && gr59SameFlow(c.selFlow, rec) {
-		a.GR59CaptureCloseInspect()
+		if a.gr60InspectShown(c) {
+			a.GR59CaptureCloseInspect()
+		} else {
+			c.inspectModalOpen = modal
+		}
 		return
 	}
 	c.selFlow = rec
@@ -1313,9 +1409,11 @@ func (a *App) GR59CaptureSelectFlow(rec capture.Record) {
 	c.hasSelPacket = false
 	c.packetTab = 0
 	c.hexMode = 0
+	c.inspectModalOpen = modal
 }
 
-// GR59CaptureCloseInspect hides the flow detail panel.
+// GR59CaptureCloseInspect hides the flow detail panel and closes the large
+// detail window without changing the saved layout preference.
 func (a *App) GR59CaptureCloseInspect() {
 	c := a.gr53Capture(false)
 	if c == nil {
@@ -1325,6 +1423,37 @@ func (a *App) GR59CaptureCloseInspect() {
 	c.hasSelPacket = false
 	c.selPacketSeq = 0
 	c.packetQuery = ""
+	c.inspectModalOpen = false
+}
+
+// gr60InspectModalPref reports the saved detail layout preference.
+func (a *App) gr60InspectModalPref() bool {
+	return a != nil && a.mgr != nil && a.mgr.cfg != nil && a.mgr.cfg.captureInspectModal()
+}
+
+// gr60InspectShown reports whether the selected flow's details are currently
+// on screen (docked or in the large window).
+func (a *App) gr60InspectShown(c *gr53CaptureController) bool {
+	if c == nil || !c.hasSelFlow {
+		return false
+	}
+	if a.gr60InspectModalPref() {
+		return c.inspectModalOpen
+	}
+	return true
+}
+
+// GR60CaptureSetInspectModal switches the detail layout and remembers it. The
+// selection, packet, filter and tab state are preserved across the switch.
+func (a *App) GR60CaptureSetInspectModal(modal bool) {
+	c := a.gr53Capture(false)
+	if c == nil || c.destroyed {
+		return
+	}
+	if a.mgr != nil && a.mgr.cfg != nil {
+		a.mgr.cfg.setCaptureInspectModal(modal)
+	}
+	c.inspectModalOpen = modal && c.hasSelFlow
 }
 
 // GR59CaptureSelectPacket selects one packet of the inspected flow.
@@ -1473,7 +1602,9 @@ func (a *App) GR59CaptureExportPCAP() {
 			title := fmt.Sprintf(m.ExportPCAPSuccessFmt, n)
 			owner.status = title
 			owner.gr59FeedbackOnUI(title, "", "success")
-			if c.historyOpen {
+			// The history sidebar is always present while the capture page is
+			// open; refresh it so the imported archive appears at once.
+			if owner.captureSelected() {
 				owner.gr59CaptureReloadHistory()
 			}
 		})
@@ -1552,12 +1683,12 @@ func (a *App) GR59CaptureOpenPCAP() {
 				arc.SourcePath = path
 			}
 			c.archive = arc
-			c.historyOpen = false
 			c.historyErr = ""
 			c.hasSelFlow = false
 			c.hasSelPacket = false
 			c.selPacketSeq = 0
 			c.packetQuery = ""
+			c.inspectModalOpen = false
 			title := fmt.Sprintf(m.OpenPCAPSuccessFmt, arc.Name)
 			owner.status = title
 			owner.gr59FeedbackOnUI(title, "", "success")
@@ -1617,28 +1748,29 @@ func (a *App) GR59CaptureSaveHistory() {
 			title := fmt.Sprintf(m.SaveHistorySuccessFmt, entry.PacketCount)
 			owner.status = title
 			owner.gr59FeedbackOnUI(title, "", "success")
-			if c.historyOpen {
+			if owner.captureSelected() {
 				owner.gr59CaptureReloadHistory()
 			}
 		})
 	}()
 }
 
-// GR59CaptureToggleHistory shows or hides the local capture history panel.
+// GR59CaptureToggleHistory expands or collapses the narrow history section. The
+// wide layout keeps the history sidebar open all the time.
 func (a *App) GR59CaptureToggleHistory() {
 	ctrl := a.gr53Capture(false)
 	if ctrl == nil || ctrl.destroyed {
 		return
 	}
-	ctrl.historyOpen = !ctrl.historyOpen
-	if ctrl.historyOpen {
+	ctrl.historyNarrowOpen = !ctrl.historyNarrowOpen
+	if ctrl.historyNarrowOpen {
 		a.gr59CaptureReloadHistory()
 	}
 }
 
 // gr59CaptureReloadHistory lists the local history store off the UI thread.
 func (a *App) gr59CaptureReloadHistory() {
-	if a == nil {
+	if a == nil || a.win == nil || a.win.IsDestroyed() {
 		return
 	}
 	ctrl := a.gr53Capture(false)
@@ -1648,6 +1780,8 @@ func (a *App) gr59CaptureReloadHistory() {
 	storeFn := ctrl.historyStoreFn
 	ownerKey, win := weak.Make(a), a.win
 	m := a.gr53CaptureMsg()
+	ctrl.historyGeneration++
+	gen := ctrl.historyGeneration
 	ctrl.historyBusy = true
 	go func() {
 		store, err := gr59OpenHistoryStore(storeFn)
@@ -1666,7 +1800,9 @@ func (a *App) gr59CaptureReloadHistory() {
 				return
 			}
 			c := owner.gr53Capture(false)
-			if c == nil {
+			if c == nil || c.historyGeneration != gen {
+				// A newer reload already owns the list; never overwrite it
+				// with a stale snapshot read before it.
 				return
 			}
 			c.historyBusy = false
@@ -1727,12 +1863,12 @@ func (a *App) GR59CaptureOpenHistoryEntry(id string) {
 				arc.Name = entry.Name
 			}
 			c.archive = arc
-			c.historyOpen = false
 			c.historyErr = ""
 			c.hasSelFlow = false
 			c.hasSelPacket = false
 			c.selPacketSeq = 0
 			c.packetQuery = ""
+			c.inspectModalOpen = false
 		})
 	}()
 }
