@@ -46,7 +46,8 @@ func looksLikeCURLInput(raw string) bool {
 			strings.HasPrefix(lower, "curl ") ||
 			strings.HasPrefix(lower, "curl\t") ||
 			strings.HasPrefix(lower, "curl\\") ||
-			strings.HasPrefix(lower, "curl.exe ")
+			strings.HasPrefix(lower, "curl.exe ") ||
+			strings.HasPrefix(lower, "curl.exe\t")
 	}
 	return false
 }
@@ -858,6 +859,12 @@ func posixQuote(s string) string {
 
 func tokenizeCURL(raw string) (tokens []string, losses []LossItem, blocked bool, err error) {
 	src := strings.ReplaceAll(raw, "\r\n", "\n")
+	// Windows Chrome "Copy as cURL (cmd)" output carries cmd.exe escaping on
+	// top of CommandLineToArgvW quoting. Only unambiguous cmd markers switch
+	// decoders; the POSIX path below stays the default and is unchanged.
+	if looksLikeWindowsCmdCURL(src) {
+		return tokenizeCURLCmd(src)
+	}
 
 	var cur strings.Builder
 	inToken := false
