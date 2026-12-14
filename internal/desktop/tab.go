@@ -123,6 +123,12 @@ type Tab struct {
 	// (for example after a forced reset) cannot overwrite the tab or status.
 	sendSeq int
 
+	// gr62r holds this tab's GR62-R response-provenance state: the newest send
+	// attempt, the attempt that produced the visible response, pre-send issues
+	// and the transient expanded-response toggle. UI-thread only; it is freed
+	// with the tab and is never persisted or shared between tabs.
+	gr62r *gr62rState
+
 	// ws holds this tab's independent WebSocket session state. It is non-nil
 	// only for protocol: websocket request tabs, so HTTP and WebSocket tabs can
 	// coexist with separate drafts, sessions, mailboxes and generations.

@@ -373,7 +373,11 @@ func (a *App) send(tab *Tab) {
 	req, plan, red, err := a.buildTrackedTabPlan(ctx, tab)
 	if err != nil {
 		cancel()
-		a.status = translate(a.msg().RequestFailedPrefix, red.RedactError(err).Error())
+		// GR62-R: a plan-build failure never connected. Record it against the
+		// current edit state so the pane says "not sent" near the fixable
+		// field, instead of leaving an older response or Retry as this result.
+		gr62rMarkPreSendFailure(tab, red, err)
+		a.status = a.gr62rMsg().StatusNotSent
 		return
 	}
 	a.attachNetworkToPlan(tab, req, plan, red)
@@ -400,6 +404,9 @@ func (a *App) send(tab *Tab) {
 	tab.Sending = true
 	tab.RespErr = ""
 	started := time.Now()
+	// GR62-R: record the attempt (method, redacted path, time and the digest
+	// of the edit inputs that produced it) where the send state is established.
+	gr62rMarkAttempt(tab, req, plan, red)
 	a.status = translate(a.msg().Sending, req.HTTP.Method, red.SanitizePlan(plan).URL)
 
 	go func() {
@@ -432,6 +439,8 @@ func (a *App) send(tab *Tab) {
 			if err != nil {
 				tab.Resp = nil
 				tab.RespErr = red.RedactError(err).Error()
+				// GR62-R: the displayed error belongs to this attempt.
+				gr62rMarkShown(tab)
 				// Freeze the end-event elapsed time once: the status bar and the
 				// stored record must describe the same send.
 				elapsed := time.Since(started)
@@ -446,6 +455,8 @@ func (a *App) send(tab *Tab) {
 			} else {
 				tab.Resp = res
 				tab.RespErr = ""
+				// GR62-R: the visible response now belongs to this attempt.
+				gr62rMarkShown(tab)
 				tab.respVersion++
 				tab.respEditor = nil
 				a.recordHistory(tab, plan, red, res)
@@ -505,6 +516,8 @@ func (a *App) finishStreamSend(
 
 	tab.Resp = res
 	tab.RespErr = ""
+	// GR62-R: a finished stream publishes its provenance with its content.
+	gr62rMarkShown(tab)
 	tab.respVersion++
 	tab.respEditor = nil
 	tab.sse = nil

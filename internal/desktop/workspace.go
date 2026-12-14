@@ -276,8 +276,25 @@ func (a *App) requestView(c *ui.Context, t *ui.Theme, tab *Tab) {
 	// level (App.registerShortcuts) and dispatches the active HTTP request from
 	// any focused region; registering it here too would send twice.
 	c.OnShortcut(ui.Cmd, ui.KeyS, func() { a.saveActiveWithFeedback() })
+	// GR62-R: one provenance frame per pass; the URL hint and the response pane
+	// share it instead of each re-hashing the edit inputs (and body).
+	frame := gr62rFrameFor(tab)
 	ui.Column(c).Grow(1).FillHeight().Padding(12, 16).Gap(10).Children(func() {
 		a.urlGroup(c, t, tab)
+		// GR62-R: a URL parse failure is fixable here, so its localized hint
+		// sits directly under the address row instead of only in the status.
+		a.gr62rRenderURLHint(c, t, tab, frame)
+
+		// GR62-R: the transient expanded-response layout collapses the editor
+		// section but keeps the URL row (with Send/Cancel) above the response.
+		// It never writes ps.buildPct/layoutPct or the saved config, so the
+		// manual split ratio and the double-click reset survive the round trip.
+		if gr62rResponseExpanded(tab) {
+			ui.Column(c).Grow(1).FillWidth().Children(func() {
+				a.gr62rResponseView(c, t, tab, frame)
+			})
+			return
+		}
 
 		// Build underline tabs (§3): Params / Auth / Headers / Body / Scripts /
 		// Tests / Settings, with counts on Params and Headers.
@@ -321,7 +338,7 @@ func (a *App) requestView(c *ui.Context, t *ui.Theme, tab *Tab) {
 			}).Grow(1)
 		}, func() {
 			ui.Column(c).Grow(1).FillHeight().Bind(&ps.respRef).Children(func() {
-				a.responseView(c, t, tab)
+				a.gr62rResponseView(c, t, tab, frame)
 			})
 		}).Grow(1).FillWidth().Bind(&ps.splitRef)
 

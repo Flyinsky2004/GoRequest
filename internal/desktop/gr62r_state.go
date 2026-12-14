@@ -586,11 +586,9 @@ func gr62rURLTokenChar(c byte) bool {
 	if c <= ' ' || c == 0x7f {
 		return false
 	}
-	switch c {
-	case '"', '\'', '<', '>', '(', ')', '[', ']', '{', '}', ',', ';':
-		return false
-	}
-	return true
+	// Sub-delimiters can occur in userinfo or query values. Ending a
+	// token at a comma or bracket could expose the rest of a credential.
+	return c != '"' && c != '<' && c != '>'
 }
 
 // gr62rURLOrigin keeps only scheme://host; userinfo, path, query and fragment

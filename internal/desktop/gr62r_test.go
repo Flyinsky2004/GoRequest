@@ -285,6 +285,21 @@ func TestGR62RNonURLDetailScrubsEmbeddedAddress(t *testing.T) {
 	}
 }
 
+func TestGR62RDetailScrubsWholeURLToken(t *testing.T) {
+	for _, raw := range []string{
+		"https://user:one,two@example.test/path?key=private",
+		"https://[::1]:8443/callback?token=one;two",
+		"https://example.test/reset?key=(private)",
+	} {
+		detail := gr62rSafeDetail(fmt.Errorf("request failed: %s", raw), core.NewRedactor())
+		for _, part := range []string{"user:", "one", "two", "private", "/callback", "token="} {
+			if strings.Contains(detail, part) {
+				t.Fatalf("URL fragment %q survived sanitization", part)
+			}
+		}
+	}
+}
+
 // TestGR62RPortTokenIsBounded feeds a message with a hostile, oversized port
 // token and checks the retained token and the rendered hint stay bounded.
 func TestGR62RPortTokenIsBounded(t *testing.T) {
