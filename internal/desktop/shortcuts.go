@@ -26,9 +26,16 @@ func (a *App) registerShortcuts(c *ui.Context) {
 		a.filterFocus = true
 	})
 	on := a.shortcutOn
-	// New request tab.
+	// Send the active HTTP request once, wherever the focus is inside the
+	// workspace (sidebar, URL bar or parameters). The request area no longer
+	// registers its own ⌘↩, so one keystroke cannot send twice; dialogs and
+	// confirmations are gated inside the dispatcher, and WebSocket/GraphQL tabs
+	// keep their own send entries.
+	c.OnShortcut(ui.Cmd, ui.KeyEnter, func() { a.gr62nSendActive() })
+	// New request tab: a quick in-memory draft focused in the URL bar. The
+	// explicit "name first" entry remains in the + menu.
 	if on(shortcutNewRequest) {
-		c.OnShortcut(ui.Cmd, ui.KeyT, func() { a.openNewRequest() })
+		c.OnShortcut(ui.Cmd, ui.KeyT, func() { _ = a.gr62nQuickDraft() })
 	}
 	// Close current tab (dirty tabs still go through the save/discard flow).
 	if on(shortcutCloseTab) {

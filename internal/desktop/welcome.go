@@ -71,6 +71,7 @@ func (w *welcomeState) view(c *ui.Context) {
 	applyAppearance(c, mgr.cfg)
 	t := c.Theme()
 	m := w.msg()
+	gm := w.gr62nMsg()
 
 	ui.Column(c).Fill().Children(func() {
 		// Brand block. The logo goes to the left of the existing wordmark and
@@ -89,9 +90,18 @@ func (w *welcomeState) view(c *ui.Context) {
 			})
 		})
 
-		// Actions.
+		// Primary first-request action on its own line: it stays prominent and
+		// leaves the existing action row intact at the 560-DIP minimum width.
+		ui.Row(c).Padding(0, 24, 0, 24).Gap(10).AlignItems(ui.Center).Children(func() {
+			if uikit.ActionCursor(uikit.PrimaryButton(c, gm.SendRequest)).Tooltip(gm.SendRequestTip).Clicked() {
+				w.startQuickDraft()
+			}
+		})
+
+		// Actions. Opening an existing project, creating one, the personal
+		// workspace and Settings are unchanged.
 		ui.Row(c).Padding(0, 24, 8, 24).Gap(10).AlignItems(ui.Center).Children(func() {
-			if uikit.ActionCursor(uikit.PrimaryButton(c, m.OpenProject)).Tooltip(m.ChooseFolderTip).Clicked() {
+			if uikit.ActionCursor(ui.Button(c, m.OpenProject)).Tooltip(m.ChooseFolderTip).Clicked() {
 				mgr.pickProject(w.win)
 			}
 			if uikit.ActionCursor(ui.Button(c, m.NewProject)).Tooltip(m.NewProjectTip).Clicked() {
@@ -191,6 +201,23 @@ func (w *welcomeState) openRecent(path string) {
 		w.status = translate(w.msg().OpenFailed, err.Error())
 		w.sel = ""
 	}
+}
+
+// startQuickDraft is the welcome window's one-click first request: it brings
+// up the personal workspace (opening it when needed) and starts a focused HTTP
+// draft there. Nothing is written and nothing is sent until the user acts.
+func (w *welcomeState) startQuickDraft() {
+	app, err := w.mgr.ensureGlobalWorkspaceApp()
+	if err != nil {
+		w.status = translate(w.msg().OpenFailed, err.Error())
+		return
+	}
+	if err := app.gr62nQuickDraft(); err != nil {
+		w.status = err.Error()
+		return
+	}
+	w.mgr.activate(app)
+	w.mgr.hideWelcome()
 }
 
 func (w *welcomeState) settingsModal(c *ui.Context, t *ui.Theme) {

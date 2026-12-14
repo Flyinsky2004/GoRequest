@@ -313,6 +313,12 @@ func (c *fileSyncController) openBufferForTab(tab *Tab) (core.OpenBuffer, bool) 
 	if c == nil || c.ps == nil || tab == nil {
 		return core.OpenBuffer{}, false
 	}
+	if gr62nIsQuickDraft(tab) {
+		// A quick draft has no disk entity yet. Keeping it out of the sync
+		// engine stops a scan from treating its absent candidate file as an
+		// externally deleted request and closing the tab.
+		return core.OpenBuffer{}, false
+	}
 	bufID := c.bufferIDForTab(tab)
 	switch tab.Kind {
 	case "request":
@@ -507,6 +513,9 @@ func (a *App) SyncNow() (*core.SyncReport, error) {
 	ps := a.ps
 	tabByBuf := make(map[string]*Tab, len(ps.tabs))
 	for _, t := range ps.tabs {
+		if gr62nIsQuickDraft(t) {
+			continue // In-memory only: never part of a filesystem scan.
+		}
 		tabByBuf[ctrl.bufferIDForTab(t)] = t
 	}
 
@@ -656,6 +665,11 @@ func (a *App) saveTabSynced(tab *Tab) error {
 	if a == nil || a.ps == nil || tab == nil {
 		return fmt.Errorf("no tab to save")
 	}
+	// A quick draft has no name and no file yet: its first save must go through
+	// the explicit name/location prompt (gr62nSaveDraft), never a silent write.
+	if gr62nIsQuickDraft(tab) {
+		return fmt.Errorf("%s", a.gr62nMsg().DraftNeedsName)
+	}
 	if tab.flushDocEdit != nil {
 		tab.flushDocEdit()
 	}
@@ -743,6 +757,12 @@ func (a *App) saveActiveSynced() {
 	if tab == nil {
 		return
 	}
+	if gr62nIsQuickDraft(tab) {
+		// The first save of a quick draft asks for a name and location instead
+		// of writing to its in-memory candidate path.
+		a.gr62nBeginDraftSave(a.ps, tab, gr62nSaveStandalone)
+		return
+	}
 	rel := tabRelPath(tab)
 	if err := a.saveTabSynced(tab); err != nil {
 		m := a.msg()
@@ -773,7 +793,9 @@ func (a *App) AutoSaveTick() (saved int, skipped int) {
 		return 0, 0
 	}
 	for _, tab := range a.ps.tabs {
-		if tab == nil || !tab.Dirty {
+		if tab == nil || !tab.Dirty || gr62nIsQuickDraft(tab) {
+			// A quick draft has no persisted baseline and must never be written
+			// by the auto-save timer; its first save is explicit.
 			continue
 		}
 		bufID := ctrl.bufferIDForTab(tab)

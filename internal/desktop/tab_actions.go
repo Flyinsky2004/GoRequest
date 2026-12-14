@@ -149,6 +149,12 @@ func (a *App) resolveCloseDirty(save bool) {
 		return
 	}
 	t := f.dirty
+	if gr62nIsQuickDraft(t) {
+		// Saving a quick draft means naming it and choosing a location first.
+		// The close flow stays paused on this tab until the prompt resolves.
+		a.gr62nBeginDraftSave(f.project, t, gr62nSaveThenCloseTab)
+		return
+	}
 	if save {
 		if err := a.saveTabSynced(t); err != nil {
 			f.err = translate(a.msg().SaveFailedPrefix, err.Error())

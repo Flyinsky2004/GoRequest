@@ -777,3 +777,9 @@
 - 修复 commit：GR62-H 第二轮本地提交（哈希见 result.txt）：新增 `gr62hCanceledPhaseCtx`，相位为 canceled 且两者皆空时补 `context.Canceled`，补丁改为传入该值，记录不伪造错误文本。接线时移除该辅助函数，直接按已确定的取消相位传 context.Canceled，保留原执行错误。
 - Done right: 对“相位即事实”的结束路径单独给出分类来源，状态行与历史共用同一判定；覆盖记录入口与 finishStreamSend 的空错误、连接错误、超时竞态，错误分类必须使断言失败。
 - Seen 1× (2026-12-15).
+
+**未落盘的内存草稿必须排除在文件同步扫描之外，否则扫描会把缺失的候选路径当作外部删除并关闭草稿。**
+- GR62-N 工作区（无引入 commit）：`gr62nQuickDraft` 初稿只拦截了保存与自动保存，但 `fileSyncController.collectOpenBuffers` 会把所有 request 标签页交给 `ScanAndSync`；草稿的候选 RelPath 既不在磁盘也不在项目索引，一次外部文件触发的扫描可能产生 `BufferActionCloseDeleted` 并在 `SyncNow` 里 `removeTab`，丢掉用户刚输入的草稿内容。提交前静态复核 `openBufferForTab`→`SyncNow` 路径时发现，未进入任何提交。
+- 修复 commit：无独立修复提交，随本卡首次提交在 `openBufferForTab` 对 quick draft 返回 false（哈希见 result.txt）。
+- Done right: 内存草稿不进入 sync engine 的 open buffer 集合，也不参与自动保存；保存、关闭、全部保存、手动保存四条路径都在写入前拦截并走命名弹窗；用 `AutoSaveTick` 与 `saveAllDirty` 回归断言候选路径始终不存在、草稿身份不变。
+- Seen 1× (2026-12-15).
