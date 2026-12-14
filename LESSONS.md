@@ -726,7 +726,7 @@
 
 **取消请求的耗时要从发送现场一直核对到历史详情。**
 - 2026-12-15 桌面实测取消慢请求后，状态栏显示 3.84s，历史行和详情均为 0ms。引入 `recordHistoryFailure` 的 `9fcf000` 未传入耗时。当前 `internal/desktop/app.go` 在状态栏计算耗时，`history.go` 的失败路径只补充错误，未设置 Duration。
-- 修复 commit：未修复，见 `docs/design/desktop-ux-review-2026-12-15.md` UX04。
+- 修复 commit：GR62-H 本轮本地提交（哈希见 result.txt），普通失败与流式取消/失败在结束处冻结同一耗时，历史记录增加兼容的 `durationTimed` 标志，缺值显示破折号；构建级通过，测试未运行。
 - Done right: 同一结束事件记录一次耗时，提供给状态栏和历史。用受控慢请求覆盖取消和超时，核对状态栏、历史行、详情及重新加载后的记录，区分未采集和真实的零值。
 - Seen 1× (2026-12-15).
 
@@ -758,4 +758,10 @@
 - `cf66910`（GR62-Q 首轮）静态验收退回：`gr62qCount` 每帧重新解析 URL；`gr62qRebuildProjection` 对每个新行两次遍历全部旧行，长 URL 每次地址编辑 O(n²)；重复项前方插入新行时，同下标匹配把后续重复行的 ID 抢给前移行；删除首个重复项时，通用重匹配又把已删行的 ID 分配给幸存项。
 - 修复 commit：本轮返修提交（哈希见 result.txt）。计数命中 `gr62qProjection` 缓存；重建先按同位置同 raw 且为该 raw 旧行队首锁定，再按 raw 队列线性分配余项；删除直接在原投影上按 URL 顺序重排幸存行，已删行不参与匹配。
 - Done right: 用指针复用断言证明缓存命中、用前插/删除重复项的 ID 断言覆盖抢占，并以 300 项列表验证重建后 ID 保持；复杂度按“旧行各入队一次、新行常数次匹配”复核，不再写内层全量扫描。
+- Seen 1× (2026-12-15).
+
+**MyGo 覆盖层在内容构建后记录来源焦点，对话框内的 AutoFocus 会让关闭后无法回到来源控件。**
+- GR62-H 实现历史详情初始焦点时，初稿在关闭按钮上用 `AutoFocus()`；阅读 MyGo v0.7.4 源码确认 `widgets.go` 的 `coreOverlay` 先执行 `fn()` 构建内容、再对覆盖层调用 `scope.go` 的 `openOverlay`，后者把当时的 `rt.focused` 记为 opener。AutoFocus 已把焦点改到对话框内按钮，关闭后 `restoreFocus` 找不到原行，静默丢失焦点。提交前改为把关闭按钮放到操作树首位，依赖对话框 `arrangeFocus` 的默认聚焦；构建级验证通过，未进入历史提交。
+- 修复 commit：GR62-H 本轮本地提交（哈希见 result.txt）。
+- Done right: 需要关闭后回到来源控件时，不要在打开帧用 AutoFocus 改变焦点；先核对 MyGo 的 `openOverlay`/`arrangeFocus`/`restoreFocus` 调用顺序，再决定是调整控件树顺序让默认聚焦落在安全控件，还是用 `ui.Handle` 记录来源并在关闭后显式恢复。
 - Seen 1× (2026-12-15).

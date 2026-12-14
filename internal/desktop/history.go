@@ -187,6 +187,9 @@ func (a *App) recordHistory(tab *Tab, plan *core.Plan, red *core.Redactor, res *
 	in.Status = res.Status
 	in.Proto = res.Proto
 	in.Duration = res.Duration
+	// A response carries the transport's own measurement. Mark it so a
+	// sub-millisecond send that truncates to 0ms is not shown as unmeasured.
+	in.DurationTimed = true
 	in.SizeBytes = res.BodySize
 	in.ResponseHeaders = res.Headers
 	in.ResponseBody = res.Body
@@ -209,12 +212,29 @@ func (a *App) recordHistory(tab *Tab, plan *core.Plan, red *core.Redactor, res *
 	}
 }
 
-// recordHistoryFailure stores a send that produced no response. Canceled and
-// timed-out sends are distinguished from transport/config errors so the result
-// filter is truthful; the error text is redacted like every other string.
+// recordHistoryFailure stores a send that produced no response. It is the
+// legacy entry for callers that have no end-event timestamp: the record keeps
+// no measured duration and the panel shows a dash instead of inventing 0ms.
 func (a *App) recordHistoryFailure(tab *Tab, plan *core.Plan, red *core.Redactor, err, ctxErr error) {
-	if tab == nil || tab.Entry == nil || tab.Entry.Request == nil || plan == nil || err == nil {
+	a.recordHistoryFailureElapsed(tab, plan, red, err, ctxErr, gr62hUntimedDuration)
+}
+
+// recordHistoryFailureElapsed stores a send that produced no response together
+// with the elapsed time frozen at the same ending event the status bar shows.
+// A zero elapsed time is a real measurement (it may round down from a
+// sub-millisecond send); a negative one means no timing was captured. err may
+// be nil when a stream ended in its canceled or failed phase without an error
+// value: the record is still written with its outcome instead of being
+// silently dropped. Canceled and timed-out sends are distinguished from
+// transport/config errors so the result filter is truthful; the error text is
+// redacted like every other string.
+func (a *App) recordHistoryFailureElapsed(tab *Tab, plan *core.Plan, red *core.Redactor, err, ctxErr error, elapsed time.Duration) {
+	if tab == nil || tab.Entry == nil || tab.Entry.Request == nil || plan == nil {
 		return
+	}
+	timed := elapsed >= 0
+	if !timed {
+		elapsed = 0
 	}
 	s := a.store()
 	if s.dir == "" {
@@ -226,13 +246,17 @@ func (a *App) recordHistoryFailure(tab *Tab, plan *core.Plan, red *core.Redactor
 		outcome = localstate.OutcomeCanceled
 	case errors.Is(ctxErr, context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		outcome = localstate.OutcomeTimeout
-	case strings.Contains(strings.ToLower(err.Error()), "timed out after"):
+	case err != nil && strings.Contains(strings.ToLower(err.Error()), "timed out after"):
 		// core.Execute wraps its own deadline into a RunError, so the outer ctx
 		// cannot reveal it; its stable message is the transport fact we have.
 		outcome = localstate.OutcomeTimeout
 	}
 	in := a.historyInput(tab, plan, red, outcome)
-	in.Error = err.Error()
+	if err != nil {
+		in.Error = err.Error()
+	}
+	in.Duration = elapsed
+	in.DurationTimed = timed
 	rec := localstate.BuildRecord(in, a.historyPolicyForPlan(plan))
 	ares, err := s.appendRecord(historyKey(a.ps), rec)
 	if err != nil {
@@ -322,6 +346,10 @@ func headerValue(headers [][2]string, name string) string {
 }
 
 func (a *App) reloadHistory() {
+	// Closing a detail whose record is no longer in the list must also hand the
+	// focus to a surviving control; run it after every load path assigns the
+	// final records.
+	defer a.gr62hPruneHistoryDetail()
 	s := a.store()
 	key := historyKey(a.ps)
 	a.historyKey = key
@@ -385,9 +413,12 @@ func (a *App) deleteHistory(r historyRecord) {
 		a.historyUI.diag = translate(a.msg().HistoryWriteFailed, err.Error())
 		return
 	}
-	if a.historyUI.detailOpen && (a.historyUI.detail.ID == r.ID || a.historyUI.detail.Ts.Equal(r.Ts)) {
+	if a.historyUI.detailOpen && gr62hSameHistoryRecord(a.historyUI.detail, r) {
 		a.historyUI.detailOpen = false
 	}
+	// The deleted row (or the detail's action button) is about to disappear;
+	// the filter box is the nearest stable, non-destructive landing place.
+	a.historyUI.gr62hFocusQuery = true
 	a.reloadHistory()
 }
 
@@ -527,6 +558,12 @@ type historyUIState struct {
 
 	detailOpen bool
 	detail     historyRecord
+
+	// gr62hFocusQuery asks the next frame's filter box to take the focus after
+	// a delete or when the open detail's record left the list, so the focus is
+	// never left on a control that no longer exists. It is cleared as soon as
+	// the focus is given, never reapplied every frame.
+	gr62hFocusQuery bool
 }
 
 func (h historyUIState) filter(now time.Time) localstate.Filter {
@@ -677,12 +714,23 @@ func (a *App) historyFilters(c *ui.Context, p uikit.Palette, m *messages) {
 			}
 		})
 
-		ui.TextInput(c, &a.historyUI.query).Placeholder(m.HistoryFilterPlaceholder).FillWidth()
+		input := ui.TextInput(c, &a.historyUI.query).Placeholder(m.HistoryFilterPlaceholder).FillWidth().
+			Label(a.gr62hMsg().FilterLabel)
+		if a.historyUI.gr62hFocusQuery {
+			input.Focus()
+			a.historyUI.gr62hFocusQuery = false
+		}
 	})
 }
 
+// gr62hHistoryRowHeight is the two-line row: method, path and status on the
+// first line, time and duration on the second, where the secondary actions
+// also live. A taller, narrower-safe row keeps the path from being crowded out
+// at the sidebar's 220-DIP minimum.
+const gr62hHistoryRowHeight float32 = 44
+
 func (a *App) historyRow(c *ui.Context, t *ui.Theme, p uikit.Palette, m *messages, r historyRecord) {
-	row := ui.Row(c).Height(32).FillWidth().AlignItems(ui.Center).Padding(0, 6).Gap(4).Clip()
+	row := ui.Column(c).Height(gr62hHistoryRowHeight).FillWidth().Justify(ui.Center).Padding(3, 6).Gap(1).Clip()
 	if row.Hovered() {
 		row.Background(p.Hover)
 	}
@@ -693,24 +741,38 @@ func (a *App) historyRow(c *ui.Context, t *ui.Theme, p uikit.Palette, m *message
 	if uikit.ActionCursor(row).Clicked() {
 		a.restoreHistory(r)
 	}
+	// Secondary actions follow the pointer or the keyboard focus instead of
+	// staying visible in every row. They keep their layout slot (only their
+	// opacity changes), so a row never reflows and Tab still reaches each
+	// action; focusing one makes the whole slot visible again.
+	actionsVisible := row.Hovered() || row.FocusWithin()
 	row.Children(func() {
-		ui.Text(c, r.Ts.Format("15:04")).FontSize(11).FontFeatures("tnum").TextColor(p.Faint).Width(38).SingleLine()
-		ui.Text(c, r.Method).Font("monospace").FontWeight(700).FontSize(11).
-			TextColor(uikit.MethodColor(r.Method, p)).Width(40).SingleLine()
-		if a.historyUI.allProjects && r.ProjectName != "" {
-			ui.Text(c, r.ProjectName).FontSize(10).TextColor(p.Faint).Width(58).SingleLine()
-		}
-		ui.Text(c, historyDisplayURL(r.URL, a.historyUI.endpointOnly)).FontSize(12).TextColor(p.Muted).Grow(1).SingleLine()
-		if r.Status > 0 {
-			uikit.StatusPill(c, p, r.Status)
-		} else {
-			ui.Text(c, historyOutcomeLabel(m, r.OutcomeValue())).FontSize(10).
-				TextColor(historyOutcomeColor(p, r.OutcomeValue())).Width(52).SingleLine()
-		}
-		ui.Text(c, formatDurationMs(float64(r.DurationMs))).FontSize(11).FontFeatures("tnum").TextColor(p.Faint).SingleLine()
-		// A reserved, compact action area replaces the old absolutely
-		// positioned buttons, which overlapped the status and duration cells.
-		a.historyRowActions(c, p, t, r)
+		ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, r.Method).Font("monospace").FontWeight(700).FontSize(11).
+				TextColor(uikit.MethodColor(r.Method, p)).Width(40).SingleLine()
+			ui.Text(c, historyDisplayURL(r.URL, a.historyUI.endpointOnly)).FontSize(12).TextColor(p.Muted).Grow(1).SingleLine()
+			if r.Status > 0 {
+				uikit.StatusPill(c, p, r.Status)
+			} else {
+				ui.Text(c, historyOutcomeLabel(m, r.OutcomeValue())).FontSize(10).
+					TextColor(historyOutcomeColor(p, r.OutcomeValue())).Width(52).SingleLine()
+			}
+		})
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, r.Ts.Format("15:04")).FontSize(11).FontFeatures("tnum").TextColor(p.Faint).Width(38).SingleLine()
+			ui.Text(c, gr62hDurationLabel(r)).FontSize(11).FontFeatures("tnum").TextColor(p.Faint).SingleLine()
+			if a.historyUI.allProjects && r.ProjectName != "" {
+				ui.Text(c, r.ProjectName).FontSize(10).TextColor(p.Faint).Grow(1).SingleLine()
+			} else {
+				ui.Box(c).Grow(1)
+			}
+			ui.Box(c).Shrink(0).Opacity(gr62hActionOpacity(actionsVisible)).Children(func() {
+				// A reserved, compact action area replaces the old absolutely
+				// positioned buttons, which overlapped the status and duration
+				// cells.
+				a.historyRowActions(c, p, t, r)
+			})
+		})
 	})
 }
 
@@ -823,7 +885,7 @@ func (a *App) historyDetailModal(c *ui.Context, t *ui.Theme) {
 			detailRow(m.HistoryLabel, r.Ts.Format("2006-01-02 15:04:05"))
 			detailRow(m.Projects, r.ProjectName)
 			detailRow(m.EnvLabel, r.Env)
-			detailRow(m.HistoryDetailResult, fmt.Sprintf("%s · %s · %s", resultSummary(m, r), formatDurationMs(float64(r.DurationMs)), formatByteSize(r.SizeBytes)))
+			detailRow(m.HistoryDetailResult, fmt.Sprintf("%s · %s · %s", resultSummary(m, r), gr62hDurationLabel(r), formatByteSize(r.SizeBytes)))
 			detailRow(m.HistoryDetailCapture, historyCaptureSummary(m, r))
 			detailRow("URL", r.URL)
 			detailRow(m.Error, r.Error)
@@ -850,11 +912,18 @@ func (a *App) historyDetailModal(c *ui.Context, t *ui.Theme) {
 			}
 
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if uikit.ActionCursor(ui.Button(c, m.HistoryDetailDelete)).Clicked() {
-					a.deleteHistory(r)
+				// Close comes first in the tree, so MyGo's dialog moves the
+				// focus into it when the modal opens (its default is the first
+				// focusable element): Enter closes instead of deleting, and Tab
+				// still reaches Delete and Open. Do not AutoFocus here: the
+				// overlay records its opener after content is built, so an
+				// explicit focus would overwrite the row that opened it and
+				// break returning the focus on close.
+				if uikit.ActionCursor(ui.Button(c, m.Close)).Clicked() {
 					open = false
 				}
-				if uikit.ActionCursor(ui.Button(c, m.Close)).Clicked() {
+				if uikit.ActionCursor(ui.Button(c, m.HistoryDetailDelete)).Clicked() {
+					a.deleteHistory(r)
 					open = false
 				}
 				if uikit.ActionCursor(uikit.PrimaryButton(c, m.HistoryDetailOpen)).Clicked() {

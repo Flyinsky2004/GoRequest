@@ -128,6 +128,12 @@ type Record struct {
 	SizeBytes     int64     `json:"size,omitempty"`
 	Outcome       string    `json:"outcome,omitempty"`
 	Error         string    `json:"error,omitempty"`
+	// DurationTimed marks a record whose duration was measured at the send's
+	// end event, even when it rounded to zero milliseconds. Legacy records and
+	// unmeasured failures leave it false, so DurationMs == 0 means "not
+	// captured" rather than a real 0ms. The JSON field is optional, so old
+	// history files keep loading unchanged.
+	DurationTimed bool `json:"durationTimed,omitempty"`
 	// Unredacted is true only when captured under full unredacted history mode.
 	// Legacy records and default redacted entries leave it false so they never
 	// claim to hold raw original values.
@@ -248,14 +254,17 @@ type HistoryInput struct {
 	RequestName string
 	Environment string
 
-	Method    string
-	URL       string
-	Outcome   string
-	Status    int
-	Proto     string
-	Duration  time.Duration
-	SizeBytes int64
-	Error     string
+	Method   string
+	URL      string
+	Outcome  string
+	Status   int
+	Proto    string
+	Duration time.Duration
+	// DurationTimed says Duration is a real measurement taken at the ending
+	// event, so zero is a measured 0ms rather than missing timing.
+	DurationTimed bool
+	SizeBytes     int64
+	Error         string
 
 	// Request snapshot inputs. Headers are the fully resolved request headers
 	// (including auth and body content type); Body is the encoded request body.
@@ -296,6 +305,12 @@ func BuildRecord(in HistoryInput, p Policy) Record {
 	if ts.IsZero() {
 		ts = time.Now()
 	}
+	// A negative duration is not a measurement: store zero and drop the marker
+	// instead of persisting a value the display would show as negative time.
+	if in.Duration < 0 {
+		in.Duration = 0
+		in.DurationTimed = false
+	}
 	method := strings.ToUpper(strings.TrimSpace(in.Method))
 
 	if p.Unredacted {
@@ -313,6 +328,7 @@ func BuildRecord(in HistoryInput, p Policy) Record {
 			Status:        in.Status,
 			Proto:         in.Proto,
 			DurationMs:    in.Duration.Microseconds() / 1000,
+			DurationTimed: in.DurationTimed,
 			SizeBytes:     in.SizeBytes,
 			Outcome:       normalizeOutcome(in),
 			Error:         in.Error,
@@ -366,6 +382,7 @@ func BuildRecord(in HistoryInput, p Policy) Record {
 		Status:        in.Status,
 		Proto:         in.Proto,
 		DurationMs:    in.Duration.Microseconds() / 1000,
+		DurationTimed: in.DurationTimed,
 		SizeBytes:     in.SizeBytes,
 		Outcome:       normalizeOutcome(in),
 		Error:         red.RedactString(in.Error),
