@@ -27,7 +27,7 @@ const (
 // called synchronously from the single Serve goroutine only while Serve runs,
 // and the frame memory is valid only until the callback returns.
 func openPassiveSource(ctx context.Context, index int, emit func([]byte, time.Time)) (Service, error) {
-	if ctx == nil || emit == nil || index <= 0 {
+	if ctx == nil || emit == nil || index <= 0 || index > macBPFMaxIndex {
 		return nil, ErrComponent
 	}
 	if err := ctx.Err(); err != nil {
@@ -111,6 +111,15 @@ func macDrainBPFRecords(buf []byte, emit func([]byte, time.Time)) (frames, skipp
 		if next > rest {
 			// Complete record whose trailing padding was not captured.
 			next = rest
+		}
+		if caplen != datalen {
+			// caplen < datalen is a snapshot-truncated record: it is not a
+			// complete Ethernet frame. caplen > datalen already stopped above.
+			// Advance by the declared lengths and keep parsing the records
+			// that follow.
+			skipped++
+			off += int(next)
+			continue
 		}
 		if caplen >= macBPFEthernetHeader && sec >= 0 && usec >= 0 && usec < 1_000_000 {
 			frame := buf[off+int(hdrlen) : off+int(hdrlen+caplen)]

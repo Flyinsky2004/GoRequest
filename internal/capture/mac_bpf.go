@@ -16,6 +16,9 @@ const (
 	macBPFDltEther       = 1
 	macBPFMinBuffer      = 0x20
 	macBPFMaxBuffer      = 0x80000 // BPF_MAXBUFSIZE
+	// The helper rejects indexes outside this range, so a positive Go index
+	// can never be truncated to uint32 or a negative int on the wire.
+	macBPFMaxIndex = 1<<31 - 1
 )
 
 // macBPFRequest builds the GRB1 passive request: magic, big-endian interface

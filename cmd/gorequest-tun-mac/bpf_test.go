@@ -5,6 +5,9 @@ package main
 import (
 	"net"
 	"testing"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestDaemonBPFProtocol(t *testing.T) {
@@ -45,6 +48,80 @@ func TestDaemonBPFProtocol(t *testing.T) {
 		if _, code := daemonTunnelRequest(bad[:], nonce); code != tc.want {
 			t.Fatalf("%s: code=%d want=%d", tc.name, code, tc.want)
 		}
+	}
+}
+
+func TestBPFApplyOptionsIoctlArguments(t *testing.T) {
+	// Every BIOC request below takes a pointer; a value passed as the ioctl
+	// argument would be dereferenced as an address. The unsafe reads also
+	// pin the 4-byte u_int width of the three write requests.
+	old := bpfIoctl
+	defer func() { bpfIoctl = old }()
+	var order []uint
+	var values []uint32
+	bpfIoctl = func(_ int, req uint, arg unsafe.Pointer) error {
+		if arg == nil {
+			t.Fatalf("nil argument for ioctl %#x", req)
+		}
+		order = append(order, req)
+		switch req {
+		case unix.BIOCSBLEN:
+			values = append(values, *(*uint32)(arg))
+		case unix.BIOCGBLEN:
+			*(*uint32)(arg) = bpfReadBuffer
+		case unix.BIOCIMMEDIATE, unix.BIOCSSEESENT:
+			values = append(values, *(*uint32)(arg))
+		case unix.BIOCSETIF:
+			if name := unix.ByteSliceToString((*bpfIfreq)(arg).Name[:]); name != "en0" {
+				t.Fatalf("bound interface name %q", name)
+			}
+		case unix.BIOCGDLT:
+			*(*uint32)(arg) = bpfDltEther
+		case unix.BIOCGETIF:
+			copy((*bpfIfreq)(arg).Name[:], "en0")
+		default:
+			t.Fatalf("unexpected ioctl %#x", req)
+		}
+		return nil
+	}
+	buflen, code := bpfApplyOptions(4242, &net.Interface{Name: "en0"})
+	if code != 0 || buflen != bpfReadBuffer {
+		t.Fatalf("bpfApplyOptions: buflen=%d code=%d", buflen, code)
+	}
+	want := []uint{
+		unix.BIOCSBLEN, unix.BIOCGBLEN, unix.BIOCIMMEDIATE, unix.BIOCSETIF,
+		unix.BIOCGDLT, unix.BIOCSSEESENT, unix.BIOCGETIF,
+	}
+	if len(order) != len(want) {
+		t.Fatalf("unexpected ioctl sequence: %#x", order)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("ioctl %d = %#x, want %#x", i, order[i], want[i])
+		}
+	}
+	if len(values) != 3 || values[0] != bpfReadBuffer || values[1] != 1 || values[2] != 1 {
+		t.Fatalf("unexpected uint32 arguments: %v", values)
+	}
+}
+
+func TestBPFIoctlUint32PassesPointer(t *testing.T) {
+	// FIONBIO is _IOW('f', 126, int) from sys/filio.h. It succeeds only when
+	// the kernel receives a pointer to the value; passing the value itself
+	// (as unix.IoctlSetInt does) would fail with EFAULT even unprivileged.
+	const fionbio = 0x8004667e
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(pair[0])
+	defer unix.Close(pair[1])
+	if err := bpfIoctlUint32(pair[0], fionbio, 1); err != nil {
+		t.Fatalf("FIONBIO rejected a uint32 pointer: %v", err)
+	}
+	flags, err := unix.FcntlInt(uintptr(pair[0]), unix.F_GETFL, 0)
+	if err != nil || flags&unix.O_NONBLOCK == 0 {
+		t.Fatalf("O_NONBLOCK not set: flags=%#x err=%v", flags, err)
 	}
 }
 

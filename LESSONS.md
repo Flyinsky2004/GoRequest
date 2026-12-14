@@ -621,3 +621,21 @@
 - 修复 commit：无产品代码改动。核对共同基线和 W 两版差异后，保留其余分支全部条目，按 W 最终版本合入，见任务账本 §60.3。
 - Done right: 分别核对共同基线、当前主线和任务分支最终内容，保留其他分支的独立条目，确认被更正的旧规则不会重复写回。对非复盘文件另行核对变基前后对象。
 - Seen 1× (2026-12-14).
+
+**ioctl 的 u_int 参数必须传类型正确的指针，不能把值直接当参数或使用更宽的整型变量。**
+- GR61-M 首轮 `f04c735` 的 `bpfConfigure` 用 `unix.IoctlSetInt` 设置 BIOCSBLEN/BIOCIMMEDIATE/BIOCSSEESENT；核对 `golang.org/x/sys/unix/ioctl_unsigned.go` 后确认 `IoctlSetInt` 执行 `ioctl(fd, req, uintptr(value))`，即把值本身当作用户地址；而 SDK `net/bpf.h` 定义这三个请求为 _IOW（u_int），内核会解引用 4 字节指针，运行时必然 EFAULT。独立审查退回一次，未实机运行。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。改为 `bpfIoctlUint32` 传 `*uint32`，读取改用 `bpfIoctlGetUint32`。
+- Done right: 改 ioctl 前先读 x/sys 实现确认 setter 语义（传值还是传指针）；_IOW/_IOWR 用与声明宽度相同的局部变量取址（u_int → uint32），_IOR 同样按宽度读回；用 seam 和无特权真实 ioctl（socketpair 上的 FIONBIO）回归，既覆盖请求序列又证明传的是指针而非值。
+- Seen 1× (2026-12-14).
+
+**只读抓包只交付完整帧：caplen 与 datalen 不一致的记录必须跳过并继续解析后继记录。**
+- GR61-M 首轮 `f04c735` 的 `macDrainBPFRecords` 只拒绝 caplen > datalen，把 caplen < datalen 的快照截短记录也交给 `emit`，违反 SPEC“传完整 Ethernet 帧”的约定；独立审查退回。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。截短记录按 BPF_WORDALIGN 前进并计入跳过，后继完整记录仍交付。
+- Done right: 交付前区分“记录头合法”“记录完整”“载荷是有效 Ethernet 帧”三个条件；用“截短帧 + 完整后继”夹具断言 frames=1、skipped=1 且交付内容等于后继帧，而不是只断言不崩溃。
+- Seen 1× (2026-12-14).
+
+**int 转 uint32 或线上宽字段前必须先验证上界，不能在打包语义里静默截断。**
+- GR61-M 首轮 `f04c735` 的 `openPassiveSource` 只检查 index > 0 就 `uint32(index)`；64 位调用方传入大于 2^32-1 的 int 会回绕成另一个网卡 index 发给 Helper。独立审查要求核对上界；首轮未实机触发。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。增加 `macBPFMaxIndex = 1<<31-1`（与 Helper 端拒绝范围一致），并补 0/-1/上界+1/nil emit 的参数拒绝测试。
+- Done right: 跨宽度转换前在入口处同时校验下界与上界，并让桌面与 Helper 使用同一上界；测试覆盖边界值本身及其 +1，而不只测典型值。
+- Seen 1× (2026-12-14).

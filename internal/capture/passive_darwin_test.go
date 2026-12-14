@@ -70,6 +70,19 @@ func TestMacBPFRecordParsing(t *testing.T) {
 		t.Fatalf("caplen>datalen: frames=%d skipped=%d", frames, skipped)
 	}
 
+	// A snapshot-truncated record (caplen < datalen) is not a complete
+	// Ethernet frame: it is skipped, and the complete record that follows is
+	// still delivered.
+	truncatedCapture := macTestBPFRecord(10, 20, 20, len(frame1), len(frame1)+46, frame1)
+	follow := macTestBPFRecord(11, 21, 20, len(frame2), len(frame2), frame2)
+	var survivor []byte
+	frames, skipped = macDrainBPFRecords(append(truncatedCapture, follow...), func(frame []byte, _ time.Time) {
+		survivor = append([]byte(nil), frame...)
+	})
+	if frames != 1 || skipped != 1 || !bytes.Equal(survivor, frame2) {
+		t.Fatalf("truncated capture: frames=%d skipped=%d survivor=%x", frames, skipped, survivor)
+	}
+
 	// Invalid timestamps and short non-Ethernet captures are skipped but
 	// parsing continues with the following record.
 	short := frame1[:13]
@@ -219,5 +232,20 @@ func TestMacBPFRequestFrame(t *testing.T) {
 	if len(frame) != 24 || string(frame[:4]) != "GRB1" ||
 		string(frame[4:8]) != "\x00\x00\x00\x03" || string(frame[8:]) != string(nonce[:]) {
 		t.Fatalf("unexpected GRB1 frame: %x", frame)
+	}
+}
+
+func TestOpenPassiveSourceRejectsInvalidArguments(t *testing.T) {
+	ctx := context.Background()
+	emit := func([]byte, time.Time) {}
+	over := macBPFMaxIndex
+	over++ // first index the helper would reject after uint32 truncation risk
+	for _, index := range []int{0, -1, over} {
+		if _, err := openPassiveSource(ctx, index, emit); err != ErrComponent {
+			t.Fatalf("index %d returned %v", index, err)
+		}
+	}
+	if _, err := openPassiveSource(ctx, 1, nil); err != ErrComponent {
+		t.Fatalf("nil emit returned %v", err)
 	}
 }

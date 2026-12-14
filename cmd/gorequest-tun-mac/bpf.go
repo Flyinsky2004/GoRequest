@@ -106,18 +106,37 @@ func bpfIoctlPtr(fd int, req uint, arg unsafe.Pointer) error {
 	return nil
 }
 
+// bpfIoctl is the syscall behind every ioctl in this file. Tests replace it
+// to check argument widths and layouts without a privileged /dev/bpf node;
+// production always uses bpfIoctlPtr.
+var bpfIoctl = bpfIoctlPtr
+
+// BIOCSBLEN/BIOCIMMEDIATE/BIOCSSEESENT are _IOW(_IOWR) with a u_int
+// argument: the kernel dereferences a pointer to four bytes. unix.IoctlSetInt
+// passes the value itself, which would be an invalid address.
+func bpfIoctlUint32(fd int, req uint, value uint32) error {
+	return bpfIoctl(fd, req, unsafe.Pointer(&value))
+}
+
+// BIOCGBLEN and BIOCGDLT are _IOR with a u_int result.
+func bpfIoctlGetUint32(fd int, req uint) (uint32, error) {
+	var value uint32
+	err := bpfIoctl(fd, req, unsafe.Pointer(&value))
+	return value, err
+}
+
 func bpfSetInterface(fd int, name string) error {
 	if name == "" || len(name) >= unix.IFNAMSIZ {
 		return unix.EINVAL
 	}
 	var req bpfIfreq
 	copy(req.Name[:], name)
-	return bpfIoctlPtr(fd, unix.BIOCSETIF, unsafe.Pointer(&req))
+	return bpfIoctl(fd, unix.BIOCSETIF, unsafe.Pointer(&req))
 }
 
 func bpfBoundInterface(fd int) (string, error) {
 	var req bpfIfreq
-	if err := bpfIoctlPtr(fd, unix.BIOCGETIF, unsafe.Pointer(&req)); err != nil {
+	if err := bpfIoctl(fd, unix.BIOCGETIF, unsafe.Pointer(&req)); err != nil {
 		return "", err
 	}
 	return unix.ByteSliceToString(req.Name[:]), nil
@@ -167,14 +186,33 @@ func bpfConfigure(fd int, iface *net.Interface) (int, int) {
 		flags&unix.O_ACCMODE != unix.O_RDONLY || flags&unix.O_NONBLOCK == 0 {
 		return 0, incompatible
 	}
-	if unix.IoctlSetInt(fd, unix.BIOCSBLEN, bpfReadBuffer) != nil {
+	buflen, code := bpfApplyOptions(fd, iface)
+	if code != 0 {
+		return 0, code
+	}
+	live, err := net.InterfaceByIndex(iface.Index)
+	if err != nil || live.Name != iface.Name || !bpfEligibleInterface(live) {
+		return 0, conflict
+	}
+	flags, err = unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+	if err != nil || flags&unix.O_ACCMODE != unix.O_RDONLY || flags&unix.O_NONBLOCK == 0 {
+		return 0, conflict
+	}
+	return buflen, 0
+}
+
+// bpfApplyOptions performs the pointer-argument ioctls. It is split from
+// bpfConfigure so the exact request and argument widths are regression-tested
+// without a privileged BPF device.
+func bpfApplyOptions(fd int, iface *net.Interface) (int, int) {
+	if bpfIoctlUint32(fd, unix.BIOCSBLEN, bpfReadBuffer) != nil {
 		return 0, unavailable
 	}
-	buflen, err := unix.IoctlGetInt(fd, unix.BIOCGBLEN)
+	buflen, err := bpfIoctlGetUint32(fd, unix.BIOCGBLEN)
 	if err != nil || buflen < bpfMinBuffer || buflen > bpfReadBuffer {
 		return 0, unavailable
 	}
-	if unix.IoctlSetInt(fd, unix.BIOCIMMEDIATE, 1) != nil {
+	if bpfIoctlUint32(fd, unix.BIOCIMMEDIATE, 1) != nil {
 		return 0, unavailable
 	}
 	// Never enable BIOCPROMISC: only traffic addressed to/from this host is
@@ -183,26 +221,18 @@ func bpfConfigure(fd int, iface *net.Interface) (int, int) {
 	if bpfSetInterface(fd, iface.Name) != nil {
 		return 0, conflict
 	}
-	dlt, err := unix.IoctlGetInt(fd, unix.BIOCGDLT)
+	dlt, err := bpfIoctlGetUint32(fd, unix.BIOCGDLT)
 	if err != nil || dlt != bpfDltEther {
 		return 0, incompatible
 	}
-	if unix.IoctlSetInt(fd, unix.BIOCSSEESENT, 1) != nil {
+	if bpfIoctlUint32(fd, unix.BIOCSSEESENT, 1) != nil {
 		return 0, unavailable
 	}
 	bound, err := bpfBoundInterface(fd)
 	if err != nil || bound != iface.Name {
 		return 0, conflict
 	}
-	live, err := net.InterfaceByIndex(iface.Index)
-	if err != nil || live.Name != bound || !bpfEligibleInterface(live) {
-		return 0, conflict
-	}
-	flags, err = unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
-	if err != nil || flags&unix.O_ACCMODE != unix.O_RDONLY || flags&unix.O_NONBLOCK == 0 {
-		return 0, conflict
-	}
-	return buflen, 0
+	return int(buflen), 0
 }
 
 // transferBPFReq opens the tap and hands the descriptor to the desktop only
