@@ -193,12 +193,18 @@ func StageCURLImport(p *Project, raw string, opts ImportOptions) (*ImportPlan, e
 		CanApply:       canApply,
 	}
 
+	var curlSummary *CURLPreviewSummary
+	if !parsed.Blocked {
+		curlSummary = buildCURLPreviewSummary(req, opts.Redactor)
+	}
+
 	return &ImportPlan{
 		project:      p,
 		changeSet:    cs,
 		preview:      preview,
 		redactor:     opts.Redactor,
 		importedReqs: []string{finalID},
+		curlSummary:  curlSummary,
 	}, nil
 }
 

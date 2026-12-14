@@ -50,6 +50,15 @@ type InteropState struct {
 	LastReceipt        *core.ImportReceipt
 	ImportErr          string
 	ImportNotice       string
+	// PreviewStale is set when the command, targets or strategy changed after a
+	// preview was staged; the plan is dropped so Confirm cannot apply it.
+	PreviewStale bool
+	// ImportDetailsOpen controls the expandable file-change / ID-mapping
+	// details. It defaults to open so existing diagnostics stay discoverable.
+	ImportDetailsOpen bool
+	// LastImportedIDs lists the requests the last confirmed import created or
+	// updated, so "View request" never targets a skipped or rolled-back entry.
+	LastImportedIDs []string
 
 	// Export modal state
 	ExportOpen         bool
@@ -147,6 +156,8 @@ func (a *App) OpenImportModal(sourceKind int) {
 	st.ImportTargetEnv = a.ps.currentEnv()
 	st.ImportErr = ""
 	st.ImportNotice = ""
+	st.PreviewStale = false
+	st.ImportDetailsOpen = true
 	st.StagedPlan = nil
 	st.ImportOpen = true
 }
@@ -184,6 +195,7 @@ func (a *App) StageImportPreview() {
 	st := a.Interop()
 	st.ImportErr = ""
 	st.ImportNotice = ""
+	st.PreviewStale = false
 	st.StagedPlan = nil
 
 	opts := core.ImportOptions{
@@ -239,7 +251,8 @@ func (a *App) ConfirmAndApplyImport() {
 		st.ImportErr = "Generate a preview before applying."
 		return
 	}
-	if err := a.checkImportBuffers(st.StagedPlan.Preview()); err != nil {
+	preview := st.StagedPlan.Preview()
+	if err := a.checkImportBuffers(preview); err != nil {
 		st.ImportErr = err.Error()
 		return
 	}
@@ -259,10 +272,12 @@ func (a *App) ConfirmAndApplyImport() {
 		st.ImportErr = err.Error()
 		return
 	}
-	importedIDs := st.StagedPlan.ImportedRequestIDs()
+	importedIDs := gr62iAppliedRequestIDs(preview, st.StagedPlan.ImportedRequestIDs())
 	st.LastReceipt = receipt
 	st.StagedPlan = nil
 	st.ImportErr = ""
+	st.PreviewStale = false
+	st.LastImportedIDs = importedIDs
 
 	// Synchronize file sync engine if active so external-change watcher baselines stay current
 	if peekFileSync(a.ps) != nil {
@@ -314,6 +329,11 @@ func (a *App) RollbackLastImport() {
 	}
 	st.LastReceipt = nil
 	st.ImportErr = ""
+	// The applied files changed disk state; any staged (or stale) preview and
+	// its "view request" target no longer describe the current project.
+	st.StagedPlan = nil
+	st.PreviewStale = false
+	st.LastImportedIDs = nil
 
 	// Remove only clean tabs from the reverted import, preserving the active
 	// tab identity rather than adjusting its numeric index after rebuilding a slice.

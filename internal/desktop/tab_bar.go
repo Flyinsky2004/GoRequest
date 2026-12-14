@@ -14,15 +14,17 @@ import (
 // VSCode-like close menu for that tab, and the menu offers a full list with
 // switch/close and the close-current/others/all actions.
 
-// tabDisplayLabel is the visible label of a tab: the request name, prefixed by
-// its HTTP method when known. Dirty tabs add a visible marker.
+// tabDisplayLabel is the visible label of a tab: the display title, prefixed by
+// its HTTP method when known. Automatically generated request names use the
+// endpoint-derived title (GR62-I), so the method appears once; handwritten and
+// renamed titles stay verbatim. Dirty tabs add a visible marker.
 func tabDisplayLabel(tab *Tab) string {
 	if tab == nil {
 		return ""
 	}
-	label := tab.Title
+	label := gr62iTabLabel(tab)
 	if tab.Kind == "request" && tab.Method != "" {
-		label = tab.Method + " " + tab.Title
+		label = tab.Method + " " + label
 	}
 	if tab.Dirty {
 		label += " •"
@@ -66,13 +68,13 @@ func (a *App) tabItem(c *ui.Context, t *ui.Theme, ps *projectState, tab *Tab) {
 		a.tabRenameField(c, p, tab)
 		return
 	}
-	spec := uikit.TabSpec{Title: tab.Title, Active: ps.activeTab() == tab, Dirty: tab.Dirty}
+	spec := uikit.TabSpec{Title: gr62iTabStripTitle(ps, tab), Active: ps.activeTab() == tab, Dirty: tab.Dirty}
 	if tab.Kind == "request" {
 		spec.Method = tab.Method
 		color := tabStripMethodColor(tab, p)
 		spec.MethodColor = &color
 	}
-	uikit.TabItemWithActions(c, p, "tab:"+tabIdentity(tab), spec,
+	item := uikit.TabItemWithActions(c, p, "tab:"+tabIdentity(tab), spec,
 		translate(a.msg().CloseTabTip, tabIdentity(tab)), uikit.TabItemActions{
 			OnActivate:    func() { ps.activateTab(tab) },
 			OnClose:       func() { a.startClose(ps, []*Tab{tab}) },
@@ -80,6 +82,11 @@ func (a *App) tabItem(c *ui.Context, t *ui.Theme, ps *projectState, tab *Tab) {
 			OnMiddleClick: func() { a.startClose(ps, []*Tab{tab}) },
 			OnContextMenu: func(m *ui.Menu) { a.tabContextMenu(m, ps, tab) },
 		})
+	// The hover hint keeps the full stored name and the redacted address so
+	// the shortened automatic title never hides what the tab really is.
+	if hint := gr62iTabHint(tab); hint != "" {
+		item.Tooltip(hint)
+	}
 }
 
 // tabContextMenu fills a tab's right-click menu with the VSCode-like close
@@ -162,18 +169,41 @@ func (a *App) openedMenu(c *ui.Context, t *ui.Theme, ps *projectState) {
 	})
 }
 
-// uniqueTabLabels returns one menu label per tab, disambiguating duplicate
-// names with a numeric suffix so every menu entry can be chosen unambiguously.
+// uniqueTabLabels returns one menu label per tab. Equal automatic titles from
+// different hosts first gain their host so the entries stay distinguishable;
+// any remaining duplicates get the existing numeric suffix.
 func uniqueTabLabels(ps *projectState) []string {
 	labels := make([]string, len(ps.tabs))
-	seen := map[string]int{}
+	bases := make([]string, len(ps.tabs))
+	hosts := make([]string, len(ps.tabs))
+	groupHosts := map[string]map[string]bool{}
 	for i, tab := range ps.tabs {
-		base := tabDisplayLabel(tab)
-		seen[base]++
-		if n := seen[base]; n > 1 {
-			base = fmt.Sprintf("%s (%d)", base, n)
+		bases[i] = tabDisplayLabel(tab)
+		hosts[i] = gr62iTabHost(tab)
+		if groupHosts[bases[i]] == nil {
+			groupHosts[bases[i]] = map[string]bool{}
 		}
-		labels[i] = base
+		if hosts[i] != "" {
+			groupHosts[bases[i]][hosts[i]] = true
+		}
+	}
+	used := map[string]bool{}
+	for i := range ps.tabs {
+		label := bases[i]
+		if len(groupHosts[label]) > 1 && hosts[i] != "" {
+			label += " · " + hosts[i]
+		}
+		if used[label] {
+			for n := 2; ; n++ {
+				candidate := fmt.Sprintf("%s (%d)", label, n)
+				if !used[candidate] {
+					label = candidate
+					break
+				}
+			}
+		}
+		used[label] = true
+		labels[i] = label
 	}
 	return labels
 }

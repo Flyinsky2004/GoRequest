@@ -220,6 +220,10 @@ type ImportPlan struct {
 	redactor     *Redactor
 	applied      bool
 	importedReqs []string
+	// curlSummary is the bounded, redacted first-screen preview for a staged
+	// cURL import. It stays off ImportPreview so nothing serializable carries
+	// it; callers read a copy through CURLSummary().
+	curlSummary *CURLPreviewSummary
 }
 
 type stagedRootFile struct {

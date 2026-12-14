@@ -103,6 +103,7 @@ func (a *App) importModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 						st.ConflictPolicyIdx = defaultConflictPolicyIdx(st.ImportSourceKind)
 						st.StagedPlan = nil
 						st.ImportErr = ""
+						st.PreviewStale = false
 					}
 				})
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
@@ -118,25 +119,35 @@ func (a *App) importModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 			ui.Row(c).FillWidth().Gap(12).Children(func() {
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
 					ui.Text(c, im.TargetFolderLabel).FontSize(12).TextColor(p.Muted)
-					ui.TextInput(c, &st.ImportTargetFolder).FillWidth().Placeholder(im.RootFolderPlaceholder)
+					if ui.TextInput(c, &st.ImportTargetFolder).FillWidth().Placeholder(im.RootFolderPlaceholder).Changed() {
+						a.gr62iInvalidateStagedPreview()
+					}
 				})
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
 					ui.Text(c, im.TargetEnvLabel).FontSize(12).TextColor(p.Muted)
-					ui.TextInput(c, &st.ImportTargetEnv).FillWidth().Placeholder("dev")
+					if ui.TextInput(c, &st.ImportTargetEnv).FillWidth().Placeholder("dev").Changed() {
+						a.gr62iInvalidateStagedPreview()
+					}
 				})
 			})
 
 			// Source input (cURL text vs file path)
 			if st.ImportSourceKind == ImportSourceCURL {
 				ui.Text(c, im.CURLInputLabel).FontSize(12).TextColor(p.Muted)
-				if ui.TextInput(c, &st.CURLInput).FillWidth().Placeholder(im.CURLPlaceholder).Submitted() {
+				in := ui.TextInput(c, &st.CURLInput).FillWidth().Placeholder(im.CURLPlaceholder)
+				if in.Submitted() {
 					a.StageImportPreview()
+				} else if in.Changed() {
+					a.gr62iInvalidateStagedPreview()
 				}
 			} else {
 				ui.Text(c, im.FilePathLabel).FontSize(12).TextColor(p.Muted)
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					if ui.TextInput(c, &st.ImportFilePath).Grow(1).Placeholder(im.FilePathPlaceholder).Submitted() {
+					fileIn := ui.TextInput(c, &st.ImportFilePath).Grow(1).Placeholder(im.FilePathPlaceholder)
+					if fileIn.Submitted() {
 						a.StageImportPreview()
+					} else if fileIn.Changed() {
+						a.gr62iInvalidateStagedPreview()
 					}
 					if uikit.ActionCursor(ui.Button(c, im.BrowseFileButton)).Clicked() {
 						a.pickLocalFileDialog(func(chosen string) {
@@ -153,6 +164,9 @@ func (a *App) importModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 			}
 			if st.ImportNotice != "" {
 				ui.Text(c, a.displayImportNotice(st.ImportNotice)).FontSize(12).TextColor(t.Success)
+			}
+			if st.PreviewStale {
+				ui.Text(c, a.gr62iMsg().PreviewStale).FontSize(12).TextColor(t.Warning)
 			}
 
 			// Preview panel
@@ -177,6 +191,14 @@ func (a *App) importModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 					})
 					ui.Text(c, a.displayImportSummary(prev)).FontSize(12).TextColor(p.Text)
 
+					// Single cURL imports lead with the safe summary (method,
+					// redacted target, query, headers and body shape) so the
+					// user can confirm what will be imported before files/IDs.
+					sum, isCURLPlan := st.StagedPlan.CURLSummary()
+					if isCURLPlan {
+						a.gr62iCURLSummaryPanel(c, p, sum)
+					}
+
 					// Conflicts
 					if len(prev.Conflicts) > 0 {
 						ui.Text(c, im.ConflictsHeading).FontSize(12).FontWeight(600).TextColor(t.Danger)
@@ -185,20 +207,27 @@ func (a *App) importModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 						}
 					}
 
-					// Staged file changes
-					if len(prev.Changes) > 0 {
-						ui.Text(c, fmt.Sprintf("%s (%d)", im.ChangesHeading, len(prev.Changes))).FontSize(12).FontWeight(600).TextColor(p.Text)
-						for _, ch := range prev.Changes {
-							ui.Text(c, a.displayChangeLine(ch)).Font("monospace").FontSize(11).TextColor(p.Text)
+					renderChangeAndIDDetails := func() {
+						// Staged file changes
+						if len(prev.Changes) > 0 {
+							ui.Text(c, fmt.Sprintf("%s (%d)", im.ChangesHeading, len(prev.Changes))).FontSize(12).FontWeight(600).TextColor(p.Text)
+							for _, ch := range prev.Changes {
+								ui.Text(c, a.displayChangeLine(ch)).Font("monospace").FontSize(11).TextColor(p.Text)
+							}
+						}
+
+						// ID Mappings
+						if len(prev.IDMappings) > 0 {
+							ui.Text(c, fmt.Sprintf("%s (%d)", im.IDMappingsHeading, len(prev.IDMappings))).FontSize(12).FontWeight(600).TextColor(p.Text)
+							for _, mp := range prev.IDMappings {
+								ui.Text(c, a.displayIDMappingLine(mp)).Font("monospace").FontSize(11).TextColor(p.Muted)
+							}
 						}
 					}
-
-					// ID Mappings
-					if len(prev.IDMappings) > 0 {
-						ui.Text(c, fmt.Sprintf("%s (%d)", im.IDMappingsHeading, len(prev.IDMappings))).FontSize(12).FontWeight(600).TextColor(p.Text)
-						for _, mp := range prev.IDMappings {
-							ui.Text(c, a.displayIDMappingLine(mp)).Font("monospace").FontSize(11).TextColor(p.Muted)
-						}
+					// Non-cURL importers keep their original order. cURL moves
+					// the file/ID details after the risk information below.
+					if !isCURLPlan {
+						renderChangeAndIDDetails()
 					}
 
 					// Variables, Secrets, Local File Slots
@@ -226,6 +255,25 @@ func (a *App) importModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 							ui.Text(c, a.displayLossLine(l)).FontSize(11).TextColor(col)
 						}
 					}
+
+					if isCURLPlan {
+						gm := a.gr62iMsg()
+						toggle := gm.DetailsHide
+						if !st.ImportDetailsOpen {
+							toggle = gm.DetailsShow
+						}
+						ui.Row(c).FillWidth().Children(func() {
+							if uikit.ActionCursor(ui.Button(c, toggle)).Clicked() {
+								st.ImportDetailsOpen = !st.ImportDetailsOpen
+							}
+						})
+						if st.ImportDetailsOpen {
+							renderChangeAndIDDetails()
+						} else if len(prev.Changes) > 0 || len(prev.IDMappings) > 0 {
+							ui.Text(c, fmt.Sprintf(gm.DetailsCollapsedFmt, len(prev.Changes), len(prev.IDMappings))).
+								FontSize(11).TextColor(p.Muted)
+						}
+					}
 				})
 			})
 
@@ -241,6 +289,11 @@ func (a *App) importModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 				}
 				if uikit.ActionCursor(applyBtn).Clicked() && canApply {
 					a.ConfirmAndApplyImport()
+				}
+				if st.StagedPlan == nil && st.LastReceipt != nil && len(st.LastImportedIDs) > 0 {
+					if uikit.ActionCursor(ui.Button(c, a.gr62iMsg().ViewRequest)).Clicked() {
+						a.gr62iViewLastImportedRequest()
+					}
 				}
 				if uikit.ActionCursor(ui.Button(c, im.CloseButton)).Clicked() {
 					st.ImportOpen = false
