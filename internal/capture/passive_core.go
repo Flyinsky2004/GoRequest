@@ -2,6 +2,7 @@ package capture
 
 import (
 	"context"
+	"encoding/binary"
 	"net/netip"
 	"sync"
 	"time"
@@ -75,12 +76,86 @@ func newPassiveRunner(s *Session, local []netip.Addr, target netip.Addr, hasTarg
 	}
 }
 
+// passiveStale reports whether Session.Clear advanced the log generation
+// after this entry was created. A cleared flow can no longer publish packets
+// or records; the runner retires it on the next observed frame.
+func (e *passiveFlow) passiveStale() bool {
+	if e == nil || e.flow == nil {
+		return false
+	}
+	s := e.flow.session
+	if s == nil {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.log.generation != e.flow.generation
+}
+
+// passiveFrameIP returns the IPv4 bytes of one Ethernet frame after strict
+// length checks. The offline decoder deliberately tolerates truncated or
+// inconsistent lengths for best-effort imports; live passive capture must not
+// create records from such frames.
+func passiveFrameIP(frame []byte) ([]byte, bool) {
+	if len(frame) < pcapEthernetHdrLen {
+		return nil, false
+	}
+	etherType := binary.BigEndian.Uint16(frame[12:14])
+	offset := pcapEthernetHdrLen
+	if etherType == 0x8100 {
+		if len(frame) < offset+pcapVLANHdrLen {
+			return nil, false
+		}
+		etherType = binary.BigEndian.Uint16(frame[16:18])
+		offset += pcapVLANHdrLen
+	}
+	if etherType != 0x0800 {
+		return nil, false
+	}
+	ip := frame[offset:]
+	if len(ip) < pcapIPv4MinHeaderLen || ip[0]>>4 != 4 {
+		return nil, false
+	}
+	ihl := int(ip[0]&0x0f) * 4
+	if ihl < pcapIPv4MinHeaderLen || ihl > len(ip) {
+		return nil, false
+	}
+	total := int(binary.BigEndian.Uint16(ip[2:4]))
+	if total < ihl || total > len(ip) {
+		return nil, false
+	}
+	ip = ip[:total]
+	switch ip[9] {
+	case 6:
+		if total < ihl+pcapTCPMinHeaderLen {
+			return nil, false
+		}
+	case 17:
+		if total < ihl+pcapUDPMinHeaderLen {
+			return nil, false
+		}
+		udpLen := int(binary.BigEndian.Uint16(ip[ihl+4 : ihl+6]))
+		if udpLen < pcapUDPMinHeaderLen || udpLen != total-ihl {
+			return nil, false
+		}
+	default:
+		return nil, false
+	}
+	return ip, true
+}
+
 // handleFrame is the emit callback. It drops malformed frames, fragments,
 // non-IPv4 TCP/UDP packets, packets without a local endpoint and packets
 // outside the optional target filter before touching Session state. Every
 // retained record is deep-copied inside the packet store.
 func (r *passiveRunner) handleFrame(frame []byte, ts time.Time) {
 	if r == nil || r.session == nil || len(frame) == 0 {
+		return
+	}
+	// Live passive capture is stricter than offline import: a frame whose
+	// IPv4 total length is short, truncated or inconsistent with its UDP
+	// length must never become a session record.
+	if _, ok := passiveFrameIP(frame); !ok {
 		return
 	}
 	pkt, _, ok := pcapDecodePacket(pcapLinkTypeEthernet, frame, ts)
@@ -135,6 +210,14 @@ func (r *passiveRunner) handleFrame(frame []byte, ts time.Time) {
 	}
 	syn := pkt.L4Proto == TCP && pkt.TCPFlags&0x02 != 0 && pkt.TCPFlags&0x10 == 0
 	entry := r.flows[key]
+	if entry != nil && entry.passiveStale() {
+		// Clear advanced the session log generation: the old flow can no
+		// longer publish packets or records. Retire it (Finish forgets its
+		// stale tuple reservation) and start a fresh group from this frame,
+		// so a long connection does not stay invisible after Clear.
+		r.finishLocked(entry, nil)
+		entry = nil
+	}
 	if entry != nil && entry.ended {
 		// Trailing packets of a finished TCP connection stay in its packet
 		// group without opening a phantom flow. A new SYN or any UDP packet

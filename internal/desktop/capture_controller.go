@@ -794,7 +794,10 @@ func (c *gr53CaptureController) diagDraftRecord(state capture.State, stage captu
 		cfg.EffectiveScope() == capture.ScopeSingleIPv4 &&
 		strings.TrimSpace(c.displayTargetIPv4()) != "") ||
 		(cfg.Mode == capture.ModePassive && strings.TrimSpace(c.displayPassiveTarget()) != "")
-	d.UpstreamConfigured = c.selectedExit() != capture.Direct &&
+	// Passive mode has no egress, so a stale proxy upstream draft must never
+	// be reported as configured.
+	d.UpstreamConfigured = cfg.Mode != capture.ModePassive &&
+		c.selectedExit() != capture.Direct &&
 		strings.TrimSpace(c.displayUpstream()) != ""
 	return d
 }

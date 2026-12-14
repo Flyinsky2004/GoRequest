@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"net/netip"
@@ -236,7 +237,7 @@ func TestGR61PassiveServiceCloseBeforeServeAndIdempotent(t *testing.T) {
 	local, _ := netip.ParseAddr(localIP)
 	r := newPassiveRunner(s, []netip.Addr{local}, netip.Addr{}, false)
 	source := newGR61FakePassiveSource()
-	svc := &passiveService{source: source, runner: r}
+	svc := &passiveSessionService{source: source, runner: r}
 	r.handleFrame(gr61BuildFrame(t, TCP, localIP, peerIP, 51000, 443, 0x02, nil), time.Now())
 	if err := svc.Close(); err != nil {
 		t.Fatalf("close before serve: %v", err)
@@ -258,7 +259,7 @@ func TestGR61PassiveServiceServeUnblocksOnClose(t *testing.T) {
 	s, _ := gr61TestSession(t, Config{Mode: ModePassive, InterfaceIndex: 2, Exit: Direct})
 	r := newPassiveRunner(s, nil, netip.Addr{}, false)
 	source := newGR61FakePassiveSource()
-	svc := &passiveService{source: source, runner: r}
+	svc := &passiveSessionService{source: source, runner: r}
 	errCh := make(chan error, 1)
 	go func() { errCh <- svc.Serve(t.Context()) }()
 	select {
@@ -276,5 +277,133 @@ func TestGR61PassiveServiceServeUnblocksOnClose(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Serve did not return after Close")
+	}
+}
+
+func TestGR61PassiveClearRetiresStaleFlow(t *testing.T) {
+	const localIP, peerIP = "192.168.1.20", "192.168.1.1"
+	s, _ := gr61TestSession(t, Config{Mode: ModePassive, InterfaceIndex: 2, Exit: Direct})
+	local, _ := netip.ParseAddr(localIP)
+	r := newPassiveRunner(s, []netip.Addr{local}, netip.Addr{}, false)
+
+	r.handleFrame(gr61BuildFrame(t, TCP, localIP, peerIP, 51000, 443, 0x02, nil), time.Now())
+	r.handleFrame(gr61BuildFrame(t, TCP, localIP, peerIP, 51000, 443, 0x10, []byte("old")), time.Now())
+	old := s.Snapshot().ActiveFlows[0]
+	if old.UpBytes != 3 {
+		t.Fatalf("pre-Clear bytes: %+v", old)
+	}
+	s.Clear()
+	if got := s.Snapshot().Active; got != 1 {
+		t.Fatalf("Clear changed the active flow count: %d", got)
+	}
+
+	// The same long connection continues after Clear. The next frame must
+	// retire the now-invisible old flow and start a fresh group; no old bytes
+	// or packets may leak into it.
+	r.handleFrame(gr61BuildFrame(t, TCP, peerIP, localIP, 443, 51000, 0x10, []byte("new")), time.Now())
+	v := s.Snapshot()
+	if v.Active != 1 || len(v.Records) != 0 || len(v.ActiveFlows) != 1 {
+		t.Fatalf("post-Clear snapshot: %+v", v)
+	}
+	if v.ActiveFlows[0].ID == old.ID {
+		t.Fatal("post-Clear frame reused the stale flow")
+	}
+	if v.ActiveFlows[0].UpBytes != 0 || v.ActiveFlows[0].DownBytes != 3 {
+		t.Fatalf("post-Clear counters: %+v", v.ActiveFlows[0])
+	}
+	newID := v.ActiveFlows[0].ID
+	if got := s.Packets(old.ID); len(got) != 0 {
+		t.Fatalf("cleared flow retained %d packets", len(got))
+	}
+	pk := s.Packets(newID)
+	if len(pk) != 1 || pk[0].Direction != DirDown || string(pk[0].Raw[pk[0].PayloadOffset:]) != "new" {
+		t.Fatalf("new group packets: %+v", pk)
+	}
+
+	// Closing the new group records only post-Clear bytes.
+	r.handleFrame(gr61BuildFrame(t, TCP, localIP, peerIP, 51000, 443, 0x01, nil), time.Now())
+	r.handleFrame(gr61BuildFrame(t, TCP, peerIP, localIP, 443, 51000, 0x11, nil), time.Now())
+	v = s.Snapshot()
+	if len(v.Records) != 1 {
+		t.Fatalf("post-Clear records: %+v", v.Records)
+	}
+	rec := v.Records[0]
+	if rec.ID != newID || rec.UpBytes != 0 || rec.DownBytes != 3 {
+		t.Fatalf("post-Clear record mixes old data: %+v", rec)
+	}
+}
+
+func TestGR61PassivePCAPRoundTrip(t *testing.T) {
+	const localIP, peerIP = "192.168.1.20", "192.168.1.1"
+	s, _ := gr61TestSession(t, Config{Mode: ModePassive, InterfaceIndex: 2, Exit: Direct})
+	local, _ := netip.ParseAddr(localIP)
+	r := newPassiveRunner(s, []netip.Addr{local}, netip.Addr{}, false)
+	req := []byte("GET /x HTTP/1.1\r\nHost: example.test\r\n\r\n")
+	resp := []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+	r.handleFrame(gr61BuildFrame(t, TCP, localIP, peerIP, 51000, 443, 0x02, nil), time.Now())
+	r.handleFrame(gr61BuildFrame(t, TCP, localIP, peerIP, 51000, 443, 0x18, req), time.Now())
+	r.handleFrame(gr61BuildFrame(t, TCP, peerIP, localIP, 443, 51000, 0x18, resp), time.Now())
+
+	packets := s.AllPackets(PacketFilter{})
+	if len(packets) != 3 {
+		t.Fatalf("captured packets: %d", len(packets))
+	}
+	var buf bytes.Buffer
+	n, err := writePCAP(&buf, packets)
+	if err != nil || n != len(packets) {
+		t.Fatalf("writePCAP: n=%d err=%v", n, err)
+	}
+	arc, err := readPCAP(&buf, "gr61-passive")
+	if err != nil {
+		t.Fatalf("readPCAP: %v", err)
+	}
+	if len(arc.Packets) != len(packets) || len(arc.Records) != 1 {
+		t.Fatalf("round trip: packets=%d records=%d", len(arc.Packets), len(arc.Records))
+	}
+	rec := arc.Records[0]
+	if rec.Target != peerIP+":443" || rec.UpBytes != int64(len(req)) || rec.DownBytes != int64(len(resp)) {
+		t.Fatalf("round-trip record: %+v", rec)
+	}
+}
+
+func TestGR61PassiveRejectsLooseLengths(t *testing.T) {
+	const localIP, peerIP = "192.168.1.20", "192.168.1.1"
+	s, _ := gr61TestSession(t, Config{Mode: ModePassive, InterfaceIndex: 2, Exit: Direct})
+	local, _ := netip.ParseAddr(localIP)
+	r := newPassiveRunner(s, []netip.Addr{local}, netip.Addr{}, false)
+
+	cases := []struct {
+		name  string
+		frame []byte
+	}{
+		{"ipv4 total below header", func() []byte {
+			f := gr61BuildFrame(t, TCP, localIP, peerIP, 51000, 443, 0x02, nil)
+			binary.BigEndian.PutUint16(f[16:18], 10)
+			return f
+		}()},
+		{"ipv4 total truncated", func() []byte {
+			f := gr61BuildFrame(t, TCP, localIP, peerIP, 51000, 443, 0x02, nil)
+			binary.BigEndian.PutUint16(f[16:18], 4096)
+			return f
+		}()},
+		{"udp length zero", func() []byte {
+			f := gr61BuildFrame(t, UDP, localIP, peerIP, 53000, 53, 0, []byte("q"))
+			binary.BigEndian.PutUint16(f[38:40], 0)
+			return f
+		}()},
+		{"udp length oversize", func() []byte {
+			f := gr61BuildFrame(t, UDP, localIP, peerIP, 53000, 53, 0, []byte("q"))
+			binary.BigEndian.PutUint16(f[38:40], 1000)
+			return f
+		}()},
+	}
+	for _, tc := range cases {
+		r.handleFrame(tc.frame, time.Now())
+	}
+	if got := s.Snapshot().Active; got != 0 {
+		t.Fatalf("loose lengths opened %d flows", got)
+	}
+	if got := len(s.AllPackets(PacketFilter{})); got != 0 {
+		t.Fatalf("loose lengths stored %d packets", got)
 	}
 }

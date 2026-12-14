@@ -157,9 +157,10 @@ func (a *App) gr53RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr5
 				})
 			})
 			if ctrl.snapshot.State == capture.Running && ctrl.snapshot.ListenAddr != "" {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, fmt.Sprintf(m.ListenAddrActiveFmt, ctrl.snapshot.ListenAddr)).
-						FontSize(12).FontWeight(600).TextColor(p.Success).Grow(1).MinWidth(0)
+						FontSize(12).FontWeight(600).TextColor(p.Success).MinWidth(0).
+						SingleLine().Ellipsis("…")
 					a.copyAddrIconButton(c, p, m, ctrl.snapshot.ListenAddr)
 				})
 			} else {

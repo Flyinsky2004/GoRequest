@@ -663,3 +663,27 @@
 - 修复 commit：无独立修复提交，在首次提交前的工作区当场修正（本卡提交哈希见 result.txt）。
 - Done right: 替换整段渲染代码前先列出原调用链的属性与数据来源，Edit 后逐行对照 diff 确认属性无丢失；新增控件必须从调用点传入实际值，提交前用 `gofmt`、包构建与 `git diff` 逐 hunk 复查。
 - Seen 1× (2026-12-14).
+
+**并行卡的公开接缝符号必须用本卡独占前缀命名，不能占用通用名。**
+- 2026-12-14 GR61-K 首轮 `2e9df9f` 在 `internal/capture/passive.go` 定义 `passiveOpenError` 与 `passiveService`，与 M 的平台实现同名，四路真实组合编译失败；K 独立 overlay 编译无法发现。
+- 修复 commit：本轮返修提交（哈希见 result.txt），改为 `passiveSessionOpenError`/`passiveSessionService` 并同步测试。
+- Done right: 平台卡只共享 SPEC 约定的 `openPassiveSource`，其余泛型符号统一加本卡/会话前缀；交付前列出新包级符号与并行卡声明对照，组合验收必须用真实实现而非只有 overlay 占位。
+- Seen 1× (2026-12-14).
+
+**抓包 Clear 推进代次后，被动流表必须在下一次可观测帧上换组，否则同一长连接永远不再显示。**
+- `2e9df9f` 的 `passiveRunner` 只按 tuple 复用条目；`Session.Clear` 重建设备存储并递增 generation 后，旧 flow 的 `captureIP` 被代次守卫丢弃，runner 仍持续喂旧条目，长连接直到重连都不再产生可见记录。用户退回指出。
+- 修复 commit：本轮返修提交（哈希见 result.txt）；下一帧先 `Finish` 失效旧流（代次不符会 forget 旧 tuple 预留），再以当前代次 `Begin` 新组，并补 Clear+同元组新流与 PCAP 写出重开回归。
+- Done right: 被动 flow 条目额外核对 `flow.generation == session.log.generation`；发现不一致时先结束旧流再建新组，旧包组/尾包不得混入新记录；回归覆盖清空后续包、新组计数、旧 ID 无包与 PCAP 往返。
+- Seen 1× (2026-12-14).
+
+**实时抓包不能复用离线 pcap 解码的长度宽松容忍，必须先做严格帧校验。**
+- `2e9df9f` 的 `handleFrame` 直接依赖 `pcapDecodePacket`；该函数为离线导入容忍 IPv4 TotalLen 小于首部或大于捕获长度、UDP 长度为 0 或与 IP 载荷不符，实时会话会把这些坏帧记成流/数据包。
+- 修复 commit：本轮返修提交（哈希见 result.txt），新增 `passiveFrameIP` 严格校验后再解码。
+- Done right: 实时路径单独校验 Ethernet/VLAN 偏移、IPv4 版本/IHL/TotalLen（小于 IHL 或大于捕获长度拒绝）、TCP/UDP 最小长度与 UDP 长度精确匹配；用合成坏长度帧断言不建流、不存包，同时保留离线导入的宽松行为。
+- Seen 1× (2026-12-14).
+
+**多个长标签的选项不要挤进横排分段控件，状态值旁的操作图标不能靠文字 Grow 推到位。**
+- 2026-12-14 GR61-K 首轮 `2e9df9f` 的网卡选择把“名称 + IPv4”放进横排 Segments，多个长名称会挤没；监听地址文字 `Grow(1)` 把复制 icon 推到行最右，脱离值。
+- 修复 commit：本轮返修提交（哈希见 result.txt），网卡改用 `uikit.Select`（冻结时 `Disabled` 且忽略 Changed），地址文字去除 `Grow(1)`、间距 6、图标固定 `Shrink(0)`。
+- Done right: 候选多且标签长时使用下拉或有界可滚选项，并在冻结态禁用控件与回调；值旁 icon 用自然宽度文字 + 小间距 + 固定尺寸按钮，避免布局把关联控件分离。
+- Seen 1× (2026-12-14).

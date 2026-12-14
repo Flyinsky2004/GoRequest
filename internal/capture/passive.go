@@ -173,17 +173,17 @@ func openPassiveSession(ctx context.Context, s *Session) (Service, error) {
 	runner := newPassiveRunner(s, local, target, hasTarget)
 	source, err := openPassiveSource(ctx, cfg.InterfaceIndex, runner.handleFrame)
 	if err != nil {
-		return nil, passiveOpenError(err)
+		return nil, passiveSessionOpenError(err)
 	}
 	if source == nil {
 		return nil, ErrDeviceUnavailable
 	}
-	return &passiveService{source: source, runner: runner}, nil
+	return &passiveSessionService{source: source, runner: runner}, nil
 }
 
-// passiveOpenError keeps only the fixed capture sentinels the platform
+// passiveSessionOpenError keeps only the fixed capture sentinels the platform
 // contract allows and never publishes raw OS or driver text.
-func passiveOpenError(err error) error {
+func passiveSessionOpenError(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -198,15 +198,15 @@ func passiveOpenError(err error) error {
 	return ErrDeviceUnavailable
 }
 
-// passiveService owns the platform source and the local flow tracker.
-type passiveService struct {
+// passiveSessionService owns the platform source and the local flow tracker.
+type passiveSessionService struct {
 	source Service
 	runner *passiveRunner
 	once   sync.Once
 	err    error
 }
 
-func (p *passiveService) Serve(ctx context.Context) error {
+func (p *passiveSessionService) Serve(ctx context.Context) error {
 	if p == nil || p.source == nil || p.runner == nil {
 		return ErrService
 	}
@@ -222,7 +222,7 @@ func (p *passiveService) Serve(ctx context.Context) error {
 // Close is idempotent, safe before Serve, and finishes every tracked flow so
 // Session cleanup can join its workers. The source contract guarantees no
 // emit call after Close returns.
-func (p *passiveService) Close() error {
+func (p *passiveSessionService) Close() error {
 	if p == nil {
 		return nil
 	}

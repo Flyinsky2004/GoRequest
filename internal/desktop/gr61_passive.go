@@ -37,16 +37,6 @@ func (c *gr53CaptureController) displayPassiveInterfaceIndex() int {
 	return c.passiveIfaceIndex
 }
 
-func (c *gr53CaptureController) passiveInterfaceOption() int {
-	index := c.displayPassiveInterfaceIndex()
-	for i, iface := range c.passiveIfaces {
-		if iface.Index == index {
-			return i
-		}
-	}
-	return 0
-}
-
 func (c *gr53CaptureController) selectedPassiveInterface() (capture.PassiveInterface, bool) {
 	index := c.displayPassiveInterfaceIndex()
 	for _, iface := range c.passiveIfaces {
@@ -91,6 +81,36 @@ func (c *gr53CaptureController) refreshPassiveInterfaces() {
 	if c.passiveIfaceIndex != previous {
 		c.startErr = nil
 	}
+}
+
+// passiveInterfaceLabels renders one option label per enumerated interface:
+// name plus its first IPv4 address. The drop-down keeps long labels on one
+// line instead of squeezing a horizontal segment row.
+func (c *gr53CaptureController) passiveInterfaceLabels() []string {
+	if c == nil {
+		return nil
+	}
+	labels := make([]string, 0, len(c.passiveIfaces))
+	for _, iface := range c.passiveIfaces {
+		label := iface.Name
+		if len(iface.IPv4) > 0 {
+			label += " · " + iface.IPv4[0]
+		}
+		labels = append(labels, label)
+	}
+	return labels
+}
+
+// passiveInterfaceLabelIndex finds the displayed (possibly frozen) selection
+// among passiveIfaces; -1 means none.
+func (c *gr53CaptureController) passiveInterfaceLabelIndex() int {
+	index := c.displayPassiveInterfaceIndex()
+	for i, iface := range c.passiveIfaces {
+		if iface.Index == index {
+			return i
+		}
+	}
+	return -1
 }
 
 // GR53CaptureSetPassiveInterface selects one enumerated interface by index.
@@ -139,22 +159,26 @@ func (a *App) gr61RenderPassiveConfig(c *ui.Context, p uikit.Palette, m *gr53Cap
 		}
 	}
 	field(m.PassiveInterfaceLabel, func() {
-		if len(ctrl.passiveIfaces) == 0 {
+		labels := ctrl.passiveInterfaceLabels()
+		if len(labels) == 0 {
 			ui.Text(c, m.PassiveInterfaceNone).FontSize(12).TextColor(p.Muted)
 		} else {
-			idx := ctrl.passiveInterfaceOption()
-			entries := make([]uikit.TabEntry, 0, len(ctrl.passiveIfaces))
-			for _, iface := range ctrl.passiveIfaces {
-				label := iface.Name
-				if len(iface.IPv4) > 0 {
-					label += " · " + iface.IPv4[0]
-				}
-				entries = append(entries, uikit.TabEntry{Label: label, Disabled: frozen})
+			idx := ctrl.passiveInterfaceLabelIndex()
+			if idx < 0 {
+				idx = 0
 			}
-			seg, changed := uikit.Segments(c, p, &idx, entries)
-			seg.FillWidth()
-			if changed && !frozen && idx >= 0 && idx < len(ctrl.passiveIfaces) {
-				a.GR53CaptureSetPassiveInterface(ctrl.passiveIfaces[idx].Index)
+			current := labels[idx]
+			sel := uikit.ActionCursor(
+				uikit.Select(c, &current, labels, uikit.SameIcon(uikit.IconServer)).
+					FillWidth().Disabled(frozen).Label(m.PassiveInterfaceLabel),
+			)
+			if sel.Changed() && !frozen {
+				for i, label := range labels {
+					if label == current {
+						a.GR53CaptureSetPassiveInterface(ctrl.passiveIfaces[i].Index)
+						break
+					}
+				}
 			}
 		}
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
