@@ -1,0 +1,83 @@
+# GR62-C 结果
+
+任务：抓包接入、搜索和详情对照（UX10、11、12）
+基线：b66381279dd252456c897af8226f470d2200d1cf
+分支/工作树：claude/gr62-c / /Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-c
+提交：b6da98b05c338138e38d7107b4b7831db2144ad5
+结论：构建级通过，测试未跑。
+
+## 逐项结果
+
+1. UX10 接入方式（已完成源码与回归源码）
+   - 标题行新增接入模式徽标，状态徽标保留在旁边。
+   - 只有快照状态为 Running 且模式为本机代理、`snapshot.ListenAddr` 非空时，才显示实际监听地址和紧邻复制图标；复制仍调用现有 `copyAddrIconButton`。
+   - 未启动/已停止/失败的本机代理草稿显示「配置端口 %s」，不冒充实监听；启动中、停止中、PCAP 离线、TUN、网卡被动均不显示地址。
+   - 零记录时按当前模式给出下一步（代理/ TUN / 被动），其下保留原有 `NoRecords` 内存隐私说明；筛选为空仍显示无匹配提示和重置按钮；设置入口、错误横幅未改。
+   - 窄窗（<680）把接入地址和操作按钮折到标题行下方，复制图标保持紧邻地址。
+
+2. UX11 搜索（已完成源码与回归源码）
+   - `gr53CaptureVisibleRecords` 签名与返回语义不变，匹配改为 `gr62cMatchesQuery`，覆盖 Target、HTTP 方法/路径/Host、状态码（含 `HTTP 422` 形式）、DNS 类型/查询名、会话摘要及可见协议徽标；忽略大小写与首尾空格。
+   - 不读取原始正文、Cookie 或完整报文，不对每条记录做详情/包提取；查询在扫描前规范化一次，扫描保持线性。
+   - 保留新到旧、limit 之前的总数、协议筛选交集、清除/重置（同时清文本与协议筛选）、实时与离线同路径；双语占位提示更新为「按目标、路径、方法或状态过滤」。
+   - 回归覆盖同端口 /search、/error、/list，分别搜 `/error`、`422`、`8080`，DNS 摘要，协议筛 DNS 后端口搜索为 0，以及 UI 筛选、匹配总数与重置。
+
+3. UX12 紧凑行、密度与可调详情（已完成源码与回归源码）
+   - 默认紧凑：固定 48 DIP（border-box）两行行；第一行时间/协议/活动态/目标，第二行路径摘要后紧跟状态与耗时，字节统计保持行右；目标与摘要均截断+Tooltip，选中、悬停、点击、IP 归属提示保留。
+   - 结果标题行提供显式「紧凑 / 舒适」Segments；舒适沿用原三行（窄窗四行）布局并显示出口标签。密度存于控制器，仅用户切换时改变，不会每帧强制回紧凑。
+   - 停靠详情改为 `ui.SplitVerticalPercent` 可拖分栏，双击恢复默认；记录列表与详情按实测高度夹紧，保证记录区至少容纳 5 条紧凑行、详情至少 180 DIP；窗口过矮放不下两者时退回 50/50。
+   - 停靠详情面板改为固定标题行 + 可滚动正文，低高度可滚动；详情大窗口仍沿用原 modal 滚动。
+   - 「在请求页打开」移到详情标题固定区，HTTP 页签内不再画第二个同名按钮；仅当 flowExchange 存在、非加密（CONNECT/HTTPS/QUIC）、有非空方法与 URL/Host 时显示。打开仍只创建内存草稿并返回请求页，不发送、不落盘；返回保留筛选与选择；草稿命名逻辑未改。
+
+4. 文件与接线
+   - 未修改 `internal/capture`、助手、驱动、权限、持久化、go.mod/go.sum、账本、公共入口（app.go/workspace.go/project_state.go/tab.go/manager.go/i18n.go/nav.go）。
+   - 本卡不需要公共补丁；无 overlay，无 integration.patch。
+   - SPEC.md 未修改、未提交；result.txt 未提交；未 push/合并/rebase/切换分支，未操作其他工作树。
+
+## 实际改动文件
+
+- M internal/desktop/capture_controller.go（控制器新增 density/dock 状态与测量 Handle；可见记录搜索接入 gr62cMatchesQuery）
+- M internal/desktop/capture_ui.go（标题接入摘要；结果标题密度开关；零记录分模式提示；停靠分栏与正文滚动；紧凑行）
+- M internal/desktop/capture_i18n.go（FilterPlaceholder 双语更新）
+- M internal/desktop/capture_inspect_ui.go（详情标题固定区打开动作；移除 HTTP 页签内重名按钮；停靠正文滚动）
+- A internal/desktop/gr62c_capture_i18n.go（本卡私有双语消息）
+- A internal/desktop/gr62c_capture_ui.go（匹配、接入摘要、密度、分栏夹紧、可重放守卫等辅助）
+- A internal/desktop/gr62c_capture_test.go（TestGR62C* 回归源码）
+
+## 分栏与显示计算
+
+- 紧凑行高 48 DIP（含 padding 12、border 2），行间距 6 DIP；5 行 = 5×48 + 4×6 = 264 DIP。
+- 记录区最小高度另留一个间距的取整余量：`gr62cMinRecordsPaneHeight = 5×48 + 5×6 = 270 DIP`。
+- 分栏偏好默认记录区 45%；每帧按上一次实测分栏高度 h 夹紧：
+  - panes = h − 1（1 DIP 分隔线）
+  - 记录区下限 share = 270 / panes × 100
+  - 详情区下限 share = (panes − 180) / panes × 100
+  - 两者冲突时返回 50%，由两侧内部滚动保底；夹紧值不回写偏好，拖动按增量写回。
+- 1320×860 估算：分栏约 540 DIP 时有效记录 share ≈ 270/539×100 ≈ 50.1%，记录区 270 DIP（≥5 行），详情区约 269 DIP；只要实测 panes ≥ 451 DIP 即可同时满足两个下限。
+- 详情正文视口 = 详情区 − 面板 padding 20 − 固定标题行约 24 − 间距 8；低高度时正文 Scroll 滚动，标题与操作固定。
+
+## 实际命令与结果
+
+均在工作树根目录执行，未运行任何测试用例：
+
+```sh
+gofmt -l <本卡 7 个 Go 文件>        # 无输出
+git diff --check                     # 退出 0
+git diff --cached --check            # 退出 0
+go build -p 2 ./...                  # 退出 0
+go vet -p 2 ./...                    # 退出 0
+go test -p 2 -exec=/usr/bin/true -run '^$' ./...   # 退出 0（仅编译测试，-exec 替换执行）
+```
+
+提交前按白名单逐个 `git add`，审阅暂存后本地提交 b6da98b；提交后 `git status --short` 仅剩未跟踪的 SPEC.md。
+
+## 未执行项与原因
+
+- 按本轮 YOLO 构建级要求，未执行 `go test`（含 `go test ./internal/doccheck`）与任何 UI/集成用例；所有新回归只编译未运行。
+- 未启动桌面窗口、未启用助手、未抓包、未访问网络；亮暗主题、真实分栏拖动/双击、窄窗实际像素与“至少 5 行”只能在后续执行测试或实机复核。
+- 未执行 `go test -race`（本轮禁止执行测试）。
+- 既有测试兼容性仅做静态核对，未运行：停靠详情改为分栏后，`TestGR59CaptureInspectFlowPacketsAndHex`、`TestGR60CaptureInspectDockModalToggleAndCopy`、`TestGR61InspectCopyIconGeometryAndClipboard` 等仍通过固定标题与正文首屏操作；按 1240×900 估算详情正文约 260 DIP，Src 字段、重复头、请求/响应复制与 Hex 工具栏位于首屏。若后续实测首屏不足，应调整默认分栏偏好或在测试中滚动正文，而不是降低断言。
+- 既有窄窗几何测试（540×680）新增一行接入摘要后，标题操作仍在独立行；记录搜索占位文案变化由测试动态读取 `m.FilterPlaceholder`，无需改旧断言。
+
+## 与 SPEC 的偏差/冲突
+
+无。实施方案与现有代码未发生无法在本卡内解决的实质冲突，未改变方案路线。

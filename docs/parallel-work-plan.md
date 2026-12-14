@@ -38,7 +38,7 @@
 
 ## 3. Worktree 分组与完成清单
 
-- [ ] **GR62 桌面端易用性。** [16 项实机走查](design/desktop-ux-review-2026-12-15.md) 分六路实施，构建级通过，待集成和实机复测，见 §62。
+- [ ] **GR62 桌面端易用性。** [16 项实机走查](design/desktop-ux-review-2026-12-15.md) 分六路实施，已合入 main，构建级通过，测试及实机复测待验，见 §62。
 
 - [ ] **GR61 网卡被动抓包与详情交互。** 已合入 main，macOS BPF 空列表已修复，部分自动化通过，实机待验。见 §61。
 - [ ] **GR60 Windows 导入、TUN 与抓包体验。** 已合入 main，构建级通过，测试及实机待验。见 §60。
@@ -137,12 +137,12 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR62-Q | Claude Code | `../.worktrees/gr62-q` / `claude/gr62-q` | 待集成 | `cf66910`、`9435093`、`b68fa5f` | Herdr `t1pn`，UX01，见 §62 |
-| GR62-R | Claude Code | `../.worktrees/gr62-r` / `claude/gr62-r` | 待集成 | `e1ed08a`、`7ee52fa`、`94a398b` | Herdr `t1pp`，UX02、03、09、16，见 §62 |
-| GR62-H | Claude Code | `../.worktrees/gr62-h` / `claude/gr62-h` | 待集成 | `fe62e3b`、`2e708d3`、`9cded0e` | Herdr `t1pq`，UX04、07、08，见 §62 |
-| GR62-N | Claude Code | `../.worktrees/gr62-n` / `claude/gr62-n` | 待集成 | `d557a1a`、`48d9c2c`、`93568ac` | Herdr `t1pr`，UX05、06、13，见 §62 |
-| GR62-C | Claude Code | `../.worktrees/gr62-c` / `claude/gr62-c` | 待集成 | `b6da98b` | Herdr `t1ps`，UX10、11、12，见 §62 |
-| GR62-I | Claude Code | `../.worktrees/gr62-i` / `claude/gr62-i` | 待集成 | `b5598d6`、`c341366` | Herdr `t1pt`，UX14、15，见 §62 |
+| GR62-Q | Claude Code | `../.worktrees/gr62-q` / `claude/gr62-q`（已清理） | 待验收（已合入，构建级通过） | `cf66910`、`9435093`、`b68fa5f` / `98df5ef`、`8d1e028`、`a394200` | Herdr `t1pn` 已关闭；UX01，见 §62 |
+| GR62-R | Claude Code | `../.worktrees/gr62-r` / `claude/gr62-r`（已清理） | 待验收（已合入，构建级通过） | `e1ed08a`、`7ee52fa`、`94a398b` / `813db6c`、`04e91f0`、`4a2b9bf` | Herdr `t1pp` 已关闭；UX02、03、09、16，见 §62 |
+| GR62-H | Claude Code | `../.worktrees/gr62-h` / `claude/gr62-h`（已清理） | 待验收（已合入，构建级通过） | `fe62e3b`、`2e708d3`、`9cded0e` / `bb93e99`、`cf2e8ab`、`16289fa` | Herdr `t1pq` 已关闭；UX04、07、08，见 §62 |
+| GR62-N | Claude Code | `../.worktrees/gr62-n` / `claude/gr62-n`（已清理） | 待验收（已合入，构建级通过） | `d557a1a`、`48d9c2c`、`93568ac` / `84fda81`、`320f6ab`、`d21c0b6` | Herdr `t1pr` 已关闭；UX05、06、13，见 §62 |
+| GR62-C | Claude Code | `../.worktrees/gr62-c` / `claude/gr62-c`（已清理） | 待验收（已合入，构建级通过） | `b6da98b` / `d92dc2a` | Herdr `t1ps` 已关闭；UX10、11、12，见 §62 |
+| GR62-I | Claude Code | `../.worktrees/gr62-i` / `claude/gr62-i`（已清理） | 待验收（已合入，构建级通过） | `b5598d6`、`c341366` / `3a34ae1`、`857b4b6` | Herdr `t1pt` 已关闭；UX14、15，见 §62 |
 | GR61-M | Claude Code | `../.worktrees/gr61-m` / `claude/gr61-m`（已清理） | 待验收（已合入，构建级通过） | `59aa1d3`、`288bd81` | Herdr `t1p5`，macOS BPF 与授权，见 §61 |
 | GR61-W | Claude Code | `../.worktrees/gr61-w` / `claude/gr61-w`（已清理） | 待验收（已合入，构建级通过） | `383254f`、`077c4a2` | Herdr `t1p7`，Windows Npcap，见 §61 |
 | GR61-K | Claude Code | `../.worktrees/gr61-k` / `claude/gr61-k`（已清理） | 待验收（已合入，构建级通过） | `3bc2bfa`、`c5629b4`、`c257b96` | Herdr `t1p6`，共享会话及设置，组合依赖 M/W，见 §61 |
@@ -1889,10 +1889,12 @@ go test -p 2 -exec=/usr/bin/true -run '^$' ./...
 | C `b6da98b` | 0，无输出 | 0 | 0 | 0 | 运行地址取自代理快照。筛选仅读记录摘要，详情入口只创建草稿。 |
 | I `c341366` | 0，无输出 | 0 | 0 | 0 | 自动名称结合导入 ID 与标题判断。单条 cURL 默认收起文件和 ID 明细，遮蔽未知请求头值，开始新导入后清除旧跳转。 |
 
-逐路从共同基线核对改动范围、依赖和调用方，未发现超出授权范围的文件、硬编码密钥、测试后门或新增依赖。六路共有 55 个不同的 Go 文件。主会话用 Go overlay 指向各自分支文件，把 app.go、workspace.go、tab.go 的非重叠改动按基线位置叠加到临时文件。上述三条 Go 命令在子命令后加 `-overlay=<临时映射>` 再执行一次，输出 BUILD_OK、VET_OK、TEST_COMPILE_ONLY_OK，均退出 0。主线源码未变更。
+表中为变基前派工哈希；变基合入后的提交见 §6。逐路从共同基线核对改动范围、依赖和调用方，未发现超出授权范围的文件、硬编码密钥、测试后门或新增依赖。六路共有 55 个不同的 Go 文件。主会话用 Go overlay 指向各自分支文件，把 app.go、workspace.go、tab.go 的非重叠改动按基线位置叠加到临时文件。上述三条 Go 命令在子命令后加 `-overlay=<临时映射>` 再执行一次，输出 BUILD_OK、VET_OK、TEST_COMPILE_ONLY_OK，均退出 0。主线源码未变更。
 
 **构建级通过，测试未跑。** true 替代测试二进制执行，未运行 doccheck 或 UI 用例。实机待复核首次进入和保存、输入法候选与快捷键、历史焦点和取消耗时、抓包默认五行、响应展开二十行及滚动保持。混合附加参数仍沿用原发送端排序和重编码规则，鉴权注入项不在编辑预览内。响应归属按环境 ID 区分，同一环境内仅变量值变化可能无法识别。
 
-### 62.2 待确认操作
+### 62.2 主线合并与清理
 
-六分支均保留，尚未合入 main。等待用户分别确认逐个合入和合入后的清理。合入时核对 R 与 H 的发送失败分支、Q 与 R 与 N 的工作区入口，保留并去重各分支 LESSONS.md 改动。每次合入及最终主线都要复核构建。清理范围仅限 §6 中六个已合入分支及其工作树、相应任务文件、六个 Herdr 任务终端及协调终端和本轮专用空间。未推送、未打包、未替换已安装应用。
+2026-12-15 经用户确认「全部合并并清理」后，Codex 按 C、I、Q、H、N、R 先后把六个分支变基到本地 main 并逐路快进合入；合入到 R 后因用量上限中止，未完成最终复核与清理。主会话续做：核对六路均已是 main 祖先（`git branch --merged main` 无未合入分支），按 §62.1 在最终 main 重跑 `git diff --check b663812`、Go 格式检查、`go build -p 2 ./...`、`go vet -p 2 ./...`、`go test -p 2 -exec=/usr/bin/true -run '^$' ./...` 与 `go test ./internal/doccheck`，均退出 0；测试仍只编译，未执行用例。
+
+变基后哈希见 §6，六份 result.txt 归档于 [docs/task-results/gr62/](task-results/gr62/)；integration.patch 为派工时临时补丁，接线已进入提交，不随归档保留。LESSONS.md 保留并合并六路修订，主线无冲突；Q 与 I 对同一条复盘的改动已同时保留。清理范围按原约定限于六个已合入分支、工作树、SPEC.md/result.txt/integration.patch、六个 Herdr 任务终端（`t1pn`、`t1pp`、`t1pq`、`t1pr`、`t1ps`、`t1pt`）、协调终端 `t1pm` 和专用空间 `spff0fbb696fd764ea1e193eb2cd4577ff`；工作树与分支已移除，空间关闭返回 `ok:true`，复查只剩主工作树、`main` 和其余无关终端。未推送、未打包、未替换已安装应用。

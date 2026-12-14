@@ -1,0 +1,190 @@
+# GR62-I 交付记录（result.txt）
+
+- 任务：GR62-I 导入预览与标签辨识（UX14、UX15）
+- 工作树：/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-i
+- 分支：claude/gr62-i
+- 共同基线：b66381279dd252456c897af8226f470d2200d1cf
+- 本地提交：
+  - `b5598d6b9bc88702b8cf38de5c91777f685cf21c` 首轮实现
+    （feat(gr62-i): derive endpoint tab labels and safe cURL import preview）
+  - `c34136678db64870e3e2dabf204b59100c5464f4` 首轮验收退修（当前 HEAD）
+    （fix(gr62-i): address import preview and tab label review findings）
+- 结论：**构建级通过，测试未跑**（本轮 YOLO 仅编译测试，未执行任何测试）
+  - 未 push、未合并、未 rebase、未切换分支、未操作其他工作树。
+
+## 0. 首轮验收退回项与修复（c341366）
+
+1. **单条 cURL 明细默认折叠**
+   - `OpenImportModal` 按来源设置 `ImportDetailsOpen`：cURL 为 false，
+     Postman/便携包保持 true；弹窗内切换来源也按新来源重置。
+   - 风险信息不受折叠影响：摘要、冲突、敏感槽/变量、损失仍在文件/ID 明细之前
+     可见；非 cURL 预览布局与原流程一致。
+   - 新增回归：`TestGR62IDetailsDefaultCollapsedOnlyForCURL`，中文用例
+     `TestGR62ICURLSummaryRendersAndConflictStaysVisible` 同步改为“默认折叠→展开”
+     并继续断言冲突可见。
+
+2. **上次“查看请求”跳转失效，撤销保持独立**
+   - 新输入（命令/目标/文件路径编辑）、切换来源、打开弹窗、调用
+     `StageImportPreview`（含失败）都会清空 `LastImportedIDs`，因此不再基于上次
+     `LastReceipt` 显示“查看请求”。
+   - `LastReceipt` 不受影响，`Undo Last Import` 始终可用；撤销成功后同时清空
+     计划、陈旧标记和跳转目标。
+   - 新增回归：`TestGR62INewAttemptInvalidatesViewTarget`（输入编辑与新预览失败两条
+     路径均断言无“查看请求”、仍有“撤销上次导入”）。
+
+3. **自动名识别结合导入 ID 规则**
+   - 新增 core 只读判定 `GR62IImportedRequestID(id, name)`：接受
+     `req-` + `sanitizeSlug(name)` 以及冲突策略产生的 `-copy` / `-copy-N` 后缀；
+     `Project.NewRequest` 的 `slug(name)`（无 `req-` 前缀）与重命名后的旧 ID
+     不再匹配。
+   - `gr62iTabAutoDisplay` 的 cURL 分支在匹配 `METHOD + endpoint` 前先要求该 ID
+     来源成立；手写 `POST orders`（ID `post-orders`）与重命名导入保持原样。
+   - 新增回归：core `TestGR62IImportedRequestID`（两种冲突后缀、无前缀、重命名、
+     非法后缀）与 desktop `TestGR62IAutoNamesRequireImportID`；
+     `TestGR62ITabLabelsDeriveAutoNames` 增加 `-copy`、`-copy-2` 用例。
+
+4. **摘要脱敏收紧**
+   - 请求头分三类：Authorization/Proxy-Authorization/Cookie/Set-Cookie 走现有
+     Redactor 规则；少量已知安全头（Content-Type、Accept 系列、User-Agent、
+     Cache-Control、Content-Length）显示脱敏值；其余未知头只显示名称、值统一 `***`。
+   - 敏感查询值仅当整段匹配一个完整 `{{secret.name}}` 引用时才保留引用，
+     任何混合文本（如 `prefix{{secret.token}}suffix`）整段变成 `***`。
+   - 回归断言：未知头 `X-Trace: ***` 且原值不出现、混合引用 `***`、完整引用可读。
+
+## 1. 逐项完成情况
+
+### UX14 用接口名区分标签（完成）
+
+- 新增 `internal/desktop/gr62i_tabs.go`：展示层派生标签，不改存储的请求名。
+  - cURL 导入的自动名（`METHOD endpoint`，如 `POST orders`）显示为端点 `/orders`；
+    根路径回退主机；方法徽标只出现一次（`POST /orders`）。
+  - 抓包草稿的自动名（`METHOD URL`，ID 前缀 `capture-draft-`）显示为 URL 路径
+    （`GET /error`）；标题被 80 字节截断时按前缀匹配仍能派生端点。
+  - 手写名与重命名保持原样；自动判定结合导入 ID 规则（`req-<slug>` 及
+    `-copy[-N]` 冲突后缀），手写或重命名后 slug 不匹配时不派生。
+  - 同路径不同主机：标签冲突时在路径后追加 `· host`，打开标签菜单同样加主机；
+    同主机重复仍用现有 `(2)` 后缀。完整名称/脱敏地址放在标签 tooltip
+    （`scheme://host/path`，不含 userinfo、query、fragment）。
+  - `tab_bar.go` 的协议徽标、标题、可访问 label、tooltip 与 `uniqueTabLabels` 菜单
+    统一使用派生显示名；脏点、键盘、关闭、右键、重命名逻辑未改。
+- 未修改 `capture_inspect_ui.go`、`tab.go`、`project_state.go` 等禁改文件。
+
+### UX15 简化单条 cURL 预览（完成）
+
+- `internal/core/gr62i_curl_summary.go`：私有摘要
+  `CURLPreviewSummary`/`CURLSummaryItem`/`CURLSummaryBody`，由 `StageCURLImport`
+  用同一已解析请求和同一 `Redactor` 生成，只读入口
+  `(*ImportPlan).CURLSummary() (CURLPreviewSummary, bool)` 返回副本；非 cURL
+  计划返回 false。摘要不进入 `ImportPreview` 或任何可序列化变更记录。
+  - 内容：方法、脱敏 `scheme://host/path`（去 userinfo/query）、查询项
+    （`source=ios` 可辨认；敏感键整段遮蔽，完整 `{{secret.x}}` 引用可读）、
+    请求头（名称保留；未知头只显名并遮蔽值）、正文类型/长度/JSON 字段名/
+    表单字段名/二进制本地槽位。
+  - 有界：查询与头各最多 8 项（记录省略数），JSON/表单字段最多 12 个，
+    单值按 rune 截断 80 字符，不切断 UTF-8。
+  - 未执行 shell、未读取被引用的本地文件，复用现有 tokenizer 与 secrets 绑定。
+- `import_export_ui.go`：cURL 预览先显示摘要与风险信息；文件变更与 ID 映射
+  **默认折叠**在“展开文件与 ID 明细”开关后。非 cURL（Postman/便携包）预览布局
+  保持原流程。
+- 陈旧预览：编辑 cURL 命令、目标文件夹、目标环境或导入文件路径时立即丢弃已暂存
+  计划并显示“命令或目标已修改，请重新生成预览”；确认按钮此时不可用。切换来源、
+  预览失败、撤销都会清理过期状态。
+- 新文案位于独立双语文件 `internal/desktop/gr62i_i18n.go`，未改 `i18n.go`。
+
+### 成功后的“查看请求”与旧请求保护（完成）
+
+- `ConfirmAndApplyImport` 仅把本次真正 create/update/rename 的请求 ID 记为
+  `LastImportedIDs`（跳过/冲突的映射不进入）；成功沿用原有自动打开动作。
+- 弹窗底部在成功后显示“查看请求”（View request），点击关闭弹窗并激活对应标签；
+  新输入、切换来源、新预览（含失败）后该按钮失效。撤销同时清空暂存计划、陈旧
+  标记与 `LastImportedIDs`，但撤销凭据 `LastReceipt` 保持独立，撤销入口不消失。
+- 未覆盖手写内容：展示层不改 `Request.Name`，也没有额外写盘路径。
+
+### 新增回归断言（仅编译，未运行）
+
+- `internal/core/gr62i_curl_summary_test.go`（4 个测试）
+  - 安全摘要：userinfo/Authorization/Cookie/token/未知头/中文 JSON；原文凭据、
+    未知头值与正文值不出现在摘要中；混合引用整段遮蔽、完整引用可读。
+  - 超长输入：查询/头数量与 rune 长度有界、省略计数正确。
+  - 二进制、Windows CMD 风格与嵌套 JSON：本地槽位不泄露主机路径、CMD 引号可解析、
+    嵌套 JSON 只显示字段名不显示值。
+  - 仅 cURL 计划有摘要、返回值为副本。
+- `internal/core/gr62i_import_ids_test.go`（1 个测试）：导入 ID 的 `req-<slug>`、
+  `-copy`/`-copy-N`、无前缀、重命名与非法后缀。
+- `internal/desktop/gr62i_tabs_test.go`（5 个测试）
+  - 自动名（cURL、冲突副本、抓包草稿、根路径、80 字节截断标题）。
+  - 自动名必须来自导入 ID：手写 `POST orders`、带 copy 后缀的手写名、重命名导入
+    均原样显示。
+  - 手写名保留、方法前缀但不匹配 URL 的名称原样显示、重命名抓包草稿保留。
+  - 同路径不同主机的条带标题/菜单消歧与同主机数字后缀唯一性。
+  - 真实渲染条带中 `POST /orders`、`GET /error` 出现且无 `POST POST orders`。
+- `internal/desktop/gr62i_import_test.go`（8 个测试）
+  - 成功后“查看请求”关闭弹窗并聚焦导入标签。
+  - 新输入/新预览失败使跳转失效但撤销仍可用。
+  - cURL 明细默认折叠、非 cURL 保持展开。
+  - 输入变更后旧计划被丢弃、确认被拒绝、陈旧提示渲染。
+  - 跳过/重命名映射的定位过滤、无映射导入器保持原行为。
+  - 中文摘要（查询、Content-Type、JSON 字段名）可读且不泄露正文值；展开后明细
+    出现；冲突重新预览仍显示“阻塞冲突”。
+  - 撤销后不再提供“查看请求”。
+  - 独立双语消息文件字段完整性反射检查。
+- 覆盖 SPEC 要求的六组以上断言：自动名、手写保留、碰撞和菜单、中文 JSON、
+  凭据与长输入、冲突仍可见、成功跳转与陈旧预览失效。
+
+## 2. 实际改动文件
+
+两个提交合计 15 个文件（13 + 2 新增）：
+
+- `LESSONS.md`（1 条同类教训更新 + 3 条本轮退回复盘）
+- `internal/core/interop_curl.go`（暂存计划填充私有摘要）
+- `internal/core/interop_types.go`（`ImportPlan.curlSummary` 私有字段）
+- `internal/core/gr62i_curl_summary.go`（新增）
+- `internal/core/gr62i_curl_summary_test.go`（新增）
+- `internal/core/gr62i_import_ids.go`（新增，ID 来源判定）
+- `internal/core/gr62i_import_ids_test.go`（新增）
+- `internal/desktop/import_export.go`（默认折叠、跳转失效、已导入 ID 过滤、撤销清理）
+- `internal/desktop/import_export_ui.go`（摘要优先、明细开关、输入变更失效、查看请求）
+- `internal/desktop/tab_bar.go`（派生标题、主机消歧、tooltip、菜单标签）
+- `internal/desktop/gr62i_i18n.go`（新增）
+- `internal/desktop/gr62i_tabs.go`（新增）
+- `internal/desktop/gr62i_tabs_test.go`（新增）
+- `internal/desktop/gr62i_import_ui.go`（新增）
+- `internal/desktop/gr62i_import_test.go`（新增）
+
+未提交：`SPEC.md`、本 `result.txt`（编排资料）。
+
+公共文件补丁入口：**无**。未修改 app.go、workspace.go、project_state.go、tab.go、
+manager.go、i18n.go、nav.go、go.mod、go.sum、账本或其他导入器。
+
+## 3. 实际命令与结果
+
+在返修提交 c341366 提交前后各执行（构建级，仅编译测试）：
+
+| 命令 | 退出码 | 结果 |
+| --- | --- | --- |
+| `git diff --check` | 0 | 无空白错误 |
+| `gofmt -l <本卡改动的 Go 文件>` | 0 | 无输出（全部已格式化） |
+| `go build -p 2 ./...` | 0 | 通过 |
+| `go vet -p 2 ./...` | 0 | 通过 |
+| `go test -p 2 -exec=/usr/bin/true -run '^$' ./...` | 0 | 全部包仅编译通过，未执行测试 |
+| `git diff --cached --check` | 0 | 暂存内容无空白错误 |
+
+说明：未使用 overlay；本轮无跨卡公共接口。
+
+## 4. 未完成项、未执行用例与限制
+
+- 所有新增和既有测试均**未运行**：按本轮 YOLO 规则仅做编译检查，
+  `-exec=/usr/bin/true -run '^$'` 替代执行。新增断言的实际通过情况待集成后执行。
+- 行为变更导致**白名单外既有断言需要集成更新**：默认折叠 cURL 明细后，
+  `internal/desktop/import_export_zh_test.go` 的“待写入文件变更”/“`[新建]`”
+  与 `internal/desktop/u21_u25_integration_test.go` 的“`[已重命名]`”仍按展开态
+  断言；这些文件不在本卡白名单内，未修改。集成时需先展开明细或更新断言。
+- 未启动桌面窗口、未进行真实 cURL 粘贴/导入点击、未目视亮暗主题与窄窗布局；
+  标签条带、摘要面板、折叠状态与“查看请求”仅由编译级检查覆盖。
+- 未验证 Windows/CMD 实机粘贴（CMD 解析复用 GR60-C 已有实现，本卡只消费解析结果）。
+- 自动名识别结合导入 ID 规则后，手写 `POST orders` 与重命名导入保持原样；
+  若用户把手写名改成与自动格式完全相同、且其 ID 恰好也等于新名的 `req-<slug>`
+  组合（例如通过导入器自带的自定义名称），仍会按自动名展示（仅显示层，
+  `Request.Name` 与保存内容不变）。
+- 抓包草稿标题超过 80 字节时按前缀匹配派生端点；`truncateUTF8` 保证不产生非法 UTF-8。
+- 未 push、未合并、未清理分支、未操作其他工作树。

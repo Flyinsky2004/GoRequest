@@ -1,0 +1,67 @@
+# GR62-N 实施结果（首轮验收返修后）
+
+任务：GR62-N（UX05 首次请求、UX06 快捷发送、UX13 工作区菜单）
+分支：`claude/gr62-n`；共同基线：`b66381279dd252456c897af8226f470d2200d1cf`
+提交：`d557a1aea6f42b7cfbad6d7b546a57a078356a0c`（首轮）、`48d9c2ce08d46271daa25a984c8628696077c553`（本轮返修）
+范围：`internal/desktop` 白名单文件、本轮授权的 `internal/core/gr62n_draft.go` 与 `_test.go`、仓库根 `LESSONS.md`。未改 `SPEC.md`，未操作其他工作树。
+
+## 1. 首轮退回项与本轮修复
+
+### 1.1 放弃草稿误开命名弹窗（已修复）
+- 根因：`d557a1a` 的 `resolveCloseDirty` 把 `gr62nIsQuickDraft(t)` 判断放在 `if save` 之前，`forms.go:237` 的放弃按钮以 `resolveCloseDirty(false)` 调用时也进入命名流程。
+- 修复：条件改为 `if save && gr62nIsQuickDraft(t)`；`save=false` 走原有移除路径，不写盘、不弹窗，并继续关闭队列。
+- 用例：`TestGR62NDiscardDirtyDraftClosesWithoutWriting`（放弃后无弹窗、标签移除、队列清空、候选路径无文件、项目索引无条目）；`TestGR62NCloseSavePromptCancelKeepsDraft`（取消保留草稿与暂停的关闭流程）；`TestGR62NCloseSaveConfirmSavesThenCloses`（Save 命名成功后保存并继续完成关闭）。
+
+### 1.2 首次保存改为单次原子创建（已修复）
+- 新增 `internal/core/gr62n_draft.go`：`CreateRequestFromDraft(collectionRel, name, draft, reservedIDs, reservedPaths)`。
+  - 复用 `sanitizeCollectionRel`、`workspace_transfer.go` 的 `uniqueRequestIdentity` 与 `newRequestWith` 的注册方式；
+  - 一次 `SaveChecked(rel, data, "")` 直接写入完整编辑内容（无占位、无二次写、无 `DeleteRequest`）；
+  - 写入成功后才更新 `p.Requests`、`p.Order`、`p.rebuildTree()` 与 `CollectionVars`；桌面随后更新标签、基线、Dirty 与草稿标记；
+  - 失败时不产生文件，也不改动项目内存；
+  - 同名请求获得新 ID 与新文件路径（`uniqueRequestIdentity` 的 -2/-3 规则），不覆盖已有文件；
+  - ID 与路径在项目、磁盘之外，还排除调用方传入的 `reservedIDs/reservedPaths`（其他未保存标签占用）。
+- 桌面侧 `gr62nSaveDraft` 只做 `requestFromTab` 校验 + 一次 core 调用；已删除占位创建、二次写与清理兜底。`gr62nNewDraftIdentity`/`gr62nReservedIdentities` 让新建草稿与首次保存都避开其他未保存标签（快速草稿、抓包草稿等所有带内存 Entry 的标签）的 ID 与候选路径。
+- 用例：core 的 `TestGR62NCreateRequestFromDraftWritesCompleteContentOnce`（文件字节 = `EncodeRequest(entry.Request)`，索引/Order/重开校验）、`TestGR62NCreateRequestFromDraftAvoidsReservedAndExistingIdentities`（同名不覆盖、跳过保留 ID/路径，预期 `orders-4`）、`TestGR62NCreateRequestFromDraftFailureLeavesStateUntouched`（非法目录不写文件、内存不变）；桌面 `TestGR62NReservedIdentitiesCoverUnsavedTabs`、既有保存/重开用例。
+
+### 1.3 ⌘↩ 焦点与 `Cmd+Enter` 不吞（已核查并加静态分析）
+- MyGo v0.7.4 路由证据：`ui/input.go` 的 `routeKey` 先按“焦点链元素的精确 (mods,key) 快捷键”，再 overlay，最后才是窗口级 id 0；`ui/textinput.go` 的 `OnTextKey`/编辑器只处理未被快捷键接管的键，普通 Enter 的注册（mods=0）不会匹配 Cmd+Enter。侧栏（分段切换、过滤输入、树行）没有 Cmd+Enter 注册，因此焦点在侧栏时按键会到达窗口级处理器。
+- 静态分析：`TestGR62NCommandEnterIsWindowScoped` 解析桌面包全部非测试源码，断言全仓只有一处 `ui.Cmd + ui.KeyEnter` 的 `OnShortcut`，且必须是 `shortcuts.go` 的窗口级 `c.OnShortcut`；`registerShortcuts` 只有一处调用且由 `app.go` 的 `a.registerShortcuts` 安装。若未经 integration.patch（workspace.go 仍保留 requestView 旧注册）则显式 skip 并标注补丁路径，避免把待接线状态误报为回归；任何新增的元素级 Cmd+Enter 都会失败。
+- 路由级用例：`TestGR62NQuickDraftShortcutFromSidebar`（侧栏焦点下 ⌘T 建草稿并要求聚焦地址栏）、`TestGR62NSendShortcutFiresFromSidebarOnce`（侧栏焦点下一次 ⌘↩ 仅发一次）、`TestGR62NSendShortcutIgnoredWhileDialogOpen`（新建请求弹窗打开时 ⌘↩ 不发送）。弹窗门控仍覆盖 closeGuard/sendGuard/closeFlow/transfer/草稿保存/表单/设置/历史/环境/Interop/Snippet/SDK/OpenAPI/Runner/Mock/Performance/Identity/抓包/文件冲突/Git 等窗口状态。
+
+## 2. 提交与文件
+
+- `d557a1a`：首轮功能（欢迎/空态入口、快速草稿、统一 ⌘↩、菜单分组）。
+- `48d9c2c`：本轮返修，6 个文件：
+  - 新增：`internal/core/gr62n_draft.go`、`internal/core/gr62n_draft_test.go`、`internal/desktop/gr62n_flow_test.go`
+  - 修改：`internal/desktop/gr62n_draft.go`、`internal/desktop/tab_actions.go`、`LESSONS.md`（新增两条复盘）
+- 公共文件接线（未提交，主会话应用）：根目录 `integration.patch`（`workspace.go` 的 buildProjectMenu/buildNewMenu/空态/requestView ⌘↩ 移除；`app.go` 的 draftSave 字段、View 挂接、saveAllDirty 拦截；`tab.go` 的 gr62nQuickDraft 字段）。
+- 本轮公共接线未变化；已从当前原件与 overlay 副本重新生成并逐字节比对，`integration.patch` 与上轮完全一致；`git apply --check integration.patch` exit 0。overlay 临时文件已删除。
+
+## 3. 实际命令与结果（构建级通过，测试未跑）
+
+| 命令 | 结果 |
+| --- | --- |
+| `gofmt -l <本轮全部改动/新增 Go 文件>` | 无输出 |
+| `git diff --check` / `git diff --cached --check` | exit 0 |
+| `go build -overlay=.gr62-overlay/overlay.json -p 2 ./...` | exit 0 |
+| `go vet -overlay=.gr62-overlay/overlay.json -p 2 ./...` | exit 0 |
+| `go test -overlay=.gr62-overlay/overlay.json -p 2 -exec=/usr/bin/true -run '^$' ./...` | exit 0（仅编译测试二进制，`/usr/bin/true` 代替执行） |
+| `git apply --check integration.patch` | exit 0 |
+
+- 按本轮 YOLO 指令：未执行 `go test ./internal/doccheck`，未运行任何测试用例。
+- 不带 overlay 时分支仍因公共接线字段缺失而无法单独编译（预期，待主会话应用补丁后合并）。
+
+## 4. 未完成项与原因
+
+- `integration.patch` 尚未应用到本分支；应用并提交公共改动前，分支单独构建失败（符合 SPEC 公共文件单写流程）。
+- 实机/真实窗口未验证：欢迎一键后的焦点、窄窗布局、菜单可读性、IME 组合期与 macOS 候选菜单下的 ⌘↩、WS/GraphQL 专属发送回归。本环境按约束不启动桌面窗口。
+- 静态分析对 `integration.patch` 未应用状态显式 skip；集成后应实际运行 `TestGR62NCommandEnterIsWindowScoped`。
+- 弹窗门控为窗口状态的尽力枚举（MyGo 不暴露 modal 栈）；未来新增 modal 需同步加入 `gr62nModalBlocksSend`。
+- `doMove` 的 Save-and-Move 遇到草稿仍返回“需要先命名”错误，不会静默写入；草稿应走 ⌘S 或关闭保存流程。
+- 菜单采用分组标题 + 分隔线而非子菜单：既有公共测试要求菜单展开后立即看到全部条目，隐藏到子菜单会降低既有断言。
+
+## 5. 回归用例（已编写，仅编译未运行）
+
+- `gr62n_test.go`：欢迎/空态按钮、双草稿隔离、保存取消/重名不覆盖/成功后重开、自动保存跳过、Save All 续跑、侧栏单次发送、弹窗/WS/文档不误发、菜单全条目与分组、+ 菜单来源说明。
+- `gr62n_flow_test.go`：放弃不写盘并继续关闭、保存弹窗取消保留、Save 确认后保存并关闭、Cmd+Enter 窗口级静态分析、⌘T 侧栏入口、弹窗期间 ⌘↩ 不误发、未保存标签身份预留。
+- `internal/core/gr62n_draft_test.go`：单次完整写入、保留 ID/路径与同名不覆盖、失败零副作用。

@@ -1,0 +1,138 @@
+# GR62-H 交付结果（取消计时与历史交互，UX04/07/08）
+
+共同基线：`b66381279dd252456c897af8226f470d2200d1cf`
+工作树：`/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-h`，分支 `claude/gr62-h`
+交付提交：`2e708d34c5450f76a90b58099a068768769247cc`（第二轮返修，含首轮 `fe62e3be2bd8e44aac40ddcc8b347fbaa99e7de9`）
+
+**构建级通过，测试未跑。** 本轮按要求仅编译测试，未执行任何测试（包括 `go test ./internal/doccheck`）。
+
+## 1. 逐项结果
+
+### UX04 统一取消耗时（已实现）
+- 新增私有入口 `recordHistoryFailureElapsed(tab, plan, red, err, ctxErr, elapsed)`；旧 `recordHistoryFailure` 保留并委托，用负值哨兵表示“没有结束时刻计时”，记录仍写出但 `durationTimed=false`，显示破折号，不伪造 0ms。
+- 普通 send 的 err 分支、SSE canceled 分支、SSE default（失败/超时）分支在结束时各冻结一次 `elapsed`，同一值同时给状态栏与历史记录（app.go 接线见 `integration.patch`）。成功响应与流式完成仍保留 `res.Duration`。
+- `err == nil` 的流式失败不再被静默丢弃：分类对 nil 安全；接线在相位已带失败而 err 为 nil 时，用已脱敏的 `res.Stream.EndReason` 作为记录错误，超时文案仍可命中既有 `timed out after` 分类。原错误分类、脱敏与历史写入约束未改。
+- `internal/localstate`：`Record` 与 `HistoryInput` 新增可选 `DurationTimed`（JSON `durationTimed,omitempty`，不改历史文件外层结构，旧 JSON 正常读取）；完整/脱敏两条 `BuildRecord` 分支均保留该标志；负时长按未采集归一化。
+- 显示统一为 `gr62hDurationLabel(r)`（历史行与详情两处）：已计时（含亚毫秒截断为 0ms）显示 `0ms`；旧记录非零照常显示；无计时显示 `—`。整数毫秒截断（1500µs→1ms）已入用例断言。
+
+### UX07 两行历史行（已实现）
+- 行改为两行：首行方法、路径、状态；次行时间与耗时（全项目视图的项目名也移到次行）。端点/完整 URL 切换与悬浮完整 URL 保留，恢复仍用完整 URL。
+- 次要操作（详情、删除）通过悬停或行内键盘焦点显现：仅改变透明度，保留固定槽位，不重排、不缩小行高、不从 Tab 顺序移除；聚焦任一按钮即整槽可见。
+- 行高统一为 `gr62hHistoryRowHeight = 44`，命中区域随整行；滚动由既有 `ui.Scroll` 承担，无其他可见项计算/常量需要同步（已用 rg 核对无残留 `Height(32)`）。
+- 默认/220/380 宽度可区分 `/orders` 与 `/orders/42`：新增用例在 220 与 380 两档断言两个端点文本同时存在、路径分配宽度 ≥90 DIP、两行几何（时长与操作位于路径下方）。
+
+### UX08 详情初始焦点（已实现）
+- 操作树顺序改为 Close、Delete、Open；MyGo v0.7.4 对话框默认聚焦第一个可聚焦元素，因此打开即落在 Close。初始按 Enter 只会关闭，不会删除；Tab 从 Close 到 Delete，Shift+Tab 回 Close；删除仍可由键盘主动选择。
+- 未使用 `AutoFocus`：阅读 MyGo 源码确认覆盖层在内容构建后记录 opener，AutoFocus 会覆盖它并导致关闭后无法回到来源行（详见 LESSONS.md 新增条目）。
+- Esc 关闭后由 MyGo `restoreFocus` 回到打开详情的来源行操作；删除后或列表变化移除当前详情时，关闭详情并把下一帧焦点交给历史过滤框（一次性标志，不逐帧抢焦点）。
+
+### 兼容与约束
+- 未改默认保留策略、正文策略、记录大小约束与历史 JSONL 外层结构；旧记录无标志时行为按上述兼容规则处理。
+- 未改动白名单外文件；未触碰 `go.mod/go.sum`、账本、实现状态、打包与其他卡。
+- 未发现方案与现有代码的实质冲突，未改路线。
+
+## 2. 实际改动文件（提交 `fe62e3b`）
+
+- `internal/desktop/history.go`
+- `internal/desktop/gr62h_history.go`（新增）
+- `internal/desktop/gr62h_i18n.go`（新增）
+- `internal/desktop/gr62h_history_test.go`（新增）
+- `internal/localstate/history.go`
+- `internal/localstate/gr62h_history_test.go`（新增）
+- `LESSONS.md`（订正 UX04 条目并新增 MyGo 覆盖层焦点复盘）
+
+未提交：`SPEC.md`、`result.txt`、`integration.patch`、临时 overlay 文件都不在提交内。
+
+## 3. 公共文件接线（不提交，由主会话应用）
+
+- `integration.patch`（根目录，统一 diff 标签 `a/internal/desktop/app.go` / `b/internal/desktop/app.go`）只改 `internal/desktop/app.go` 三处结束路径：send 的 err 分支、`finishStreamSend` 的 canceled 与 default 分支。发送前校验、预校验与成功路径未动。
+- 生成方式：把 `app.go` 复制到 `.gr62-overlay/app.go` 做最小增量，按绝对路径写 `.gr62-overlay/overlay.json`（`Replace` 真实路径→副本），用 `diff -u` 生成补丁。
+- 验证：`diff` 返回 1（存在差异，预期）；`git apply --check integration.patch` 退出 0。
+- overlay 临时文件已在交付末尾删除，`integration.patch` 保留。
+
+## 4. 实际命令与结果
+
+均在本工作树执行。
+
+```sh
+go build -overlay=/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-h/.gr62-overlay/overlay.json -p 2 ./...      # 退出 0
+go vet -overlay=/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-h/.gr62-overlay/overlay.json -p 2 ./...        # 退出 0
+go test -overlay=/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-h/.gr62-overlay/overlay.json -p 2 -exec=/usr/bin/true -run '^$' ./...  # 退出 0；全部包 ok 或无测试文件，未执行测试
+```
+
+同一组命令去掉 overlay 再执行（证明未应用补丁的已提交树自洽）：
+
+```sh
+go build -p 2 ./...                                      # 退出 0
+go vet -p 2 ./...                                        # 退出 0
+go test -p 2 -exec=/usr/bin/true -run '^$' ./...          # 退出 0；未执行测试
+```
+
+其他检查：
+
+```sh
+gofmt -l internal/desktop/history.go internal/desktop/gr62h_history.go internal/desktop/gr62h_i18n.go internal/desktop/gr62h_history_test.go internal/localstate/history.go internal/localstate/gr62h_history_test.go   # 无输出
+git diff --check            # 退出 0，无空白错误
+git diff --cached --check   # 退出 0，无空白错误
+git apply --check integration.patch   # 退出 0
+git status --short          # 提交后仅 SPEC.md、result.txt、integration.patch 为未跟踪文件
+```
+
+第二轮修改后上述 overlay 三条命令与 `git apply --check integration.patch` 已全部重新执行，退出码与首轮一致（均为 0，测试未执行）；补丁按第二轮实现重新生成。
+
+## 5. 已准备但未执行的用例（原因：本轮仅构建级，禁止执行测试）
+
+`internal/desktop/gr62h_history_test.go`：
+- `TestGR62HFailureDurationRecordedAndReloaded`：取消/超时/连接失败三类失败写入 3.84s 与 `durationTimed`，从磁盘重读后一致，错误/URL 不泄漏秘密。
+- `TestGR62HSuccessAndStreamedResultKeepMeasuredDuration`：普通响应与流式完成保留 `res.Duration`；300µs 截断为 0ms 仍标记已计时并显示 `0ms`。
+- `TestGR62HUntimedAndRealZeroFailureDurations`：真实零与旧入口未计时可区分；nil 错误的流式取消仍写出记录。
+- `TestGR62HHistoryDurationDisplay`：历史行与详情共用同一标签；旧零值显示 `—`，不显示 `0ms`；详情结果行格式核对。
+- `TestGR62HHistoryRowTwoLinesAtNarrowWidths`：220/380 两档下 `/orders` 与 `/orders/42` 同时可见、路径宽度足够、时长与操作位于第二行。
+- `TestGR62HDetailFocusStartsSafeAndReturns`：打开后焦点在 Close（不在 Delete）、Enter 只关闭、Tab 到 Delete、Esc 关闭并回到来源行操作。
+- `TestGR62HDeleteFromDetailFocusesFilter`：从详情键盘删除后关闭详情，焦点回退到历史过滤框。
+- `TestGR62HHistoryRecordIdentity`：记录身份表驱动（同 ID、同项目；不同 ID 同时间戳；跨项目同时间戳；跨项目同 ID；旧记录无 ID 回退；零时间戳无 ID；仅一方有 ID），并双向断言。
+- `TestGR62HDeleteKeepsDetailOfSameTimestampRecord`：同一时间戳两条记录，删除另一条时详情保持打开且只删对目标。
+- `TestGR62HCanceledPhaseCtxAlwaysCarriesCancellation`：取消相位在 err/ctx 均为空时补 `context.Canceled`；err 原样透传；记录入口按取消写入且错误文本保持为空。
+- `TestGR62HStreamCanceledWithoutErrorStaysCanceled`：真实 `finishStreamSend` 取消相位、err 为空时，历史分类为取消、耗时已计时、状态行与分类一致；未应用 `integration.patch` 时按约定 skip 并注明补丁路径（本工作树未执行测试，因此未观察到该 skip）。
+
+`internal/localstate/gr62h_history_test.go`：
+- `TestGR62HBuildRecordKeepsTimedMarkerInBothPolicies`：完整/脱敏两种策略与 JSON 往返均保留计时标志。
+- `TestGR62HZeroAndSubMillisecondDurationsStayTimed`：真实零、400µs→0ms、1500µs→1ms 均标记已计时。
+- `TestGR62HLegacyRecordAndNegativeDurationHaveNoMarker`：旧 JSON 无标志按未采集读取；负时长被归一化。
+
+## 6. 未完成项与限制
+
+- 全部运行时测试（上述用例、`go test ./internal/doccheck`、全仓测试）按要求未执行；焦点、两行布局、身份比较与时长显示只有编译级与源码核对证据，没有运行证据。
+- `TestGR62HStreamCanceledWithoutErrorStaysCanceled` 依赖 `integration.patch`：未应用补丁的树上该用例会显式 skip（输出注明补丁路径），应用后应通过；它不是无条件通过，skip 不等于验收通过。
+- `app.go` 的接线未应用到本分支真实文件，需主会话按 `integration.patch` 应用并提交；本分支单独运行不含该接线。补丁行号基于当前基线 `b663812`。
+- 未启动桌面窗口、未做真实发送/取消/IME/辅助功能验收；UX07 的视觉宽度结论来自布局参数与用例断言设计，最终需实机复核 220/380 宽度与亮暗主题。
+- 详情默认聚焦依赖 MyGo v0.7.4 的对话框默认聚焦（`scope.go` 的 `arrangeFocus`）与“关闭按钮位于操作树首位”；已核对源码，未运行验证。若未来升级 MyGo，需要重核该行为。
+- `err == nil` 且 `res.Stream.EndReason` 为空的极端流式失败会记录为空错误文本的 error 记录（不丢记录）；core 当前对超时/失败均返回非 nil 错误与 EndReason，该分支属防御路径。
+
+## 7. 第二轮返修（首轮静态验收退回）
+
+首轮提交 `fe62e3b` 被静态验收退回两点，均已在 `2e708d3` 修正，并按原 SPEC overlay 方式重新完成构建级验收。
+
+### 7.1 记录身份比较与注释不符（gr62hSameHistoryRecord）
+- 问题：首轮实现只判断“ID 相同”，否则回退时间戳；双方 ID 非空但不同时仍可能因时间戳相同被判为同一条，跨项目同一时间戳也会混淆，删除时会误关无关详情或错误裁剪。
+- 修正：先排除双方非空且不同的 `ProjectKey`；双方 ID 非空时只按 ID 判定（不同 ID 即不同记录）；仅当至少一方缺少 ID（旧记录）时才以非零时间戳回退。
+- 用例：`TestGR62HHistoryRecordIdentity`（8 组双向表驱动，含不同 ID 同时间、跨项目同时间、跨项目同 ID、零时间戳无 ID、仅一方有 ID）；`TestGR62HDeleteKeepsDetailOfSameTimestampRecord`（同时间戳两条记录，删除另一条后详情保持打开且只删除目标）。
+
+### 7.2 StreamPhaseCanceled 无 err/ctx 时分类不一致
+- 问题：首轮补丁的取消分支只透传 `err` 与 `ctx.Err()`；两者都为 nil 时历史记为 `OutcomeError`，而状态行固定显示取消。
+- 修正：新增 `gr62hCanceledPhaseCtx(err, ctxErr)`：相位为 canceled 且两者皆空时返回 `context.Canceled`，其余透传 ctxErr；补丁取消分支改为传入该值。记录不伪造错误文本，取消判定与状态行同源。
+- 用例：`TestGR62HCanceledPhaseCtxAlwaysCarriesCancellation`（helper 与记录入口）、`TestGR62HStreamCanceledWithoutErrorStaysCanceled`（真实 `finishStreamSend` 取消相位；未应用补丁时显式 skip 并注明 `integration.patch`）。
+
+### 7.3 本轮提交与文件
+- 提交：`2e708d34c5450f76a90b58099a068768769247cc`（在 `fe62e3b` 之上）。
+- 本轮回修文件：`internal/desktop/gr62h_history.go`、`internal/desktop/gr62h_history_test.go`、`LESSONS.md`（新增两条复盘并给既有条目补精确哈希）。
+- `integration.patch` 已重新生成，取消分支现调用 `gr62hCanceledPhaseCtx`；`git apply --check integration.patch` 退出 0。
+
+### 7.4 重新执行的构建级命令（均退出 0，测试未跑）
+```sh
+go build -overlay=<worktree>/.gr62-overlay/overlay.json -p 2 ./...
+go vet -overlay=<worktree>/.gr62-overlay/overlay.json -p 2 ./...
+go test -overlay=<worktree>/.gr62-overlay/overlay.json -p 2 -exec=/usr/bin/true -run '^$' ./...
+git apply --check integration.patch
+```
+overlay 临时文件在交付末尾删除，`integration.patch`、`result.txt`、`SPEC.md` 均未提交。

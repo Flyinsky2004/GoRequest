@@ -1,0 +1,126 @@
+# GR62-R 交付结果（响应归属、失败恢复与阅读空间）· 返修轮
+
+## 1. 结论
+
+构建级通过，测试未跑。任务分支 `claude/gr62-r`，共同基线 `b66381279dd252456c897af8226f470d2200d1cf`，共两次本地提交：
+
+- `e1ed08a` feat(gr62r): 标明响应归属并在可修正位置提示未发送错误（首轮）
+- `7ee52fa` fix(gr62r): 脱敏预发送错误详情并限制端口 token（本轮返修）
+
+公共文件接线仍以根目录 `integration.patch`（未提交）交付，经 Go overlay 完成构建、vet 与测试编译验证；未推送、未合并，未操作其他工作树，未修改真实公共文件。
+
+## 2. 本轮返修（用户退回项）
+
+### 2.1 预发送错误详情泄漏（已修）
+
+首轮 `gr62rMarkPreSendFailure` 保存 `RedactError(err).Error()` 全文。实际调用链中 `core.BuildTrackedPlanWithOptions` 用 `configErrorf("invalid url %q: %v", …)` 把完整 rawURL 写入错误；`Redactor.RedactError`/`RedactString` 只替换已注册值，未注册的地址 userinfo、查询串会进入 issue 内存与可展开详情，端口 token 也没有长度上限。
+
+修复（`gr62r_state.go`）：
+
+- URL 问题不再保留 core 原始错误文本，只保存固定解析分类（`url: invalid port` / `malformed URL` / `URL must be absolute` / `empty URL`）。
+- 端口 token 从错误文本提取后先过滤为小 ASCII 集合（字母数字与 `._~%+-`），再截断到 16 字节；空 token 回退到通用地址提示。
+- 其他错误详情：先 `RedactError` 注册值遮蔽，再把每个嵌入式 `scheme://` URL 收敛为 `scheme://host`（丢弃 userinfo、路径、query、fragment；解析失败替换为 `<url>`），最后限制 240 字节并清理控制字符。Tab 内存与响应面板不再持有完整地址。
+- 问题面板、地址栏提示、状态行只使用上述分类/有界 token。
+
+### 2.2 单帧多次计算编辑态签名（已修）
+
+首轮 `gr62rFrameFor`、`gr62rRenderIssue`（内部再调 `gr62rActiveIssue`）与 `gr62rRenderURLHint` 在一帧内各自计算一次签名，问题帧会对大正文最多遍历 3 次。
+
+修复：
+
+- `requestView`（workspace.go overlay）每帧计算一次 `frame := gr62rFrameFor(tab)`，URL 提示与两个响应分支（展开态、分栏下半区）共享该帧。
+- `gr62rRenderURLHint(c,t,tab,frame)` 与 `gr62rRenderIssue(c,t,tab,issue)` 直接消费已计算/已归属的问题，不再重新求签名。
+- `responseView` 保留原签名作为直接调用/测试入口，内部转调 `gr62rResponseView(c,t,tab,frame)`；直接调用时也只计算一次。
+
+### 2.3 新增回归断言
+
+- 未注册 userinfo + token 查询 + 坏端口（真实 `buildTrackedTabPlan` 失败路径）：断言 `issue.detail` 恰为安全分类，不含 userinfo/密码占位/query/token/`://`/host/userinfo，展开详情后渲染文本亦不泄漏。
+- 非 URL 错误中嵌入带 userinfo、路径、query 的 URL：断言详情只保留 `scheme://host`，路径与 query 不进入内存。
+- 超长端口 token（400 字符）：断言保留 token ≤16 字节、详情为固定分类、面板不渲染超长串。
+- 传输型 `*url.Error` 不误判为地址问题，并断言其 URL 路径被清洗、只保留 origin。
+- 既有归属/签名/展开用例保留并继续编译。
+
+## 3. 首轮交付内容（保持有效）
+
+### UX02 标明响应属于哪次发送
+
+- Tab 私有 `gr62rState`：计划构建成功、建立发送状态时记录方法、脱敏路径（仅 path，去 scheme/host/userinfo/query/fragment）、时间与编辑态摘要；结果写回（成功、执行错误、SSE 完成）登记为当前响应的归属。
+- 摘要覆盖 method、URL、timeout、Query、Header、Auth 草稿、Body 与当前环境 id；不序列化 `core.Body`、不解析网络/变量、不读取凭据；加载态正文按 `*core.Body` 身份缓存摘要。
+- 响应面板固定归属行「响应来自 <METHOD> <path> · <时间>」；编辑后「请求已修改，显示上次响应」；发送中旧正文标注「上次响应」，SSE 已连接时不误标；不使用 Dirty 比较。
+
+### UX03 把本次错误放在可修正的位置
+
+- `buildTrackedTabPlan` 失败记录预发送问题；响应区显示「本次未发送」，旧响应/旧 Retry 不冒充本次结果；技术详情默认折叠（内容按本轮 2.1 消毒）。
+- 地址栏下方本地化提示（如「端口 abc 无效，请输入 1–65535 的数字」）并聚焦地址栏；仅 URL 解析失败归为地址问题。
+- 问题按编辑态摘要绑定，修正后恢复常规反馈；两处 Retry 改走 `trySend`。
+
+### UX09 增加响应阅读空间
+
+- 响应工具行新增带 tooltip 与可访问名称的展开/还原按钮；展开时收起编辑器分区、保留 URL（含发送/取消），不写 `ps.buildPct`/`ps.layoutPct` 与配置，保留双击重置与手动比例。
+- 响应沿用同一渲染路径与既有 State（编辑器、查找、树折叠），1320×860 展开目标 20 行由编译级测试断言。
+
+### UX16 区分耗时与超时
+
+- trace 阶段卡片改用 `StageTimingsHeader`（「各阶段耗时」/「Stage timings」）；配置上限仍用 `StageTimeoutsHeader`（「阶段超时」/「Stage Timeouts」）；未观测/复用语义不变。
+
+## 4. 提交与文件
+
+已提交（两轮合计）：
+
+- `internal/desktop/gr62r_state.go`（新增）：归属状态、编辑态摘要、问题分类与详情消毒、端口/长度限制、路径脱敏。
+- `internal/desktop/gr62r_response.go`（新增）：归属行、未发送面板、地址栏提示、展开/还原按钮与私有图标；本轮改为消费帧内已归属问题。
+- `internal/desktop/gr62r_i18n.go`（新增）：本卡私有中英文案。
+- `internal/desktop/gr62r_test.go`（新增）：14 个边界用例（仅编译），含本轮新增的 userinfo/query/坏端口、地址清洗与超长端口断言。
+- `internal/desktop/response_view.go`（增强）：归属行、问题分流、状态行、展开按钮、响应编辑器可访问名称、重试改 trySend；本轮拆分为帧共享的 `gr62rResponseView`。
+- `internal/desktop/network_ui.go`（增强）：`StageTimingsHeader` 字段与中英字面量，trace 卡片改用它。
+- `LESSONS.md`：两条复盘（错误分类对照真实包装方式；错误详情不得依赖 Redactor 兜底、必须剥离地址并限长）。
+
+未提交的编排/临时文件：`SPEC.md`、`result.txt`、`integration.patch`、`.gr62-overlay/`、`gr62-overlay.json`。
+
+## 5. 公共文件接线（integration.patch，未提交）
+
+根目录 `integration.patch`（105 行，`git apply --check` 退出 0），仅三处最小增量：
+
+- `internal/desktop/app.go`：计划构建失败记录预发送失败并改本地化状态行；发送状态建立处记录尝试；执行错误/普通成功/SSE 完成三处登记响应归属。未触及计时、历史与失败记录。
+- `internal/desktop/tab.go`：响应区新增私有字段 `gr62r *gr62rState`。
+- `internal/desktop/workspace.go`：`requestView` 每帧计算一次归属帧并传给 URL 提示与响应面板；新增临时展开分支（收起编辑器、保留 URL/发送/取消、不写分栏比例与配置）。
+
+`tab.go` 字段未接线前，已提交的新文件在干净基线上不能编译；本轮按 SPEC §5 以 overlay 副本验证与正式接线相同的构建。
+
+## 6. 实际命令及退出结果
+
+在 `/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-r` 执行，均带 overlay：
+
+```sh
+gofmt -l internal/desktop/gr62r_i18n.go internal/desktop/gr62r_response.go internal/desktop/gr62r_state.go internal/desktop/gr62r_test.go internal/desktop/network_ui.go internal/desktop/response_view.go .gr62-overlay/app.go .gr62-overlay/tab.go .gr62-overlay/workspace.go
+# 无输出，退出 0
+
+git apply --check integration.patch
+# 退出 0
+
+go build -p 2 -overlay=/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-r/gr62-overlay.json ./...
+# 退出 0，无输出
+
+go vet -p 2 -overlay=/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-r/gr62-overlay.json ./...
+# 退出 0，无输出
+
+go test -p 2 -exec=/usr/bin/true -run '^$' -overlay=/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-r/gr62-overlay.json ./...
+# 退出 0，全部包 ok（或 [no test files]），仅编译未执行
+
+git diff --cached --check
+# 退出 0
+```
+
+overlay JSON 为 app.go / tab.go / workspace.go 到 `.gr62-overlay/` 同名副本的绝对路径映射；提交后按约定删除这两个临时项，仅保留 `integration.patch`。
+
+## 7. 未完成项与原因
+
+- 全部用例未执行：本轮按要求仅构建级、仅编译测试；未运行 `go test ./internal/doccheck`（用户本轮明确不执行）。
+- 未启动桌面窗口、未做真实交互/实机验收：`1320×860 展开 20 行`、按钮几何与滚动保持仅由编译级测试断言承载，未实测。
+- 公共接线未应用：按 SPEC 由主会话审查后应用 `integration.patch` 并提交；本分支未改真实 app.go/tab.go/workspace.go。
+- 任务账本 §6 登记未更新：账本属主会话公共文件。
+- 未执行 push、合并、rebase、分支清理；未操作其他工作树。
+
+## 8. 冲突判断
+
+未出现需要改变实现路线的实质冲突。首轮发现的 `%v` 拍平 `url.Error` 已在卡内以稳定英文包装文本分类并在上一轮复盘；本轮按用户指出的数据外泄风险改为不保留原始错误全文，未修改 core 或其他包。

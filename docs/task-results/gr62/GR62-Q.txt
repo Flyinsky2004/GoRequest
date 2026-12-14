@@ -1,0 +1,169 @@
+# GR62-Q 交付结果：地址栏与参数表双向编辑（UX01）
+
+结论：**构建级通过，测试未跑**。本轮为静态验收返修，本地提交 `9435093`（初轮 `cf66910` 被退回，二者均在分支历史中）；未 push、未合并、未操作其他工作树。
+
+- 共同基线：`b66381279dd252456c897af8226f470d2200d1cf`
+- 工作树：`/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-q`
+- 分支：`claude/gr62-q`
+- 任务：GR62-Q（UX01），仅本卡范围
+
+## 0. 静态验收返修（本轮）
+
+针对 `cf66910` 的三项退回意见：
+
+1. **每帧重复解析**：`gr62qCount` 不再调用 `gr62qParts(tab.URL)`；改为经 `gr62qProjectionFor(tab)` 读取投影缓存，命中时直接 `len(p.rows)`，仅 URL 变化时重建一次。
+2. **重建 O(n²)**：`gr62qRebuildProjection` 改为线性。旧行按 raw 分组为 FIFO 队列；第一遍仅当“同位置同 raw 且该旧行是其 raw 队列队首”时锁定 ID（避免重复项前插时前移行抢走后续同下标行的 ID）；第二遍按 raw 队列头依次分配余项，队列耗尽才生成新 ID。每个旧行入队一次、每个新行常数次匹配。
+3. **删除重复项 ID 抢占**：`gr62qDeleteInlineRow` 不再走通用重匹配；直接在旧投影上移除被删行、按 URL 顺序重排幸存行的 `Index`，已删行的 ID 不参与任何匹配。若对齐异常，回退时也先把被删行移出候选集再重建。
+
+新增/加强的断言：
+
+- `TestGR62QDuplicateFrontInsertKeepsRowIdentity`：`?a=1&a=1&b=2` 前插 `z=0` 后，两个重复 `a` 各自保留原 ID，插入行拿新 ID（旧实现会把二者 ID 交换）。
+- `TestGR62QDeleteFirstDuplicateKeepsSurvivorIDs`：删除首个重复项后，幸存项保留原 ID，已删 ID 不复用（旧实现会把已删 ID 给幸存项）。
+- `TestGR62QLongListCountUsesCachedProjection`：300 项 URL 冷计数建立缓存，第二次计数复用同一投影指针；中间插入一项后其余行 ID 保持。
+- `TestGR62QEditReplacesOnlyTheTargetFragment` 加强：模板值改回原文本时 URL 逐字节不变；空值项只改键时保留 `=` 形式，证明只编辑目标字节。
+
+## 1. 逐项完成情况
+
+### 1.1 分来源投影（SPEC §3）
+
+- `tab.URL` 仍是地址栏 URL 的唯一真源，`tab.QueryRows` 仍是附加参数的唯一真源。
+- URL 内联参数由 `gr62qParts` 按“第一个 `#` 之前、第一个 `?` 之后的 `&` 分段”解析，保留每段原始切片和次序；不解码后灌入 `QueryRows`，不把两者合并保存。
+- 内联参数在 Params 同一表格顶部显示为可编辑行，行上方有来源标题“地址栏 URL 参数 / URL parameters (address bar)”和链接图标；附加行保留原有 Key/Value 行、文本模式和 Raw Encoded 模式。
+- 文本/Raw Encoded 模式增加作用范围提示：这两个编辑器只覆盖附加参数，URL 内联参数仍在地址栏 URL 中，需回 Key:Value 或地址栏编辑。
+- Params 徽标通过公共接线补丁改为 `gr62qCount(tab)`，合计非空附加行与 URL 内联项。
+
+### 1.2 纯函数与原文保留（SPEC §4.1）
+
+- `internal/desktop/gr62q_query.go`
+  - `gr62qParts(raw string) gr62qURLParts`：返回 Base、原始 Query、有序 Items（含空段）、`#fragment`。
+  - `gr62qEditItem(raw string, index int, key, value string) (string, error)`：只替换目标片段；键/值分开比较，未编辑的一侧复用原始字节；坏索引返回原 URL + error。
+  - `gr62qDeleteItem(raw string, index int) (string, error)`：删除目标片段，保留其他项原始字节与次序，片段原样保留。
+  - `gr62qCount(tab *Tab) int`：非空附加行 + 缓存投影中的 URL 内联项。
+- 覆盖：完整路径、`#fragment`、空值 `a=`、无等号 `flag`、重复键、编码 ampersand `%26`、空格（`%20`/`+`）、模板 `{{...}}`、大小写百分号 `%2f`/`%2F`；畸形百分号不丢项，原始文本保留并提示，编辑该行即按新值重新编码。
+- 编码复用 core 既有实现：`internal/core/gr62q_query.go` 导出 `GR62QEncodeQueryToken` / `GR62QUnescapeQueryToken`，内部调用 `queryEscapePreservingTemplates` / `queryUnescapePreservingTemplates`，没有另写一套编码规则。
+
+### 1.3 kvForm 接入（SPEC §4.2）
+
+- `internal/desktop/request_form.go` 的 HTTP query 路径接入真实编辑行、来源标题、修改与删除；保留 `addRow` 幽灵行和显式参数的启用开关。
+- 内联行没有启用开关和拖拽手柄（URL 决定成员与顺序），删除即从 URL 移除；清空 Key 和 Value 两格等同删除该参数。
+- 内联行不进入 `QueryRows`：`requestFromTab` 仍只序列化 `QueryRows`，保存文件只含 `http.url`（带内联参数）+ `http.query`（附加项），不会双写。
+- 光标/ID：每个 tab 持有 `gr62qProjection` 缓存（`tab.gr62qInline`，经公共接线补丁加字段），只在 `tab.URL` 与缓存不一致时重建；行 ID 按同位置同 raw 队首优先、其余按 raw 队列线性复用，编辑过程中不重建行。按 SPEC 建议放在 `QueryRows` 附近。
+- 长列表沿用现有 `ui.Scroll` 与面板高度上限；新状态随 Tab 回收，无全局强引用缓存。
+- 原始 URL 无附加项时发送路径不改 `RawQuery`，原文逐字节保留；只有显式附加行存在时发送端才执行原有的 `url.Values` 合并/编码。
+- Header/GraphQL/WS 行为未改：`kvForm(kvQuery)` 只用于 HTTP 请求页，Header 表格路径只在 `kind == kvQuery` 时增加内联投影；URL 输入缓存（`urlGroup`）未重写。
+
+### 1.4 预览与发送对齐（SPEC §4.3）
+
+- 新增 `core.GR62QWireURLPreview`：先按现有 `PreviewRequestURL` 的解析/脱敏规则解析变量（秘密值始终为 `(secret)`），当显式 Query 非空时，使用与 `ExecuteWithOptions` 相同的 `u.Query()` + `q.Add` + `q.Encode()` 合并步骤，返回即将发送的目标 URL。
+- `renderQueryURLPreview` 改用该函数，因此在“内联参数 + 附加行”混合时，预览会显示发送端实际会产生的键排序与重编码结果；无附加行时预览行不显示，地址栏 URL 即原文。
+- 未改 `internal/core/plan.go` 的传输行为。`history.go` 的 `effectivePlanURL` 与身份确认的 `planURLWithQuery` 本来就复制同一 `q.Encode` 规则，本轮无需也不得修改；三者保持一致。
+- 限制（已明确）：显式附加行存在时，发送端会重新编码并按键排序 URL 中已有的内联参数（这是既有传输语义，本轮未改）；预览已准确反映该结果。鉴权注入的 query 参数不在桌面预览中（既有行为，未扩展）。`#fragment` 会显示在预览中，但按 HTTP 语义不会发到服务端。
+
+### 1.5 测试源码与用例（SPEC §4.4）
+
+新增/扩展的 Go 回归用例（本轮只编译）：
+
+- `internal/desktop/gr62q_query_test.go`
+  1. `TestGR62QPartsPreserveOrderRawSlicesAndFragment`：重复 tag 顺序、空值、无等号、`%26`、fragment、计数。
+  2. `TestGR62QEditReplacesOnlyTheTargetFragment`：内联 page=2 直接改 3；键/值分开更新；`%20`、`%2f/%2F`、模板、fragment 原样保留；模板值改回原文本时 URL 逐字节不变；空值项只改键保留 `=`；坏索引不改 URL。
+  3. `TestGR62QMalformedEscapeKeepsItemsAndRepairFixesIt`：`%ZZ` 不丢项、有提示、编辑后修复。
+  4. `TestGR62QDeleteInlineItem`：删除单项、删到无查询时去掉 `?`、空段处理、坏索引。
+  5. `TestGR62QRebuildKeepsRowIdentityAcrossDelete`：删除后其余行 ID 保持。
+  6. `TestGR62QClearingBothInlineCellsDeletesTheItem`：清空两格删除参数且刷新投影。
+  7. `TestGR62QDuplicateFrontInsertKeepsRowIdentity`：重复项前插不交换 ID，插入行拿新 ID。
+  8. `TestGR62QDeleteFirstDuplicateKeepsSurvivorIDs`：删除首个重复项，已删 ID 不复用给幸存项。
+  9. `TestGR62QLongListCountUsesCachedProjection`：300 项列表缓存命中、插入后其余 ID 保持。
+  10. `TestGR62QInlineEditSendsSingleValueOnWire`：编辑内联 page=3，`plan.Query` 为空、保存模型无内联项、httptest 实际收到 `q=hello%20world&tag=a&tag=b&page=3`，page 仅一次。
+  11. `TestGR62QExplicitRowsAppendAndPreviewMatchesWire`：内联 page=2 + 显式 page=3/empty= + disabled 行；实际 RequestURI 为 `empty=&page=2&page=3&q=hello+world`，disabled 不发送，`GR62QWireURLPreview` 与实际目标逐字节一致。
+  12. `TestGR62QRenderingKeepsInlineRowsOutOfQueryRowsAndClean`：渲染后 `QueryRows` 无内联项、Dirty 不变、来源标题各一次、缓存跨帧复用、标签切换不产生 Dirty。
+  13. `TestGR62QURLChangeRefreshesProjectionAndCount`：外部改写 URL（粘贴/重开/抓包草稿同路径）后投影与计数刷新，fragment 保留，Dirty 不变。
+  14. `TestGR62QSecretInlineValueStaysTemplateAndPreviewMasks`：内联 `{{secret.api}}` 不被解析值回写，预览显示 `(secret)`，UI 无明文秘密。
+  15. `TestGR62QTextModeScopeHintDoesNotDirtyOrDropInline`：文本模式作用范围提示，不 Dirty、不改 URL。
+  16. `TestGR62QMessagesCoverEveryField`：中英文文案逐字段非空且不同。
+- `internal/core/gr62q_query_test.go`
+  17. `TestGR62QWireURLPreviewMirrorsSenderEncoding`：有附加行时排序/重编码；无附加行或仅 disabled 时原文保留。
+  18. `TestGR62QWireURLPreviewResolvesAndMasks`：变量解析与秘密脱敏。
+  19. `TestGR62QQueryTokenRoundTripPreservesTemplates`：编码/解码往返、模板保留、非法转义报错。
+
+### 1.6 公共文件接线（SPEC §5）
+
+只生成根目录 `integration.patch`（未提交），未直接编辑真实公共文件：
+
+- `internal/desktop/tab.go`：在 `QueryRows` 附近新增私有字段 `gr62qInline *gr62qProjection`（每标签的投影缓存）。
+- `internal/desktop/workspace.go`：`requestView` 的 Params 徽标由 `kvCount(tab.QueryRows)` 改为 `gr62qCount(tab)`。
+- 未需要额外的“URL 行同步调用”：地址栏 `ui.TextInputBase` 直接绑定 `tab.URL`，内联行编辑写回 `tab.URL` 后下一帧自动同步（MyGo 在非 nativeDirty 时用绑定值刷新编辑缓冲），无需公共文件里的手工同步。
+- 生成方式：`.gr62-overlay/` 同名副本 → 绝对路径 Go overlay JSON → `diff -u -L a/... -L b/...` 依次追加（两个 diff 均返回 1，表示存在差异）→ `git apply --check integration.patch` 返回 0。本轮返修重新生成并复核后，已删除 `.gr62-overlay/` 临时目录，保留 `integration.patch`。
+
+### 1.7 LESSONS.md
+
+- 更新“测试和文档核对断言必须对照实际输出规则…”：补充渲染用例误假设 `openRequestTabs` 的活动标签，Seen 6×。
+- 更新“构建级验收的辅助检查…”：补充 zsh `${PIPESTATUS[0]}` 退出码读取失败及修正，Seen 4×。
+- 新增“截断展示列表要用切片截断并单独汇总余量…”：记录 `gr62qIssueHints` 初稿越界 panic 的写法及修正。
+- 新增“增量投影的计数和身份匹配必须命中缓存并保持线性…”：记录本轮静态验收退回的 O(n²)、缓存缺失与重复项 ID 抢占及修复方式。
+- 按本轮要求未运行 `go test ./internal/doccheck`，条目结构按模板人工核对。
+
+## 2. 实际改动文件与提交
+
+- 初轮提交：`cf66910`（静态验收退回，保留在历史中）
+- 返修提交：`9435093`（本轮，HEAD）
+
+已提交（白名单内）：
+
+- `LESSONS.md`
+- `internal/core/body_url.go`（抽出 `gr62qSafeResolve` 共用脱敏解析，行为不变）
+- `internal/core/gr62q_query.go`（新增：编码/解码导出、`GR62QWireURLPreview`、共享脱敏解析）
+- `internal/core/gr62q_query_test.go`（新增）
+- `internal/desktop/body_http_ui.go`（Params 预览改用实际发送目标）
+- `internal/desktop/request_form.go`（kvForm 接入内联行/来源标题/作用范围提示/面板高度）
+- `internal/desktop/gr62q_query.go`（新增：解析、编辑、删除、计数、线性投影缓存）
+- `internal/desktop/gr62q_query_ui.go`（新增：内联行与来源标题渲染）
+- `internal/desktop/gr62q_i18n.go`（新增：中英文私有文案）
+- `internal/desktop/gr62q_query_test.go`（新增）
+
+未提交（按 SPEC 要求）：
+
+- `integration.patch`（公共接线补丁）
+- `SPEC.md`、`result.txt`（编排资料）
+- `.gr62-overlay/` 已删除
+
+## 3. 实际命令与结果
+
+均在工作树根目录执行；构建/静态检查/测试编译带与正式接线相同的 overlay（验证时 overlay JSON 指向 `.gr62-overlay/` 下的公共文件副本）：
+
+```sh
+gofmt -l <本卡写过的全部 Go 文件>                                # 无输出
+git diff --check                                               # 退出 0
+go build -p 2 -overlay=/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-q/.gr62-overlay/overlay.json ./...   # 退出 0
+go vet -p 2 -overlay=/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-q/.gr62-overlay/overlay.json ./...     # 退出 0
+go test -p 2 -overlay=/Users/flyinsky/Documents/Coding/GoLang/.worktrees/gr62-q/.gr62-overlay/overlay.json -exec=/usr/bin/true -run '^$' ./...  # 退出 0，测试仅编译未执行
+git apply --check integration.patch                            # 退出 0
+git diff --cached --check                                      # 退出 0
+```
+
+首次失败与修正：返修开始时 `.gr62-overlay/overlay.json` 尚未重建，三条命令均因 “overlay: no such file” 退出 1；按 SPEC 重新生成 overlay JSON 后全部退出 0。没有去掉 `-exec=/usr/bin/true`，也没有执行任何测试用例。overlay 临时目录在验证后被删除，`integration.patch` 可在真实 `tab.go` / `workspace.go` 上复现同一编译结果。
+
+## 4. 调用关系（原始 URL、附加项、预览与发送）
+
+- 地址栏：`tab.URL`（原文，内联 query 保留在这里；`urlGroup` 未改输入缓存）。
+- 内联行编辑：`gr62qInlineRow` → `gr62qApplyInlineEdit` → `gr62qEditItem`（只替换目标片段）→ 写回 `tab.URL`；地址栏绑定同一字段。
+- 附加行：`tab.QueryRows` → `requestFromTab` → `core.Request.HTTP.Query` → `BuildPlan` → `plan.Query`。
+- 预览：`renderQueryURLPreview` → `core.GR62QWireURLPreview`（变量解析 + 秘密脱敏；`plan.Query` 语义等价于显式行非空时）→ 与 `ExecuteWithOptions` 的 `u.Query()`/`q.Add`/`q.Encode()` 一致。
+- 发送：`ExecuteWithOptions` 解析 `plan.URL`；仅当 `plan.Query` 非空时合并并 `Encode`；`http.NewRequest` 使用 `u.String()`。
+
+示例：
+
+- 原始 `.../list?q=hello%20world&tag=a&tag=b&page=2`，只把内联 page 改为 3，无附加行 → 实际收到 `q=hello%20world&tag=a&tag=b&page=3`（原文保留、无重复）。
+- 原始 `.../list?q=hello%20world&page=2`，显式新增 page=3 与 empty=，disabled off 行不发送 → 实际收到 `empty=&page=2&page=3&q=hello+world`，桌面预览与之一致。
+
+## 5. 未执行项与原因
+
+- **测试未运行**：本轮用户明确 YOLO 构建级，仅编译测试，禁止执行测试（包括 `go test ./internal/doccheck`）。因此第 1.5 节 19 个用例只完成编译，未取得运行结果；结论仅为“构建级通过，测试未跑”。
+- 未启动桌面窗口、未做实机/视觉验收：本轮限制禁止启动窗口与真实服务。
+- `integration.patch` 未应用到真实公共文件：按 SPEC 由主会话审查后在本任务分支应用并提交。
+- `internal/core/plan.go` 未改：传输行为保持既有语义；已用预览对齐实际发送并在第 1.4 节说明编码限制。
+- 鉴权注入的 query 参数不在桌面 URL 预览中：既有行为，未在本卡扩展。
+- `fragment` 显示在预览但不会发送：HTTP 语义如此，非本卡缺陷。
+
+## 6. 冲突与路线判断
+
+未发现方案步骤与现有代码的实质冲突，无需停止或改路线。工作期间没有跨出白名单、没有操作其他工作树、没有 push/合并/rebase/切换分支。
