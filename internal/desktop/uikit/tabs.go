@@ -114,6 +114,11 @@ func Segments(c *ui.Context, p Palette, selected *int, entries []TabEntry) (ui.E
 	return segmentSet(c, p, selected, entries, true)
 }
 
+// segmentInset is the space between the segmented track's edge and its cells.
+// The sliding capsule and the dividers align to that content box, exactly where
+// the segment faces are laid out; Draw's Rect is the outer box.
+const segmentInset float32 = 2
+
 func segmentSet(c *ui.Context, p Palette, selected *int, entries []TabEntry, slide bool) (ui.Element, bool) {
 	n := len(entries)
 	if n == 0 {
@@ -121,7 +126,7 @@ func segmentSet(c *ui.Context, p Palette, selected *int, entries []TabEntry, sli
 	}
 	parts := ui.SegmentedBase(c, selected, n)
 	track := parts.Track
-	track.Height(24).Radius(6).Padding(2).Background(trackColor(p))
+	track.Height(24).Radius(6).Padding(segmentInset).Background(trackColor(p))
 	if slide {
 		track.Gap(0)
 	} else {
@@ -146,8 +151,17 @@ func segmentSet(c *ui.Context, p Palette, selected *int, entries []TabEntry, sli
 		capsuleFace := capsuleColor(p)
 		hairline := p.Hairline
 		track.Draw(func(pt *ui.Painter, r ui.Rect) {
-			cell := r.W / float32(n)
-			capsule := ui.Rect{X: r.X + pos*cell, Y: r.Y, W: cell, H: r.H}
+			// Draw's r is the outer (border) box; the segment faces live in the
+			// content box inside the track padding, so the cell width, capsule
+			// and dividers use that inset box.
+			inner := ui.Rect{
+				X: r.X + segmentInset,
+				Y: r.Y + segmentInset,
+				W: r.W - 2*segmentInset,
+				H: r.H - 2*segmentInset,
+			}
+			cell := inner.W / float32(n)
+			capsule := ui.Rect{X: inner.X + pos*cell, Y: inner.Y, W: cell, H: inner.H}
 			// The light capsule keeps its two-layer look: a tight inner shadow
 			// under the face and a one-pixel ambient shadow.
 			if !dark {
@@ -159,8 +173,11 @@ func segmentSet(c *ui.Context, p Palette, selected *int, entries []TabEntry, sli
 				if divOpacity[i] <= 0.001 {
 					continue
 				}
-				pt.Fill(ui.Rect{X: r.X + float32(i)*cell, Y: r.Y + 5, W: 1, H: 10},
-					hairline.Alpha(divOpacity[i]), 0)
+				pt.Fill(ui.Rect{
+					X: inner.X + float32(i)*cell,
+					Y: inner.Y + (inner.H-10)/2,
+					W: 1, H: 10,
+				}, hairline.Alpha(divOpacity[i]), 0)
 			}
 		})
 	}

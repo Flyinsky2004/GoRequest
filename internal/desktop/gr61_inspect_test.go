@@ -60,8 +60,16 @@ func TestGR61InspectCopyIconGeometryAndClipboard(t *testing.T) {
 	if _, ok := tt.Find(m.InspectCopyRecord); !ok {
 		t.Fatal("record copy icon missing")
 	}
-	if _, ok := tt.Find(m.InspectCopyTarget); !ok {
-		t.Fatal("target copy icon missing")
+	sub := gr59RecordBadgeText(m, ctrl.selFlow) + " · " + ctrl.selFlow.Target
+	subRect, okSub := tt.Find(sub)
+	targetIcon, okTargetIcon := tt.Find(m.InspectCopyTarget)
+	if !okSub || !okTargetIcon {
+		t.Fatalf("missing target line (%v) or its copy icon (%v): %v", okSub, okTargetIcon, tt.Texts())
+	}
+	// The target icon hugs the target itself; a geo attribution follows the
+	// icon instead of pushing it to the row's right edge.
+	if gap := targetIcon.X - (subRect.X + subRect.W); gap < 4 || gap > 8 {
+		t.Fatalf("target copy icon gap = %.1f DIP; want 4–8", gap)
 	}
 
 	// Duplicate header names keep their order, and each row's icon copies that
@@ -89,6 +97,24 @@ func TestGR61InspectCopyIconGeometryAndClipboard(t *testing.T) {
 	}
 	if _, ok := tt.Find(m.InspectCopyValue + " X-Dup"); !ok {
 		t.Fatal("duplicate header copy icon has no accessible name")
+	}
+	// The request/response titles keep their copy icons beside the title, not
+	// at the far edge of a grown text row.
+	reqTitle, okReqTitle := tt.Find(m.InspectHTTPTitle)
+	reqIcon, okReqIcon := tt.Find(m.InspectCopyRequest)
+	if !okReqTitle || !okReqIcon {
+		t.Fatalf("missing request title or copy icon: title=%v icon=%v", okReqTitle, okReqIcon)
+	}
+	if gap := reqIcon.X - (reqTitle.X + reqTitle.W); gap < 4 || gap > 8 {
+		t.Fatalf("request copy icon gap = %.1f DIP; want 4–8", gap)
+	}
+	respTitle, okRespTitle := tt.Find(m.InspectResponseStatus)
+	respIcon, okRespIcon := tt.Find(m.InspectCopyResponse)
+	if !okRespTitle || !okRespIcon {
+		t.Fatalf("missing response title or copy icon: title=%v icon=%v", okRespTitle, okRespIcon)
+	}
+	if gap := respIcon.X - (respTitle.X + respTitle.W); gap < 4 || gap > 8 {
+		t.Fatalf("response copy icon gap = %.1f DIP; want 4–8", gap)
 	}
 	const headerGap, iconHalf = float32(8), float32(13)
 	tt.ClickAt(first.X+first.W+headerGap+iconHalf, first.Y+first.H/2)
@@ -169,6 +195,69 @@ func TestGR61InspectTabTransitionAndReduceMotion(t *testing.T) {
 			tt.Frame()
 			if tt.FramePending() {
 				t.Fatal("tab content keeps repainting after it settles")
+			}
+		})
+	}
+}
+
+func TestGR61InspectHexModeTransition(t *testing.T) {
+	for _, reduce := range []bool{false, true} {
+		t.Run(fmt.Sprint("reduce=", reduce), func(t *testing.T) {
+			a, _, w := openGR53CaptureTestProject(t, fmt.Sprint("GR61 Hex ", reduce))
+			m := a.gr53CaptureMsg()
+			a.GR53OpenCapture()
+			gr60StartStubSession(t, a, w, func(c *gr53CaptureController) { c.refreshInterval = time.Hour })
+			tt := ui.NewTester(w.view(a), 1240, 900)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
+			tt.Frame()
+			if err := tt.Click("api.example.com:80"); err != nil {
+				t.Fatalf("select flow: %v", err)
+			}
+			tt.Frame()
+			if err := tt.Click(m.InspectTabHex); err != nil {
+				t.Fatalf("open Hex tab: %v", err)
+			}
+			tt.Advance(time.Second)
+			tt.Frame()
+			if !tt.HasText("48 54 54 50") {
+				t.Fatalf("raw hex missing after settling: %v", tt.Texts())
+			}
+
+			// The secondary Raw/Payload/Text switch uses the shared TabContent
+			// transition and builds only the chosen dump.
+			if err := tt.Click(m.InspectHexText); err != nil {
+				t.Fatalf("switch to payload text: %v", err)
+			}
+			tt.Advance(40 * time.Millisecond)
+			tt.Frame()
+			if !tt.HasText("HTTP/1.1 200 OK") {
+				t.Fatalf("payload text mode missing mid-transition: %v", tt.Texts())
+			}
+			if tt.HasText("48 54 54 50") {
+				t.Fatal("raw hex dump stayed built beside the payload text mode")
+			}
+			if !reduce && !tt.FramePending() {
+				t.Fatal("hex mode switch did not animate without reduced motion")
+			}
+			if reduce && tt.FramePending() {
+				t.Fatal("reduced motion still animates the hex mode switch")
+			}
+
+			// Rapid switching retargets the same transition and settles on the
+			// last mode with exactly one dump built.
+			for _, label := range []string{m.InspectHexRaw, m.InspectHexText, m.InspectHexPayload, m.InspectHexText} {
+				if err := tt.Click(label); err != nil {
+					t.Fatalf("rapid hex switch %q: %v", label, err)
+				}
+			}
+			tt.Frame()
+			if !tt.HasText("HTTP/1.1 200 OK") || tt.HasText("48 54 54 50") {
+				t.Fatalf("rapid hex switching stacked or lost pages: %v", tt.Texts())
+			}
+			tt.Advance(2 * time.Second)
+			tt.Frame()
+			if tt.FramePending() {
+				t.Fatal("hex mode keeps repainting after it settles")
 			}
 		})
 	}

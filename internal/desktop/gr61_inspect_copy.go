@@ -22,7 +22,7 @@ const gr61CopyIconButtonSize float32 = 26
 // cursor on a disabled element. The returned bool reports a click this frame;
 // callers build expensive copied text only when it is true.
 func gr61CopyIconButton(c *ui.Context, p uikit.Palette, label string, disabled bool) (ui.Element, bool) {
-	b := ui.ButtonBase(c).Size(gr61CopyIconButtonSize, gr61CopyIconButtonSize).Radius(5).Center()
+	b := ui.ButtonBase(c).Size(gr61CopyIconButtonSize, gr61CopyIconButtonSize).Radius(5).Center().Shrink(0)
 	b.Disabled(disabled)
 	b = uikit.ActionCursor(b)
 	bg := ui.Transparent

@@ -699,3 +699,9 @@
 - 修复 commit：本轮 GR61-U 提交（哈希见 result.txt）。
 - Done right: 用 `track.Draw`（`ui.Painter.Fill`/`Shadow`）在子元素之前画胶囊、阴影和分隔线，标签与图标显式 `.TextColor(col)`；回归在真实 `ui.Modal` 里按亮/暗统计标签矩形相对胶囊底色的前景像素（`TestGR61SegmentLabelsStayAboveCapsuleInModal`），并覆盖 hover、滑动态与 ReduceMotion；本轮仅编译未运行这些用例。
 - Seen 1× (2026-12-14).
+
+**声明已复用共享 API 前必须逐处接线并核对布局几何，不能按计划书写交付报告。**
+- 2026-12-14 GR61-U 首轮 `cb31488` 被用户退回：result.txt 写“主/次页签使用 TabContent”，实际二级 Raw/Payload/Text 只换文本；目标行与请求/响应标题文字仍 `Grow(1)`，复制图标被推到行尾；`track.Draw` 的 `r` 是外框却按整宽画胶囊，未减去 Padding(2) 与选项单元对齐。
+- 修复 commit：本轮 GR61-U 返修提交（哈希见 result.txt）。
+- Done right: 接入共享组件后逐处搜索调用确认（`gr59RenderPacketHex` 内也包 TabContent），复制图标所在行的文字去掉 Grow 并以 4–8 DIP 间距回归断言（目标行、请求/响应标题），Draw 内按 content box（padding/border）计算胶囊与分隔线，并用 `tt.Find` 返回的父元素矩形（commit 先父后子）验证胶囊与标签 cell 对齐。
+- Seen 1× (2026-12-14).

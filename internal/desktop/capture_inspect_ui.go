@@ -241,14 +241,19 @@ func (a *App) gr59RenderCaptureInspect(c *ui.Context, p uikit.Palette, m *gr53Ca
 					target = m.TargetEmpty
 				}
 				sub := gr59RecordBadgeText(m, ctrl.selFlow) + " · " + target
-				if geo := a.gr60GeoForTarget(ctrl, ctrl.selFlow.Target); geo != "" {
-					sub += " · " + geo
-				}
+				geo := a.gr60GeoForTarget(ctrl, ctrl.selFlow.Target)
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, sub).Font("monospace").FontSize(11).TextColor(p.Muted).Grow(1).MinWidth(0).
-						SingleLine().Ellipsis("…").Tooltip(sub)
+					// No Grow: the target copy icon sits right after the target
+					// text (4–8 DIP), and the geo attribution follows the icon
+					// instead of pushing it to the row's far edge.
+					ui.Text(c, sub).Font("monospace").FontSize(11).TextColor(p.Muted).
+						MinWidth(0).SingleLine().Ellipsis("…").Tooltip(sub)
 					if _, ok := gr61CopyIconButton(c, p, m.InspectCopyTarget, false); ok {
 						a.gr60CopyCaptureText(c, m, ctrl.selFlow.Target)
+					}
+					if geo != "" {
+						ui.Text(c, "· "+geo).Font("monospace").FontSize(11).TextColor(p.Muted).
+							Shrink(0).SingleLine()
 					}
 				})
 			})
@@ -659,14 +664,20 @@ func gr61HexModeIndex(idx, n int) int {
 }
 
 // gr59RenderPacketHex draws the dump of the selected Hex mode. The page Scroll
-// belongs to the caller, so switching modes keeps the same scroll region.
+// belongs to the caller, so switching modes keeps the same scroll region; the
+// secondary Raw/Payload/Text switch uses the shared TabContent transition.
 func (a *App) gr59RenderPacketHex(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, view capture.PacketView, pkt *capture.PacketRecord) {
-	text := gr59PacketHexText(view, pkt, gr61HexModeIndex(ctrl.hexMode, 3))
-	if text == "" {
-		ui.Text(c, m.InspectHexEmpty).FontSize(11).TextColor(p.Muted)
-		return
-	}
-	ui.Text(c, text).Font("monospace").FontSize(11).TextColor(p.Text)
+	mode := gr61HexModeIndex(ctrl.hexMode, 3)
+	// Only the chosen mode is built, so rapid Raw/Payload/Text switches
+	// retarget one fade/rise instead of stacking dumps.
+	uikit.TabContent(c, mode, func(mode int) {
+		text := gr59PacketHexText(view, pkt, mode)
+		if text == "" {
+			ui.Text(c, m.InspectHexEmpty).FontSize(11).TextColor(p.Muted)
+			return
+		}
+		ui.Text(c, text).Font("monospace").FontSize(11).TextColor(p.Text)
+	})
 }
 
 // gr59PacketHexText returns the dump for the selected mode. The parsed view's
@@ -819,7 +830,7 @@ func (a *App) gr59RenderHTTPExchange(c *ui.Context, p uikit.Palette, m *gr53Capt
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, m.InspectHTTPTitle).FontSize(11).FontWeight(700).TextColor(p.Text).
-				Grow(1).MinWidth(0).SingleLine()
+				MinWidth(0).SingleLine()
 			if _, ok := gr61CopyIconButton(c, p, m.InspectCopyRequest, false); ok {
 				a.gr60CopyCaptureText(c, m, gr60FormatHTTPRequestCopy(m, ex))
 			}
@@ -836,7 +847,7 @@ func (a *App) gr59RenderHTTPExchange(c *ui.Context, p uikit.Palette, m *gr53Capt
 
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, m.InspectResponseStatus).FontSize(11).FontWeight(700).TextColor(p.Text).
-				Grow(1).MinWidth(0).SingleLine()
+				MinWidth(0).SingleLine()
 			if _, ok := gr61CopyIconButton(c, p, m.InspectCopyResponse, false); ok {
 				a.gr60CopyCaptureText(c, m, gr60FormatHTTPResponseCopy(m, ex))
 			}

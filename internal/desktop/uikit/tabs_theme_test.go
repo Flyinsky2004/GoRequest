@@ -409,6 +409,21 @@ func TestGR61SegmentLabelsStayAboveCapsuleInModal(t *testing.T) {
 				}
 			}
 
+			// The capsule matches the selected cell the label is laid out in:
+			// its face covers the cell center and is inset from the track edge
+			// above it, because Draw's Rect is the outer box and the track's
+			// padding is not part of the cell.
+			overview, _ := tt.Find("Overview")
+			im := tt.Image()
+			cx, cy := int(overview.X+overview.W/2), int(overview.Y+overview.H/2)
+			if cx < 0 || cy < 0 || cx >= im.Bounds().Dx() || cy >= im.Bounds().Dy() || int(overview.Y) <= 0 {
+				t.Fatalf("segment cell outside the image: %+v", overview)
+			}
+			face, above := im.RGBAAt(cx, cy), im.RGBAAt(cx, int(overview.Y)-1)
+			if face == above {
+				t.Fatalf("capsule does not align with the padded segment cell: face=%v above=%v", face, above)
+			}
+
 			// Hover lifts an unselected label to the text color; that is a
 			// visible change on top of the face, never a hidden one.
 			hex, _ := tt.Find("Hex")
