@@ -693,3 +693,9 @@
 - 修复 commit：本轮主会话在 K 分支补充双语网卡提示，提交见账本 §61。清理失败按已冻结配置选择提示，避免后续切换草稿误报。
 - Done right: 核对各模式的权限、缺件、打开和关闭路径，用 TestGR61PassiveErrorsUseInterfaceGuidance 检查脱敏提示及原有 TUN 文案。本轮只编译。
 - Seen 1× (2026-12-14).
+
+**MyGo 会先画流内子元素、最后画绝对定位子元素，装饰性叠层必须用 Draw 画在文本下面。**
+- 2026-12-14 GR61-U 用户报告亮色抓包详情 modal 内活动 segment 文字与白色胶囊融合、看似白字（基线 `e5c526d` 的 `uikit.Segmented` 用 `ui.Box(...).Absolute()` 画胶囊，无单一引入提交）。MyGo v0.7.4 `paint.go` 明确先画 in-flow 子元素、后画 absolute 子元素，标签被不透明胶囊整块盖住；只给父级 `TextColor` 无法修复。
+- 修复 commit：本轮 GR61-U 提交（哈希见 result.txt）。
+- Done right: 用 `track.Draw`（`ui.Painter.Fill`/`Shadow`）在子元素之前画胶囊、阴影和分隔线，标签与图标显式 `.TextColor(col)`；回归在真实 `ui.Modal` 里按亮/暗统计标签矩形相对胶囊底色的前景像素（`TestGR61SegmentLabelsStayAboveCapsuleInModal`），并覆盖 hover、滑动态与 ReduceMotion；本轮仅编译未运行这些用例。
+- Seen 1× (2026-12-14).

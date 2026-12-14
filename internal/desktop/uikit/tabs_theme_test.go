@@ -337,3 +337,143 @@ func TestTabItemDisabledTakesNoInput(t *testing.T) {
 		t.Fatalf("disabled tab responded: activate=%d close=%d", activated, closed)
 	}
 }
+
+// gr61InkPixels counts pixels inside r that differ from the face sampled at the
+// rect's inset corner: the segment's label glyphs, and nothing else, when the
+// capsule is a uniform face behind them.
+func gr61InkPixels(tt *ui.Tester, r ui.Rect, tol int) int {
+	im := tt.Image()
+	x0, y0 := int(r.X)+4, int(r.Y)+4
+	x1, y1 := int(r.X+r.W)-4, int(r.Y+r.H)-4
+	if x1 <= x0+1 || y1 <= y0+1 {
+		x0, y0, x1, y1 = int(r.X)+1, int(r.Y)+1, int(r.X+r.W)-1, int(r.Y+r.H)-1
+	}
+	if x0 < 0 || y0 < 0 || x1 > im.Bounds().Dx() || y1 > im.Bounds().Dy() {
+		return -1
+	}
+	bg := im.RGBAAt(x0, y0)
+	n := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c := im.RGBAAt(x, y)
+			d := absInt(int(c.R)-int(bg.R)) + absInt(int(c.G)-int(bg.G)) + absInt(int(c.B)-int(bg.B))
+			if d > tol {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// TestGR61SegmentLabelsStayAboveCapsuleInModal guards the light-theme contrast
+// bug: the selected segment's label must render above the capsule face, not be
+// covered by an absolutely positioned capsule painted after the labels. It
+// renders the control inside a real ui.Modal in both appearances and checks
+// that every label, selected or not, paints glyphs inside its own face.
+func TestGR61SegmentLabelsStayAboveCapsuleInModal(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		t.Run(fmt.Sprint("dark=", dark), func(t *testing.T) {
+			th, p := themeFor(dark)
+			selected := 0
+			open := true
+			tt := ui.NewTester(func(c *ui.Context) {
+				c.SetTheme(th)
+				ui.Modal(c, &open, func() {
+					ui.Column(c).Width(320).Gap(8).Children(func() {
+						seg, _ := Segments(c, p, &selected, []TabEntry{
+							{Label: "Overview"},
+							{Label: "Hex"},
+							{Label: "Locked", Disabled: true},
+						})
+						seg.FillWidth()
+					})
+				})
+			}, 420, 240)
+			tt.Advance(600 * time.Millisecond)
+			tt.Frame()
+
+			for _, label := range []string{"Overview", "Hex"} {
+				r, ok := tt.Find(label)
+				if !ok {
+					t.Fatalf("missing segment %q", label)
+				}
+				if n := gr61InkPixels(tt, r, 60); n <= 0 {
+					t.Fatalf("%q paints no glyph pixels over its face (dark=%v): the capsule covers the label", label, dark)
+				}
+			}
+
+			// Hover lifts an unselected label to the text color; that is a
+			// visible change on top of the face, never a hidden one.
+			hex, _ := tt.Find("Hex")
+			tt.Move(hex.X+hex.W/2, hex.Y+hex.H/2)
+			tt.Advance(300 * time.Millisecond)
+			tt.Frame()
+			if n := gr61InkPixels(tt, hex, 60); n <= 0 {
+				t.Fatalf("hovered segment label is not painted (dark=%v)", dark)
+			}
+
+			// Mid-slide, both labels stay built and readable; the moving
+			// capsule never takes the text with it.
+			if err := tt.Click("Hex"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(90 * time.Millisecond)
+			tt.Frame()
+			if !tt.HasText("Overview") || !tt.HasText("Hex") {
+				t.Fatalf("a label vanished mid-slide: %v", tt.Texts())
+			}
+			tt.Advance(2 * time.Second)
+			tt.Frame()
+			if tt.FramePending() {
+				t.Fatal("segments keep repainting after the slide settles")
+			}
+		})
+	}
+}
+
+// TestGR61SegmentReduceMotionArrivesAtOnce checks that reduced motion reaches
+// the new choice without a sliding capsule animation.
+func TestGR61SegmentReduceMotionArrivesAtOnce(t *testing.T) {
+	for _, reduce := range []bool{true, false} {
+		t.Run(fmt.Sprint("reduce=", reduce), func(t *testing.T) {
+			th, p := themeFor(false)
+			selected := 0
+			tt := ui.NewTester(func(c *ui.Context) {
+				c.SetTheme(th)
+				Segments(c, p, &selected, []TabEntry{{Label: "A"}, {Label: "B"}})
+			}, 320, 120)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
+			tt.Frame()
+			if err := tt.Click("B"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(10 * time.Millisecond)
+			tt.Frame()
+			if !reduce && !tt.FramePending() {
+				t.Fatal("segment slide did not animate without reduced motion")
+			}
+			if reduce && tt.FramePending() {
+				t.Fatal("reduced motion still animates the segment slide")
+			}
+		})
+	}
+}
+
+// TestGR61RowTransitionSharedValues pins the extracted row entrance so the
+// request tree and the capture packet list keep one motion contract.
+func TestGR61RowTransitionSharedValues(t *testing.T) {
+	tr := RowTransition(3)
+	if tr.Animation == nil || tr.Animation.Delay != 3*StaggerStep {
+		t.Fatalf("row transition delay = %+v; want %v", tr.Animation, 3*StaggerStep)
+	}
+	if tr.Enter == nil || tr.Enter.Y != RowRise || tr.Enter.Opacity != 0 {
+		t.Fatalf("row transition enter = %+v; want Y=%v opacity 0", tr.Enter, RowRise)
+	}
+}

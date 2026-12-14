@@ -24,7 +24,23 @@ const (
 	gr59InspectMaxPacketRows = 40
 	gr59InspectMaxTextBytes  = 16 << 10
 	gr59InspectMaxHeaders    = 100
+
+	// gr61InspectStaggerMax bounds the packet-row entrance stagger: a full list
+	// settles in at most gr61InspectStaggerMax*StaggerStep instead of delaying
+	// its tail by the row count.
+	gr61InspectStaggerMax = 10
 )
+
+// gr61StaggerOrder bounds a row's stagger position.
+func gr61StaggerOrder(order int) int {
+	if order < 0 {
+		return 0
+	}
+	if order > gr61InspectStaggerMax {
+		return gr61InspectStaggerMax
+	}
+	return order
+}
 
 // GR59CaptureOpenInRequests fills a new, unsaved request tab with the captured
 // plaintext HTTP exchange and returns to the Requests page. It never writes the
@@ -211,7 +227,15 @@ func (a *App) gr59RenderCaptureInspect(c *ui.Context, p uikit.Palette, m *gr53Ca
 	panel.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, m.InspectTitle).FontSize(13).FontWeight(700).TextColor(p.Text).SingleLine()
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, m.InspectTitle).FontSize(13).FontWeight(700).TextColor(p.Text).SingleLine().Shrink(0)
+					// Record copy sits beside the panel title; the tooltip names
+					// the whole-record action so it never reads as a copy of the
+					// target line below it.
+					if _, ok := gr61CopyIconButton(c, p, m.InspectCopyRecord, false); ok {
+						a.gr60CopyCaptureText(c, m, gr60FormatRecordCopy(m, ctrl.selFlow))
+					}
+				})
 				target := ctrl.selFlow.Target
 				if target == "" {
 					target = m.TargetEmpty
@@ -220,8 +244,13 @@ func (a *App) gr59RenderCaptureInspect(c *ui.Context, p uikit.Palette, m *gr53Ca
 				if geo := a.gr60GeoForTarget(ctrl, ctrl.selFlow.Target); geo != "" {
 					sub += " · " + geo
 				}
-				ui.Text(c, sub).Font("monospace").FontSize(11).TextColor(p.Muted).
-					SingleLine().Ellipsis("…").Tooltip(sub)
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, sub).Font("monospace").FontSize(11).TextColor(p.Muted).Grow(1).MinWidth(0).
+						SingleLine().Ellipsis("…").Tooltip(sub)
+					if _, ok := gr61CopyIconButton(c, p, m.InspectCopyTarget, false); ok {
+						a.gr60CopyCaptureText(c, m, ctrl.selFlow.Target)
+					}
+				})
 			})
 			if inModal {
 				if uikit.ActionCursor(ui.Button(c, m.InspectDockBelow)).Clicked() {
@@ -232,17 +261,6 @@ func (a *App) gr59RenderCaptureInspect(c *ui.Context, p uikit.Palette, m *gr53Ca
 			}
 			if uikit.ActionCursor(ui.Button(c, m.InspectClose)).Clicked() {
 				a.GR59CaptureCloseInspect()
-			}
-		})
-		// Copy actions sit in their own compact row so a narrow dock never
-		// squeezes a long strip of buttons, and never on the record row itself
-		// where a click would also switch the selected flow.
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			if uikit.ActionCursor(ui.Button(c, m.InspectCopyTarget)).Clicked() {
-				a.gr60CopyCaptureText(c, m, ctrl.selFlow.Target)
-			}
-			if uikit.ActionCursor(ui.Button(c, m.InspectCopyRecord)).Clicked() {
-				a.gr60CopyCaptureText(c, m, gr60FormatRecordCopy(m, ctrl.selFlow))
 			}
 		})
 
@@ -285,7 +303,14 @@ func (a *App) gr59RenderCaptureInspect(c *ui.Context, p uikit.Palette, m *gr53Ca
 			}
 			seg, _ := uikit.Segments(c, p, &idx, entries)
 			seg.FillWidth()
-			a.gr59RenderHTTPExchange(c, p, m, exchange, httpMax)
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Grow(1).Justify(ui.End).Children(func() {
+					a.gr61RenderOpenInRequests(c, m)
+				})
+			})
+			ui.Scroll(c).Key("gr59-inspect-page").MaxHeight(httpMax).FillWidth().Children(func() {
+				uikit.TabContent(c, 2, func(int) { a.gr59RenderHTTPExchange(c, p, m, exchange) })
+			})
 			return
 		}
 		view := capture.ParsePacketView(*selected)
@@ -298,25 +323,73 @@ func (a *App) gr59RenderCaptureInspect(c *ui.Context, p uikit.Palette, m *gr53Ca
 		if idx < 0 || idx >= len(entries) {
 			idx = 0
 		}
+		if exchange == nil && idx == 2 {
+			idx = 0
+		}
 		seg, changed := uikit.Segments(c, p, &idx, entries)
 		seg.FillWidth()
 		if changed {
 			ctrl.packetTab = idx
 		}
+		tab := ctrl.packetTab
+		if tab < 0 || tab >= len(entries) || (exchange == nil && tab == 2) {
+			tab = 0
+		}
 		if exchange == nil {
 			ui.Text(c, m.InspectNoHTTP).FontSize(11).TextColor(p.Muted)
 		}
-		switch ctrl.packetTab {
+		// Per-tab controls stay outside the scrolling page (a control inside it
+		// could scroll out of reach). The page Scroll carries an explicit key,
+		// so it keeps its identity—and the scroll offset—when these rows come
+		// and go.
+		switch tab {
 		case 1:
-			a.gr59RenderPacketHex(c, p, m, ctrl, view, selected, hexMax)
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				a.gr59RenderPacketHexToolbar(c, p, m, ctrl, view, selected)
+			})
 		case 2:
 			if exchange != nil {
-				a.gr59RenderHTTPExchange(c, p, m, exchange, httpMax)
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Grow(1).Justify(ui.End).Children(func() {
+						a.gr61RenderOpenInRequests(c, m)
+					})
+				})
 			}
-		default:
-			a.gr59RenderPacketOverview(c, p, m, ctrl, view, selected, overviewMax)
 		}
+		maxHeight := overviewMax
+		switch tab {
+		case 1:
+			maxHeight = hexMax
+		case 2:
+			maxHeight = httpMax
+		}
+		ui.Scroll(c).Key("gr59-inspect-page").MaxHeight(maxHeight).FillWidth().Children(func() {
+			// TabContent builds only the selected page and fades/rises only when
+			// the page identity changes, reusing the request workspace's switch
+			// instead of a second animation stack.
+			uikit.TabContent(c, tab, func(page int) {
+				switch page {
+				case 1:
+					a.gr59RenderPacketHex(c, p, m, ctrl, view, selected)
+				case 2:
+					if exchange != nil {
+						a.gr59RenderHTTPExchange(c, p, m, exchange)
+					}
+				default:
+					a.gr59RenderPacketOverview(c, p, m, ctrl, view, selected)
+				}
+			})
+		})
 	})
+}
+
+// gr61RenderOpenInRequests draws the handoff action outside any scrolling
+// exchange, so a long body can never push the only way into Requests out of
+// reach (GR59 lesson).
+func (a *App) gr61RenderOpenInRequests(c *ui.Context, m *gr53CaptureMessages) {
+	if uikit.ActionCursor(ui.Button(c, m.InspectOpenInRequests).Disabled(a.ps == nil || a.ps.project == nil)).Clicked() {
+		a.GR59CaptureOpenInRequests()
+	}
 }
 
 func gr59InspectSelectedPacket(packets []capture.PacketRecord, ctrl *gr53CaptureController) *capture.PacketRecord {
@@ -347,16 +420,25 @@ func gr59FlowIsEncrypted(rec capture.Record) bool {
 
 func (a *App) gr59RenderCapturePacketRow(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, idx int, pkt capture.PacketRecord) {
 	selected := ctrl.hasSelPacket && ctrl.selPacketSeq == pkt.Seq
-	row := ui.Row(c).Key(fmt.Sprintf("gr59-pkt-%d", idx)).FillWidth().Height(24).
-		Padding(0, 6).Gap(6).AlignItems(ui.Center).Radius(4)
-	if selected {
-		row.Background(p.Hover)
-	} else if row.Hovered() {
-		row.Background(p.Hover)
-	}
+	// The key is the stable packet sequence, not the row position: refreshing
+	// counters or the same list again never replays the entrance for every row,
+	// while a newly captured packet still enters once.
+	row := ui.Row(c).Key(fmt.Sprintf("gr59-pkt-%d", pkt.Seq)).FillWidth().Height(24).
+		Padding(0, 6).Gap(6).AlignItems(ui.Center).Radius(4).
+		Transition(uikit.RowTransition(gr61StaggerOrder(idx)))
 	if uikit.ActionCursor(row).Clicked() {
 		a.GR59CaptureSelectPacket(pkt.Seq)
 	}
+	bg := ui.Transparent
+	switch {
+	case selected:
+		bg = p.Hover
+	case row.Pressed():
+		bg = p.Press
+	case row.Hovered():
+		bg = p.Hover
+	}
+	row.Background(row.AnimateColor("gr59-pkt-bg", bg, uikit.AnimHoverRow))
 	timeText := m.TimeUnknown
 	if !pkt.Timestamp.IsZero() {
 		timeText = pkt.Timestamp.Local().Format("15:04:05.000")
@@ -412,7 +494,7 @@ func gr59TCPFlagsText(flags uint8) string {
 	return strings.Join(parts, ",")
 }
 
-func (a *App) gr59RenderPacketOverview(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, view capture.PacketView, pkt *capture.PacketRecord, maxHeight float32) {
+func (a *App) gr59RenderPacketOverview(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, view capture.PacketView, pkt *capture.PacketRecord) {
 	group := func(title string) {
 		ui.Text(c, title).FontSize(11).FontWeight(700).TextColor(p.Text)
 	}
@@ -422,104 +504,108 @@ func (a *App) gr59RenderPacketOverview(c *ui.Context, p uikit.Palette, m *gr53Ca
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).Width(96).FontSize(11).TextColor(p.Faint).SingleLine().Shrink(0)
-			ui.Text(c, value).Font("monospace").FontSize(11).TextColor(p.Text).Grow(1).MinWidth(0).Ellipsis("…").Tooltip(value)
-			if uikit.ActionCursor(ui.Button(c, m.InspectCopyValue)).Clicked() {
-				a.gr60CopyCaptureText(c, m, value)
-			}
+			ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, value).Font("monospace").FontSize(11).TextColor(p.Text).
+					MinWidth(0).Ellipsis("…").SingleLine().Tooltip(value)
+				// The icon follows the value's real width (4–8 DIP away): a long
+				// value ellipsizes while the 26 DIP target never shrinks, and a
+				// short value never leaves a wide strip of identical buttons.
+				if _, ok := gr61CopyIconButton(c, p, m.InspectCopyValue+" "+label, false); ok {
+					a.gr60CopyCaptureText(c, m, value)
+				}
+			})
 		})
 	}
-	ui.Scroll(c).MaxHeight(maxHeight).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Gap(3).Children(func() {
-			group(m.InspectIPv4Title)
-			if view.HasIPv4 {
-				field("Src", view.IPSrc)
-				field("Dst", view.IPDst)
-				field("TTL", fmt.Sprintf("%d", view.IPTTL))
-				field("ID", fmt.Sprintf("%d", view.IPID))
-				field("Proto", fmt.Sprintf("%d", view.IPProto))
-				field("Length", fmt.Sprintf("%d / %d", view.IPTotalLen, view.TotalLen))
+	ui.Column(c).FillWidth().Gap(3).Children(func() {
+		group(m.InspectIPv4Title)
+		if view.HasIPv4 {
+			field("Src", view.IPSrc)
+			field("Dst", view.IPDst)
+			field("TTL", fmt.Sprintf("%d", view.IPTTL))
+			field("ID", fmt.Sprintf("%d", view.IPID))
+			field("Proto", fmt.Sprintf("%d", view.IPProto))
+			field("Length", fmt.Sprintf("%d / %d", view.IPTotalLen, view.TotalLen))
+		} else {
+			field("Src", firstNonEmpty(view.Src, pkt.Src))
+			field("Dst", firstNonEmpty(view.Dst, pkt.Dst))
+			field("Proto", gr53CaptureProtocolLabel(pkt.L4Proto))
+			field("Length", fmt.Sprintf("%d / %d", view.CapturedLen, view.TotalLen))
+		}
+		// Direction-independent endpoint attribution: each side that is a
+		// public IP present in the local database gets its own line, so a
+		// packet's remote peer is covered in both directions.
+		if geo := a.gr60GeoForTarget(ctrl, firstNonEmpty(view.IPSrc, view.Src, pkt.Src)); geo != "" {
+			field(m.GeoSourceLabel, geo)
+		}
+		if geo := a.gr60GeoForTarget(ctrl, firstNonEmpty(view.IPDst, view.Dst, pkt.Dst)); geo != "" {
+			field(m.GeoDestinationLabel, geo)
+		}
+
+		if view.HasTCP || pkt.L4Proto == capture.TCP {
+			group(m.InspectTCPTitle)
+			ports := ""
+			if view.HasTCP {
+				ports = fmt.Sprintf("%d → %d", view.TCPSrcPort, view.TCPDstPort)
 			} else {
-				field("Src", firstNonEmpty(view.Src, pkt.Src))
-				field("Dst", firstNonEmpty(view.Dst, pkt.Dst))
-				field("Proto", gr53CaptureProtocolLabel(pkt.L4Proto))
-				field("Length", fmt.Sprintf("%d / %d", view.CapturedLen, view.TotalLen))
+				ports = firstNonEmpty(pkt.Src, "—") + " → " + firstNonEmpty(pkt.Dst, "—")
 			}
-			// Direction-independent endpoint attribution: each side that is a
-			// public IP present in the local database gets its own line, so a
-			// packet's remote peer is covered in both directions.
-			if geo := a.gr60GeoForTarget(ctrl, firstNonEmpty(view.IPSrc, view.Src, pkt.Src)); geo != "" {
-				field(m.GeoSourceLabel, geo)
+			field("Ports", ports)
+			flags := view.TCPFlagsText
+			if flags == "" {
+				flags = gr59TCPFlagsText(pkt.TCPFlags)
 			}
-			if geo := a.gr60GeoForTarget(ctrl, firstNonEmpty(view.IPDst, view.Dst, pkt.Dst)); geo != "" {
-				field(m.GeoDestinationLabel, geo)
+			field("Flags", flags)
+			seq, ack := view.TCPSeq, view.TCPAck
+			if !view.HasTCP {
+				seq, ack = pkt.TCPSeq, pkt.TCPAck
 			}
+			if seq != 0 {
+				field("Seq", fmt.Sprintf("%d", seq))
+			}
+			if ack != 0 {
+				field("Ack", fmt.Sprintf("%d", ack))
+			}
+			window := view.TCPWindow
+			if !view.HasTCP {
+				window = pkt.TCPWindow
+			}
+			if window != 0 {
+				field("Window", fmt.Sprintf("%d", window))
+			}
+		}
 
-			if view.HasTCP || pkt.L4Proto == capture.TCP {
-				group(m.InspectTCPTitle)
-				ports := ""
-				if view.HasTCP {
-					ports = fmt.Sprintf("%d → %d", view.TCPSrcPort, view.TCPDstPort)
-				} else {
-					ports = firstNonEmpty(pkt.Src, "—") + " → " + firstNonEmpty(pkt.Dst, "—")
-				}
-				field("Ports", ports)
-				flags := view.TCPFlagsText
-				if flags == "" {
-					flags = gr59TCPFlagsText(pkt.TCPFlags)
-				}
-				field("Flags", flags)
-				seq, ack := view.TCPSeq, view.TCPAck
-				if !view.HasTCP {
-					seq, ack = pkt.TCPSeq, pkt.TCPAck
-				}
-				if seq != 0 {
-					field("Seq", fmt.Sprintf("%d", seq))
-				}
-				if ack != 0 {
-					field("Ack", fmt.Sprintf("%d", ack))
-				}
-				window := view.TCPWindow
-				if !view.HasTCP {
-					window = pkt.TCPWindow
-				}
-				if window != 0 {
-					field("Window", fmt.Sprintf("%d", window))
-				}
-			}
-
-			if view.HasUDP || pkt.L4Proto == capture.UDP {
-				group(m.InspectUDPTitle)
-				if view.HasUDP {
-					field("Ports", fmt.Sprintf("%d → %d", view.UDPSrcPort, view.UDPDstPort))
-					field("Length", fmt.Sprintf("%d", view.UDPLen))
-				} else {
-					field("Ports", firstNonEmpty(pkt.Src, "—")+" → "+firstNonEmpty(pkt.Dst, "—"))
-				}
-			}
-
-			group(m.InspectSniffTitle)
-			sniff := view.Sniff
-			if sniff == nil {
-				sniff = ctrl.selFlow.Sniff
-			}
-			if sniff == nil && pkt.AppProto != capture.AppUnknown {
-				sniff = &capture.SniffInfo{Proto: pkt.AppProto}
-			}
-			if sniff == nil {
-				ui.Text(c, m.InspectSniffNone).FontSize(11).TextColor(p.Muted)
+		if view.HasUDP || pkt.L4Proto == capture.UDP {
+			group(m.InspectUDPTitle)
+			if view.HasUDP {
+				field("Ports", fmt.Sprintf("%d → %d", view.UDPSrcPort, view.UDPDstPort))
+				field("Length", fmt.Sprintf("%d", view.UDPLen))
 			} else {
-				field("Protocol", gr59AppProtoText(m, sniff.Proto))
-				field("Version", sniff.Version)
-				field("SNI", sniff.SNI)
-				field("ALPN", sniff.ALPN)
-				field("Host", sniff.Host)
-				if sniff.Method != "" || sniff.Path != "" {
-					field("HTTP", strings.TrimSpace(sniff.Method+" "+sniff.Path))
-				}
-				field("DNS", strings.TrimSpace(sniff.DNSType+" "+sniff.DNSQuery))
-				field("Summary", sniff.Summary)
+				field("Ports", firstNonEmpty(pkt.Src, "—")+" → "+firstNonEmpty(pkt.Dst, "—"))
 			}
-		})
+		}
+
+		group(m.InspectSniffTitle)
+		sniff := view.Sniff
+		if sniff == nil {
+			sniff = ctrl.selFlow.Sniff
+		}
+		if sniff == nil && pkt.AppProto != capture.AppUnknown {
+			sniff = &capture.SniffInfo{Proto: pkt.AppProto}
+		}
+		if sniff == nil {
+			ui.Text(c, m.InspectSniffNone).FontSize(11).TextColor(p.Muted)
+		} else {
+			field("Protocol", gr59AppProtoText(m, sniff.Proto))
+			field("Version", sniff.Version)
+			field("SNI", sniff.SNI)
+			field("ALPN", sniff.ALPN)
+			field("Host", sniff.Host)
+			if sniff.Method != "" || sniff.Path != "" {
+				field("HTTP", strings.TrimSpace(sniff.Method+" "+sniff.Path))
+			}
+			field("DNS", strings.TrimSpace(sniff.DNSType+" "+sniff.DNSQuery))
+			field("Summary", sniff.Summary)
+		}
 	})
 }
 
@@ -532,42 +618,55 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func (a *App) gr59RenderPacketHex(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, view capture.PacketView, pkt *capture.PacketRecord, maxHeight float32) {
+// gr59RenderPacketHexToolbar draws the Hex mode switch and the two independent
+// copy actions. They stay outside the page Scroll so scrolling a long dump
+// never hides them. Copied text is built only after a real click; the disabled
+// state uses cheap length checks.
+func (a *App) gr59RenderPacketHexToolbar(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, view capture.PacketView, pkt *capture.PacketRecord) {
 	labels := []string{m.InspectHexRaw, m.InspectHexPayload, m.InspectHexText}
-	idx := ctrl.hexMode
-	if idx < 0 || idx >= len(labels) {
-		idx = 0
-	}
+	idx := gr61HexModeIndex(ctrl.hexMode, len(labels))
 	entries := make([]uikit.TabEntry, 0, len(labels))
 	for _, label := range labels {
 		entries = append(entries, uikit.TabEntry{Label: label})
 	}
-	text := gr59PacketHexText(view, pkt, idx)
-	// Copy Hex is explicitly the complete captured packet, independent of the
-	// view selected below; Copy Text is the payload as text (Hex when binary).
-	fullHex := gr59PacketHexText(view, pkt, 0)
-	copyText := gr60PayloadCopyText(view, pkt)
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		seg, changed := uikit.Segments(c, p, &idx, entries)
-		seg.Grow(1).MinWidth(0)
-		if changed {
-			ctrl.hexMode = idx
-			text = gr59PacketHexText(view, pkt, idx)
+	seg, changed := uikit.Segments(c, p, &idx, entries)
+	seg.Grow(1).MinWidth(0)
+	if changed {
+		ctrl.hexMode = idx
+	}
+	// Copy Hex is the complete captured packet, independent of the view above;
+	// Copy Text is the payload as text (Hex when binary).
+	hexDisabled := pkt == nil || len(pkt.Raw) == 0
+	if _, ok := gr61CopyIconButton(c, p, m.InspectCopyHex, hexDisabled); ok {
+		if full := gr59PacketHexText(view, pkt, 0); full != "" {
+			a.gr60CopyCaptureText(c, m, full)
 		}
-		if uikit.ActionCursor(ui.Button(c, m.InspectCopyHex).Disabled(fullHex == "")).Clicked() {
-			a.gr60CopyCaptureText(c, m, fullHex)
+	}
+	textDisabled := len(gr59PacketPayload(view, pkt)) == 0
+	if _, ok := gr61CopyIconButton(c, p, m.InspectCopyText, textDisabled); ok {
+		if text := gr60PayloadCopyText(view, pkt); text != "" {
+			a.gr60CopyCaptureText(c, m, text)
 		}
-		if uikit.ActionCursor(ui.Button(c, m.InspectCopyText).Disabled(copyText == "")).Clicked() {
-			a.gr60CopyCaptureText(c, m, copyText)
-		}
-	})
+	}
+}
+
+// gr61HexModeIndex clamps the Hex mode to the entries drawn.
+func gr61HexModeIndex(idx, n int) int {
+	if idx < 0 || idx >= n {
+		return 0
+	}
+	return idx
+}
+
+// gr59RenderPacketHex draws the dump of the selected Hex mode. The page Scroll
+// belongs to the caller, so switching modes keeps the same scroll region.
+func (a *App) gr59RenderPacketHex(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, view capture.PacketView, pkt *capture.PacketRecord) {
+	text := gr59PacketHexText(view, pkt, gr61HexModeIndex(ctrl.hexMode, 3))
 	if text == "" {
 		ui.Text(c, m.InspectHexEmpty).FontSize(11).TextColor(p.Muted)
 		return
 	}
-	ui.Scroll(c).MaxHeight(maxHeight).FillWidth().Children(func() {
-		ui.Text(c, text).Font("monospace").FontSize(11).TextColor(p.Text)
-	})
+	ui.Text(c, text).Font("monospace").FontSize(11).TextColor(p.Text)
 }
 
 // gr59PacketHexText returns the dump for the selected mode. The parsed view's
@@ -685,7 +784,7 @@ func gr59HexDump(data []byte) string {
 	return b.String()
 }
 
-func (a *App) gr59RenderHTTPExchange(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ex *capture.HTTPExchange, maxHeight float32) {
+func (a *App) gr59RenderHTTPExchange(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ex *capture.HTTPExchange) {
 	section := func(title string) {
 		ui.Text(c, title).FontSize(11).FontWeight(700).TextColor(p.Text)
 	}
@@ -694,13 +793,15 @@ func (a *App) gr59RenderHTTPExchange(c *ui.Context, p uikit.Palette, m *gr53Capt
 			list = list[:gr59InspectMaxHeaders]
 		}
 		for _, h := range list {
+			line := h.Name + ": " + h.Value
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, h.Name+": "+h.Value).Font("monospace").FontSize(11).TextColor(p.Muted).
-					Grow(1).MinWidth(0).Ellipsis("…").Tooltip(h.Name + ": " + h.Value)
+				ui.Text(c, line).Font("monospace").FontSize(11).TextColor(p.Muted).
+					MinWidth(0).Ellipsis("…").SingleLine().Tooltip(line)
 				// Copy the raw value of this header occurrence; duplicate header
 				// names and their order are preserved because each row copies
-				// only its own value.
-				if uikit.ActionCursor(ui.Button(c, m.InspectCopyValue)).Clicked() {
+				// only its own value. The icon carries the header name, so a
+				// long value truncates but the action stays distinguishable.
+				if _, ok := gr61CopyIconButton(c, p, m.InspectCopyValue+" "+h.Name, false); ok {
 					a.gr60CopyCaptureText(c, m, h.Value)
 				}
 			})
@@ -715,46 +816,38 @@ func (a *App) gr59RenderHTTPExchange(c *ui.Context, p uikit.Palette, m *gr53Capt
 				FontSize(11).TextColor(p.Warning)
 		}
 	}
-	// Keep the handoff action outside the scrolling exchange: a full exchange
-	// overflows the 210-DIP viewport and a button at the end scrolls out of
-	// reach, so the click never reaches it.
-	ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-		if uikit.ActionCursor(ui.Button(c, m.InspectOpenInRequests).Disabled(a.ps == nil || a.ps.project == nil)).Clicked() {
-			a.GR59CaptureOpenInRequests()
-		}
-	})
-	ui.Scroll(c).MaxHeight(maxHeight).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, m.InspectHTTPTitle).FontSize(11).FontWeight(700).TextColor(p.Text).Grow(1)
-				if uikit.ActionCursor(ui.Button(c, m.InspectCopyRequest)).Clicked() {
-					a.gr60CopyCaptureText(c, m, gr60FormatHTTPRequestCopy(m, ex))
-				}
-			})
-			section(m.InspectRequestLine)
-			line := strings.TrimSpace(ex.Method + " " + firstNonEmpty(ex.Path, ex.URL) + " " + ex.Proto)
-			if line != "" {
-				ui.Text(c, line).Font("monospace").FontSize(11).TextColor(p.Text)
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, m.InspectHTTPTitle).FontSize(11).FontWeight(700).TextColor(p.Text).
+				Grow(1).MinWidth(0).SingleLine()
+			if _, ok := gr61CopyIconButton(c, p, m.InspectCopyRequest, false); ok {
+				a.gr60CopyCaptureText(c, m, gr60FormatHTTPRequestCopy(m, ex))
 			}
-			section(m.InspectRequestHeaders)
-			headers(ex.RequestHeaders)
-			section(m.InspectRequestBody)
-			body(ex.RequestBody, ex.RequestTruncated)
-
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, m.InspectResponseStatus).FontSize(11).FontWeight(700).TextColor(p.Text).Grow(1)
-				if uikit.ActionCursor(ui.Button(c, m.InspectCopyResponse)).Clicked() {
-					a.gr60CopyCaptureText(c, m, gr60FormatHTTPResponseCopy(m, ex))
-				}
-			})
-			status := strings.TrimSpace(fmt.Sprintf("%d %s", ex.StatusCode, ex.StatusText))
-			if status != "" {
-				ui.Text(c, status).Font("monospace").FontSize(11).TextColor(p.Text)
-			}
-			section(m.InspectResponseHeaders)
-			headers(ex.ResponseHeaders)
-			section(m.InspectResponseBody)
-			body(ex.ResponseBody, ex.ResponseTruncated)
 		})
+		section(m.InspectRequestLine)
+		line := strings.TrimSpace(ex.Method + " " + firstNonEmpty(ex.Path, ex.URL) + " " + ex.Proto)
+		if line != "" {
+			ui.Text(c, line).Font("monospace").FontSize(11).TextColor(p.Text)
+		}
+		section(m.InspectRequestHeaders)
+		headers(ex.RequestHeaders)
+		section(m.InspectRequestBody)
+		body(ex.RequestBody, ex.RequestTruncated)
+
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, m.InspectResponseStatus).FontSize(11).FontWeight(700).TextColor(p.Text).
+				Grow(1).MinWidth(0).SingleLine()
+			if _, ok := gr61CopyIconButton(c, p, m.InspectCopyResponse, false); ok {
+				a.gr60CopyCaptureText(c, m, gr60FormatHTTPResponseCopy(m, ex))
+			}
+		})
+		status := strings.TrimSpace(fmt.Sprintf("%d %s", ex.StatusCode, ex.StatusText))
+		if status != "" {
+			ui.Text(c, status).Font("monospace").FontSize(11).TextColor(p.Text)
+		}
+		section(m.InspectResponseHeaders)
+		headers(ex.ResponseHeaders)
+		section(m.InspectResponseBody)
+		body(ex.ResponseBody, ex.ResponseTruncated)
 	})
 }

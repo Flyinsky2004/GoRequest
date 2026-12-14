@@ -127,33 +127,45 @@ func segmentSet(c *ui.Context, p Palette, selected *int, entries []TabEntry, sli
 	} else {
 		track.Gap(2)
 	}
-	segW := float32(100) / float32(n)
 	pos := track.AnimateTo("seg-pos", float32(*selected), AnimTabIndicator)
+	if slide {
+		// The capsule and its dividers are chrome behind the labels, so they
+		// paint with Draw: MyGo paints an element's face and Draw before its
+		// in-flow children, while absolute child boxes go last. As absolute
+		// children they covered the segment text, and the selected label in
+		// the light theme's white capsule was unreadable.
+		divOpacity := make([]float32, n)
+		for i := 1; i < n; i++ {
+			op := float32(1)
+			if absf(pos-float32(i)) < 0.5 || absf(pos-float32(i-1)) < 0.5 {
+				op = 0
+			}
+			divOpacity[i] = track.AnimateTo(segDividerKey(i), op, AnimTabHover)
+		}
+		dark := p.Dark
+		capsuleFace := capsuleColor(p)
+		hairline := p.Hairline
+		track.Draw(func(pt *ui.Painter, r ui.Rect) {
+			cell := r.W / float32(n)
+			capsule := ui.Rect{X: r.X + pos*cell, Y: r.Y, W: cell, H: r.H}
+			// The light capsule keeps its two-layer look: a tight inner shadow
+			// under the face and a one-pixel ambient shadow.
+			if !dark {
+				pt.Shadow(capsule, 4, 0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.10))
+			}
+			pt.Shadow(capsule, 4, 0, 0, 1, 0, ui.RGBA(0, 0, 0, 0.06))
+			pt.Fill(capsule, capsuleFace, 4)
+			for i := 1; i < n; i++ {
+				if divOpacity[i] <= 0.001 {
+					continue
+				}
+				pt.Fill(ui.Rect{X: r.X + float32(i)*cell, Y: r.Y + 5, W: 1, H: 10},
+					hairline.Alpha(divOpacity[i]), 0)
+			}
+		})
+	}
 
 	track.Children(func() {
-		if slide {
-			capsule := ui.Box(c).Absolute().Top(0).Bottom(0).
-				LeftPercent(pos * segW).WidthPercent(segW).Radius(4).Background(capsuleColor(p))
-			capsule.Children(func() {
-				// Inner tight shadow gives the light capsule its two-layer look.
-				inner := ui.Box(c).Fill().Radius(4).Background(capsuleColor(p))
-				if !p.Dark {
-					inner.Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.10))
-				}
-				capsule.Shadow(0, 0, 1, 0, ui.RGBA(0, 0, 0, 0.06))
-			})
-			// Hairline dividers between segments fade next to the capsule.
-			for i := 1; i < n; i++ {
-				op := float32(1)
-				if absf(pos-float32(i)) < 0.5 || absf(pos-float32(i-1)) < 0.5 {
-					op = 0
-				}
-				d := ui.Box(c).Absolute().Top(5).Height(10).Width(1).
-					LeftPercent(float32(i) * segW).Background(p.Hairline)
-				d.Opacity(d.AnimateTo("seg-div", op, AnimTabHover))
-			}
-		}
-
 		for i, entry := range entries {
 			i, entry := i, entry
 			sel := i == *selected
@@ -187,11 +199,14 @@ func segmentSet(c *ui.Context, p Palette, selected *int, entries []TabEntry, sli
 				}
 				s.Background(s.AnimateColor("seg-face", face, AnimTabContent))
 			}
+			// The label and icon set the resolved color themselves rather than
+			// relying on inheritance, so no ancestor face or overlay theme can
+			// leave the selected text light on the light capsule.
 			s.Children(func() {
 				if entry.Icon != nil {
-					ui.Icon(c, entry.Icon).FontSize(14)
+					ui.Icon(c, entry.Icon).FontSize(14).TextColor(col)
 				}
-				ui.Text(c, entry.Label).FontSize(13).FontWeight(weight).SingleLine()
+				ui.Text(c, entry.Label).FontSize(13).FontWeight(weight).TextColor(col).SingleLine()
 				if entry.Badge != "" {
 					ui.Text(c, entry.Badge).FontSize(11).TextColor(p.Faint).SingleLine()
 				}
@@ -201,6 +216,9 @@ func segmentSet(c *ui.Context, p Palette, selected *int, entries []TabEntry, sli
 	})
 	return track, track.Changed()
 }
+
+// segDividerKey identifies one divider's opacity animation on the track.
+type segDividerKey int
 
 // TabContent renders the page of the selected tab with the shared content
 // transition: a 200ms fade and a 4 DIP rise (AnimTabContent). Only the selected

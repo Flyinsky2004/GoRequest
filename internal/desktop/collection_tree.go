@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -20,17 +19,8 @@ import (
 // depth, hover/selection shown by a background wash only (§3). Section headers
 // reveal their "+" actions on hover and fold their whole section when clicked.
 
-// rowTransition animates a tree row in as its folder opens: fade + a 4 DIP rise,
-// staggered 20ms per row (§6.3).
-func rowTransition(order int) ui.ElementTransition {
-	return ui.ElementTransition{
-		Animation: &ui.Animation{
-			Spring: uikit.SpringExpand.Spring,
-			Delay:  time.Duration(order) * uikit.StaggerStep,
-		},
-		Enter: &ui.Motion{Y: 4, Opacity: 0},
-	}
-}
+// Request tree rows use uikit.RowTransition (the shared row entrance) so the
+// capture packet list plays the same motion.
 
 // childrenTransition collapses a folder's children to nothing on close and
 // grows them back on open, following Snappy (§6.3).
@@ -259,7 +249,7 @@ func (a *App) requestRow(c *ui.Context, t *ui.Theme, ps *projectState, e *core.R
 		tip = e.Request.HTTP.Method + " " + e.Request.HTTP.URL + "\n" + e.RelPath
 	}
 	row := ui.Row(c).Key(id).FillWidth().AlignItems(ui.Center).Height(30).
-		Padding(0, float32(8+depth*14)).Transition(rowTransition(order)).Clip().Tooltip(tip)
+		Padding(0, float32(8+depth*14)).Transition(uikit.RowTransition(order)).Clip().Tooltip(tip)
 	if row.Hovered() {
 		row.Background(p.Hover)
 	} else if sel {
@@ -312,7 +302,7 @@ func (a *App) folderNode(c *ui.Context, t *ui.Theme, ps *projectState, n *core.C
 	p := uikit.PaletteFor(t)
 
 	row := ui.Row(c).Key("folder-node:"+n.RelPath).FillWidth().AlignItems(ui.Center).Height(30).
-		Padding(0, float32(8+depth*14)).Transition(rowTransition(order)).Clip()
+		Padding(0, float32(8+depth*14)).Transition(uikit.RowTransition(order)).Clip()
 	if row.Hovered() {
 		row.Background(p.Hover)
 	} else if sel {
@@ -378,7 +368,7 @@ func (a *App) docRow(c *ui.Context, t *ui.Theme, ps *projectState, d *core.DocEn
 	sel := ps.sel == id
 	p := uikit.PaletteFor(t)
 	row := ui.Row(c).Key(id).FillWidth().AlignItems(ui.Center).Height(30).Padding(0, 8).
-		Transition(rowTransition(order)).Clip()
+		Transition(uikit.RowTransition(order)).Clip()
 	if row.Hovered() {
 		row.Background(p.Hover)
 	} else if sel {

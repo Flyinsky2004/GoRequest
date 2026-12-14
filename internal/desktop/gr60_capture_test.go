@@ -427,9 +427,9 @@ func TestGR60CaptureInspectDockModalToggleAndCopy(t *testing.T) {
 		t.Fatal("docking the detail window failed or lost its state")
 	}
 
-	// Packet field copy: the first Copy button copies the Src value.
+	// Packet field copy: the Src copy icon copies the field's full value.
 	tt.Frame()
-	if err := tt.Click(m.InspectCopyValue); err != nil {
+	if err := tt.Click(m.InspectCopyValue + " Src"); err != nil {
 		t.Fatalf("copy packet field: %v", err)
 	}
 	if copied != gr60TestPacket(7).Src {
@@ -470,8 +470,8 @@ func TestGR60CaptureInspectDockModalToggleAndCopy(t *testing.T) {
 	if copied != "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok" {
 		t.Fatalf("response copy = %q", copied)
 	}
-	// The first header-value copy is the request X-Demo value.
-	if err := tt.Click(m.InspectCopyValue); err != nil {
+	// The first header-value copy icon is the request X-Demo value.
+	if err := tt.Click(m.InspectCopyValue + " X-Demo"); err != nil {
 		t.Fatalf("copy header value: %v", err)
 	}
 	if copied != "1" {
