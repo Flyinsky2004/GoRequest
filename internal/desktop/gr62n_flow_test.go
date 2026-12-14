@@ -216,6 +216,12 @@ func TestGR62NCommandEnterIsWindowScoped(t *testing.T) {
 	var unexpected []gr62nCallSite
 	for i := range cmdEnter {
 		site := cmdEnter[i]
+		// These two views own their protocol-specific send handlers. They
+		// never render the HTTP request form, so neither is a duplicate.
+		switch filepath.Base(site.File) {
+		case "graphql_ui.go", "websocket_ui.go":
+			continue
+		}
 		if filepath.Base(site.File) == "shortcuts.go" && site.Recv == "c" {
 			if windowSite == nil {
 				windowSite = &cmdEnter[i]
@@ -224,15 +230,8 @@ func TestGR62NCommandEnterIsWindowScoped(t *testing.T) {
 		}
 		unexpected = append(unexpected, site)
 	}
-	// Before integration.patch is applied, the baseline requestView still owns
-	// its own registration; an overlay build reads the unpatched source here.
-	// Skip explicitly instead of treating the pending wiring as a regression.
-	if len(unexpected) == 1 && windowSite != nil &&
-		filepath.Base(unexpected[0].File) == "workspace.go" && unexpected[0].Recv == "c" {
-		t.Skip("requires integration.patch (removes the requestView Cmd+Enter registration in workspace.go)")
-	}
 	if len(unexpected) != 0 {
-		t.Fatalf("Cmd+Enter must only be registered at window level: %+v", unexpected)
+		t.Fatalf("HTTP Cmd+Enter must only be registered at window level: %+v", unexpected)
 	}
 	if windowSite == nil {
 		t.Fatalf("no window-level Cmd+Enter shortcut found: %+v", cmdEnter)

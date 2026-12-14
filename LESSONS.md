@@ -785,13 +785,19 @@
 - Seen 1× (2026-12-15).
 
 **显式保存的草稿弹窗必须只在 Save 分支触发，Discard 必须不写盘并继续关闭队列。**
-- GR62-N 首轮 `d557a1a` 在 `resolveCloseDirty` 把 `gr62nIsQuickDraft(t)` 判断放在 `if save` 之前，`forms.go` 的放弃按钮以 `resolveCloseDirty(false)` 调用时也会打开命名弹窗；用户验收退回一次。后果是“放弃”被替换成命名流程，且关闭队列被无谓挂起。
+- GR62-N 首轮 `d557a1a` 在 `resolveCloseDirty` 把 `gr62nIsQuickDraft(t)` 判断放在 `if save` 之前，`forms.go` 的放弃按钮以 `resolveCloseDirty(false)` 调用时也会打开命名弹窗；主会话验收退回一次。后果是“放弃”被替换成命名流程，且关闭队列被无谓挂起。
 - 修复 commit：本轮返修提交（哈希见 result.txt）。
 - Done right: 先按动作分支（`if save && gr62nIsQuickDraft(t)`）再按标签类型；Discard 走原有移除路径、不产生任何文件；补放弃不写盘并清空关闭队列、弹窗取消保留草稿与关闭暂停、Save 确认后保存并继续关闭三条流程测试。
 - Seen 1× (2026-12-15).
 
 **内存草稿的首次保存必须单次原子创建完整内容，不能先建占位再二次写并用删除兜底。**
-- GR62-N 首轮 `d557a1a` 用 `project.NewRequest` 先写占位请求，再用 `SaveRequestPreserving` 二次写入；失败后调用 `DeleteRequest` 且忽略清理错误。若清理失败会留下占位条目，且两次写盘之间暴露了不完整状态；用户验收要求改为单次写入并禁止失败后删除。
+- GR62-N 首轮 `d557a1a` 用 `project.NewRequest` 先写占位请求，再用 `SaveRequestPreserving` 二次写入；失败后调用 `DeleteRequest` 且忽略清理错误。若清理失败会留下占位条目，且两次写盘之间暴露了不完整状态；主会话验收要求改为单次写入并禁止失败后删除。
 - 修复 commit：本轮返修提交（哈希见 result.txt），新增 `internal/core/gr62n_draft.go` 的 `CreateRequestFromDraft`。
 - Done right: 复用 `sanitizeCollectionRel`、`uniqueRequestIdentity` 与 `newRequestWith` 的注册方式；一次 `SaveChecked` 空基线直接写完整编辑内容，成功后才更新 `Requests`、`Order`、树与标签；ID/路径同时排除项目、磁盘与其他未保存标签占用的身份；失败不产生文件也不改动内存。
+- Seen 1× (2026-12-15).
+
+**HTTP 发送快捷键的断言要区分协议和焦点作用域。**
+- GR62-N 的 48d9c2c 扫描整个 desktop 包，把 graphql_ui.go 和 websocket_ui.go 的专属处理也当成重复注册，还会在 HTTP 旧入口复现时跳过检查。接线前的静态复核发现此问题。
+- 修复 commit：随 GR62-N 公共入口接线提交，见任务账本 §62。
+- Done right: 核对各协议实际渲染入口，保留单一窗口级 HTTP 入口断言，重复注册必须报告失败。后续分别用侧栏、地址栏、参数表、GraphQL 和 WebSocket 验证分派。
 - Seen 1× (2026-12-15).

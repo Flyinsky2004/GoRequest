@@ -83,6 +83,11 @@ type Tab struct {
 	// renaming/renameText drive in-place tab renaming (§4).
 	renaming   bool
 	renameText string
+	// gr62nQuickDraft marks the in-memory quick draft created by GR62-N: a
+	// request tab with a legal in-memory RequestEntry that is deliberately not
+	// part of the project yet. It must be named and located before its first
+	// write. Capture drafts and other unsaved tabs never set this flag.
+	gr62nQuickDraft bool
 	// focusURL asks the next frame to focus the URL input (after a send, so the
 	// user can tweak and resend without hunting for the field).
 	focusURL bool

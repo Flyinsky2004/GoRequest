@@ -65,9 +65,16 @@ func (a *App) workspaceHeader(c *ui.Context, t *ui.Theme, ps *projectState) {
 	})
 }
 
-// buildProjectMenu fills the project switcher menu (§2).
+// buildProjectMenu fills the project switcher menu (§2). GR62-N groups the
+// entries by purpose with disabled headings and the builders' existing
+// separators: project, import/export, code generation, debug tools and
+// authentication. Every original entry and its disabled condition is kept, and
+// nothing moves behind a submenu, so each existing label is still visible the
+// moment the menu opens.
 func (a *App) buildProjectMenu(c *ui.Context, mm *ui.Menu, ps *projectState) {
 	m := a.msg()
+	gm := a.gr62nMsg()
+	mm.Item(gm.MenuProject).Disabled(true)
 	if mm.Item(m.OpenProject).Chosen() {
 		a.openProjectPicker()
 	}
@@ -83,15 +90,22 @@ func (a *App) buildProjectMenu(c *ui.Context, mm *ui.Menu, ps *projectState) {
 	if mm.Item(m.MoveEllipsis).Disabled(!canMove).Chosen() {
 		a.openMove(tab)
 	}
+	// Import / Export group; the builder opens it with its own separator.
+	mm.Item(gm.MenuImportExport).Disabled(true)
 	a.BuildInteropProjectMenuItems(c, mm)
+	// Code generation group.
+	mm.Item(gm.MenuCodegen).Disabled(true)
 	a.BuildSnippetProjectMenuItems(mm)
 	a.BuildSDKProjectMenuItems(mm)
 	a.BuildOpenAPIProjectMenuItems(c, mm)
+	// Debug tools group; these builders add no leading separator.
+	mm.Item(gm.MenuTools).Disabled(true)
 	a.BuildRunnerProjectMenuItems(mm)
 	a.BuildMockProjectMenuItems(mm)
 	a.BuildPerformanceProjectMenuItems(mm)
 	a.GR53BuildCaptureProjectMenuItems(mm)
 	mm.Separator()
+	mm.Item(gm.MenuAuth).Disabled(true)
 	a.BuildIdentityManagementMenuItems(mm, tab)
 	mm.Separator()
 	if mm.Item(m.CopyProjectPath).Chosen() {
@@ -129,7 +143,17 @@ func (a *App) buildNewMenu(mm *ui.Menu, ps *projectState) {
 	if mm.Item(m.NewEnv).Chosen() {
 		a.openNewEnvironment()
 	}
-	a.BuildInteropNewMenuItems(mm)
+	// GR62-N: keep the single paste-a-cURL entry, and name the general import's
+	// other sources instead of listing cURL twice without context.
+	mm.Separator()
+	im := a.interopMsg()
+	if mm.Item(im.ImportCURLMenuLabel).Chosen() {
+		a.OpenImportCURLModal()
+	}
+	mm.Item(a.gr62nMsg().MenuOtherSources).Disabled(true)
+	if mm.Item(im.ImportMenuLabel).Chosen() {
+		a.OpenImportModal(ImportSourcePostman)
+	}
 }
 
 // openNewWebSocket creates a protocol: websocket request in the selected
@@ -193,8 +217,20 @@ func (a *App) envMenu(c *ui.Context, ps *projectState) {
 
 func (a *App) tabsAndEditor(c *ui.Context, t *ui.Theme, ps *projectState) {
 	if len(ps.tabs) == 0 {
-		ui.Column(c).Grow(1).Center().Children(func() {
+		// GR62-N: an empty workspace offers the same first actions as the
+		// welcome window (a focused in-memory draft) plus the cURL import,
+		// instead of only pointing at the sidebar.
+		gm := a.gr62nMsg()
+		ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 			ui.Text(c, a.msg().ChooseRequestOrDoc).TextColor(t.TextMuted)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				if uikit.ActionCursor(uikit.PrimaryButton(c, gm.NewHTTPDraft)).Clicked() {
+					_ = a.gr62nQuickDraft()
+				}
+				if uikit.ActionCursor(ui.Button(c, gm.ImportCURL)).Clicked() {
+					a.OpenImportCURLModal()
+				}
+			})
 		})
 		return
 	}
@@ -236,13 +272,9 @@ func (a *App) requestView(c *ui.Context, t *ui.Theme, tab *Tab) {
 	if ps == nil {
 		ps = a.ps
 	}
-	// §9 shortcuts: ⌘↩ sends the active request from anywhere in the request
-	// area; ⌘S saves it.
-	c.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
-		if tb := tab.Owner.activeTab(); tb != nil && tb.Kind == "request" {
-			a.trySend(tb)
-		}
-	})
+	// §9 shortcuts: ⌘S saves this request. ⌘↩ is registered once at the window
+	// level (App.registerShortcuts) and dispatches the active HTTP request from
+	// any focused region; registering it here too would send twice.
 	c.OnShortcut(ui.Cmd, ui.KeyS, func() { a.saveActiveWithFeedback() })
 	ui.Column(c).Grow(1).FillHeight().Padding(12, 16).Gap(10).Children(func() {
 		a.urlGroup(c, t, tab)

@@ -105,6 +105,10 @@ type App struct {
 	moveTarget  string
 	moveErr     string
 
+	// gr62nDraftSave is the pending first-save prompt of a quick draft
+	// (GR62-N); nil while no prompt is open.
+	gr62nDraftSave *gr62nDraftSaveState
+
 	// isGlobal marks the personal/scratch workspace window opened from the OS
 	// application-data directory. It is never written to the recent-project
 	// list and offers project transfers instead of being a project itself.
@@ -242,6 +246,7 @@ func (a *App) View(c *ui.Context) {
 	a.historyDetailModal(c, t)
 	a.formsModals(c, t)
 	a.transferModal(c, t)
+	a.gr62nSaveDraftModal(c, t)
 	a.b03CustomMethodModal(c, t)
 	a.InteropModals(c, t)
 	a.SnippetModals(c, t)
@@ -290,6 +295,16 @@ func (a *App) saveActive() {
 // saveAllDirty saves every dirty tab of this project; the first failure stops
 // the sequence so a close cannot proceed past a failed or conflicting save.
 func (a *App) saveAllDirty() error {
+	// GR62-N: a quick draft cannot be written before it has a name and
+	// location. Ask first and pause Save All; the prompt resumes it on success.
+	if a.ps != nil {
+		for _, tab := range a.ps.tabs {
+			if tab != nil && tab.Dirty && gr62nIsQuickDraft(tab) {
+				a.gr62nBeginDraftSave(a.ps, tab, gr62nSaveThenSaveAll)
+				return errors.New(a.gr62nMsg().DraftNeedsName)
+			}
+		}
+	}
 	if s := a.suiteEditorState(false); s != nil && s.dirty() {
 		a.SaveSuiteEditor()
 		if s.err != "" {
