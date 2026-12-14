@@ -86,7 +86,8 @@ func bpfEligibleLink(iface *net.Interface) bool {
 // bpfEligibleInterface additionally requires an IPv4 address, as enumerated
 // by the kernel.
 func bpfEligibleInterface(iface *net.Interface) bool {
-	if !bpfEligibleLink(iface) {
+	// Darwin's Interface.Addrs treats index zero as all interfaces.
+	if !bpfEligibleLink(iface) || iface.Index <= 0 {
 		return false
 	}
 	addrs, err := iface.Addrs()

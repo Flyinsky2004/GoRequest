@@ -14,8 +14,10 @@ import (
 )
 
 const (
-	// sizeof(struct bpf_hdr) on LP64: BPF_TIMEVAL is a timeval32.
-	macBPFRecordHeader   = 20
+	// The fixed fields end at bh_hdrlen (offset 16, width 2). XNU omits
+	// struct tail padding and aligns the network header, so Ethernet uses
+	// bh_hdrlen=18 even though sizeof(struct bpf_hdr) is 20.
+	macBPFRecordHeader   = 18
 	macBPFEthernetHeader = 14
 	macBPFPollTimeoutMS  = 250
 	macBPFMaxZeroReads   = 8

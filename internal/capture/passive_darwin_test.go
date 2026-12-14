@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -21,6 +22,34 @@ func macTestBPFRecord(sec, usec int32, hdrlen, caplen, datalen int, payload []by
 	binary.LittleEndian.PutUint16(rec[16:], uint16(hdrlen))
 	copy(rec[hdrlen:], payload)
 	return rec
+}
+
+func TestMacBPFEthernetBatchReachesSession(t *testing.T) {
+	// XNU aligns the IP header: 18 bytes of BPF + 14 bytes of Ethernet.
+	// Keep the fixture independent of the parser's minimum header size.
+	const local, peer = "192.0.2.10", "192.0.2.20"
+	s, _ := gr61TestSession(t, Config{Mode: ModePassive, InterfaceIndex: 2, Exit: Direct})
+	r := newPassiveRunner(s, []netip.Addr{netip.MustParseAddr(local)}, netip.Addr{}, false)
+	defer r.close()
+
+	up := gr61BuildFrame(t, UDP, local, peer, 51000, 53, 0, []byte("q"))
+	down := gr61BuildFrame(t, UDP, peer, local, 53, 51000, 0, []byte("reply"))
+	// The first record needs inter-record padding. The last one ends at caplen.
+	buf := append(macTestBPFRecord(10, 20, 18, len(up), len(up), up),
+		macTestBPFRecord(11, 21, 18, len(down), len(down), down)[:18+len(down)]...)
+	frames, skipped := macDrainBPFRecords(buf, r.handleFrame)
+	if frames != 2 || skipped != 0 {
+		t.Fatalf("frames=%d skipped=%d", frames, skipped)
+	}
+	flows := s.Snapshot().ActiveFlows
+	if len(flows) != 1 || flows[0].UpBytes != 1 || flows[0].DownBytes != 5 {
+		t.Fatalf("expected one bidirectional UDP flow, got %+v", flows)
+	}
+	packets := s.Packets(flows[0].ID)
+	if len(packets) != 2 || packets[0].Direction != DirUp || packets[1].Direction != DirDown ||
+		!bytes.Equal(packets[0].Raw, up[14:]) || !bytes.Equal(packets[1].Raw, down[14:]) {
+		t.Fatalf("unexpected packets: %+v", packets)
+	}
 }
 
 func TestMacBPFRecordParsing(t *testing.T) {
@@ -51,7 +80,7 @@ func TestMacBPFRecordParsing(t *testing.T) {
 	// A valid record followed by a malformed one stops parsing and counts
 	// the malformed tail.
 	bad := macTestBPFRecord(12, 22, 20, len(frame1), len(frame1), frame1)
-	binary.LittleEndian.PutUint16(bad[16:], 19)
+	binary.LittleEndian.PutUint16(bad[16:], 17)
 	frames, skipped = macDrainBPFRecords(append(macTestBPFRecord(10, 20, 20, len(frame1), len(frame1), frame1), bad...), func([]byte, time.Time) {})
 	if frames != 1 || skipped != 1 {
 		t.Fatalf("malformed header: frames=%d skipped=%d", frames, skipped)
