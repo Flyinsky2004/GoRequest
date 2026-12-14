@@ -783,3 +783,15 @@
 - 修复 commit：无独立修复提交，随本卡首次提交在 `openBufferForTab` 对 quick draft 返回 false（哈希见 result.txt）。
 - Done right: 内存草稿不进入 sync engine 的 open buffer 集合，也不参与自动保存；保存、关闭、全部保存、手动保存四条路径都在写入前拦截并走命名弹窗；用 `AutoSaveTick` 与 `saveAllDirty` 回归断言候选路径始终不存在、草稿身份不变。
 - Seen 1× (2026-12-15).
+
+**显式保存的草稿弹窗必须只在 Save 分支触发，Discard 必须不写盘并继续关闭队列。**
+- GR62-N 首轮 `d557a1a` 在 `resolveCloseDirty` 把 `gr62nIsQuickDraft(t)` 判断放在 `if save` 之前，`forms.go` 的放弃按钮以 `resolveCloseDirty(false)` 调用时也会打开命名弹窗；用户验收退回一次。后果是“放弃”被替换成命名流程，且关闭队列被无谓挂起。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 先按动作分支（`if save && gr62nIsQuickDraft(t)`）再按标签类型；Discard 走原有移除路径、不产生任何文件；补放弃不写盘并清空关闭队列、弹窗取消保留草稿与关闭暂停、Save 确认后保存并继续关闭三条流程测试。
+- Seen 1× (2026-12-15).
+
+**内存草稿的首次保存必须单次原子创建完整内容，不能先建占位再二次写并用删除兜底。**
+- GR62-N 首轮 `d557a1a` 用 `project.NewRequest` 先写占位请求，再用 `SaveRequestPreserving` 二次写入；失败后调用 `DeleteRequest` 且忽略清理错误。若清理失败会留下占位条目，且两次写盘之间暴露了不完整状态；用户验收要求改为单次写入并禁止失败后删除。
+- 修复 commit：本轮返修提交（哈希见 result.txt），新增 `internal/core/gr62n_draft.go` 的 `CreateRequestFromDraft`。
+- Done right: 复用 `sanitizeCollectionRel`、`uniqueRequestIdentity` 与 `newRequestWith` 的注册方式；一次 `SaveChecked` 空基线直接写完整编辑内容，成功后才更新 `Requests`、`Order`、树与标签；ID/路径同时排除项目、磁盘与其他未保存标签占用的身份；失败不产生文件也不改动内存。
+- Seen 1× (2026-12-15).

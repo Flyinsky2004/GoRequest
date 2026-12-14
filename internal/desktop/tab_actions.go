@@ -149,9 +149,10 @@ func (a *App) resolveCloseDirty(save bool) {
 		return
 	}
 	t := f.dirty
-	if gr62nIsQuickDraft(t) {
+	if save && gr62nIsQuickDraft(t) {
 		// Saving a quick draft means naming it and choosing a location first.
 		// The close flow stays paused on this tab until the prompt resolves.
+		// Discard falls through to close the tab without writing anything.
 		a.gr62nBeginDraftSave(f.project, t, gr62nSaveThenCloseTab)
 		return
 	}
