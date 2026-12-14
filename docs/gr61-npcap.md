@@ -19,7 +19,7 @@
   ```
 
   路径来自 `GetSystemDirectory`，不接受用户指定路径、PATH、当前目录或 rpcap URL。
-- 只加载 `wpcap.dll` 并校验 `pcap_lib_version()` 返回的 `Npcap version <major>.<minor>` 产品标识；WinPcap、改名库或无法解析的版本串都按 `ErrComponent` 拒绝。
+- 只加载 `wpcap.dll`，**调用** `pcap_lib_version()` 并校验其返回的 `Npcap version <major>.<minor>` 产品标识（官方串形如 `Npcap version 1.80, based on libpcap version 1.10.5`）；`GetProcAddress` 得到的是函数入口，绝不能当字符串读取。WinPcap、改名库或无法解析的版本串都按 `ErrComponent` 拒绝。
 - 依赖搜索使用 `LoadLibraryExW` 的 `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`：只在 `System32\Npcap` 与 `System32` 内解析依赖，不修改进程全局搜索策略。
 - 未安装 Npcap、DLL 架构不匹配（例如 arm64 进程遇到 x64 DLL）、缺少必要导出函数，均返回 `ErrComponent`，不会退回 WinPcap 或静默降级。
 
@@ -27,6 +27,8 @@
 
 - Npcap 安装器提供“Restrict Npcap driver's access to Administrators only”选项。启用该限制时，非管理员进程 `pcap_open_live` 会因访问被拒失败，本实现映射为 `ErrPermission`。
 - 本卡不发起 UAC、不修改驱动 ACL、不更改 Npcap 安装选项。需要抓包时由用户决定以管理员身份运行应用，或由管理员调整 Npcap 安装选项；应用内不提供绕过路径。
+- 中文环境的 errbuf 是系统 ANSI 代码页文本（如 GBK）。实现先按 `CP_ACP` 转为 UTF-16/UTF-8，再匹配英文与简繁中文的“拒绝访问/权限/提升”等关键词；不得只匹配英文，否则中文 Windows 会把权限拒绝误报为设备不可用。
+- 上层对 `ErrPermission` 的提示应说明两条合法路径：以管理员身份运行应用，或由管理员在安装 Npcap 时不启用仅管理员访问限制；不得引导绕过系统安全策略。
 - `ErrPermission` 只表示操作系统拒绝打开适配器，不会泄露驱动原始错误文本、设备路径或 GUID。
 
 ### 2.3 平台
@@ -68,7 +70,7 @@ func openPassiveSource(ctx context.Context, index int, emit func([]byte, time.Ti
    - `pcap_next_ex`
    - `pcap_close`
 
-`pcap_open_live` 使用 `promisc=0`、`snaplen=65535`、100ms 短超时，错误缓冲区固定 256 字节。任何打开失败按 errbuf 关键字映射：拒绝访问/权限类返回 `ErrPermission`，其余返回 `ErrDeviceUnavailable`；errbuf 原文不外泄。
+`pcap_open_live` 使用 `promisc=0`、`snaplen=65553`（= 65535 字节最大 IPv4 报文 + 14 字节 Ethernet 头 + 4 字节 VLAN 头）、100ms 短超时，错误缓冲区固定 256 字节。任何打开失败先按 `CP_ACP` 解码 errbuf，再按中英文关键词映射：拒绝访问/权限/提升类返回 `ErrPermission`，其余返回 `ErrDeviceUnavailable`；errbuf 原文不外泄。
 
 ## 5. 帧、时间戳与轮询
 
@@ -76,8 +78,8 @@ func openPassiveSource(ctx context.Context, index int, emit func([]byte, time.Ti
 - `pcap_setnonblock(1)` 必须成功；空闲时用 10ms 定时等待（可被取消或 `Close` 立即打断），不忙循环。持续有包时每帧都检查上下文与关闭信号。
 - Windows 为 LLP64，`struct pcap_pkthdr` 为 16 字节：`int32 tv_sec`、`int32 tv_usec`、`uint32 caplen`、`uint32 len`。实现按偏移读取，绝不把 `long` 当成 64 位；时间戳按 Unix 秒/微秒解释后传给上层。
 - `pcap_next_ex` 返回值按 32 位有符号整数解释：`1` 有包，`0` 暂无包，负数终止。每条返回的驱动指针只在当次调用内有效，header 与数据立即复制到 Go 缓冲，不跨调用保存。
-- 数据长度校验：`caplen` 不得超过 `snaplen`（否则视为 ABI/驱动异常并终止）；单帧要求 `14 <= caplen == len` 且数据切片长度一致，时间戳字段合法；截断帧、零长帧、异常时间戳逐帧丢弃，不向上层传出半帧。
-- 每会话只有一块 65535 字节复用缓冲，内存有界。
+- 数据长度校验：`caplen` 不得超过 `snaplen`（否则视为 ABI/驱动异常并终止）；`caplen == snaplen` 是合法边界。单帧要求 `14 <= caplen == len` 且数据切片长度一致，时间戳字段合法；截断帧、零长帧、异常时间戳逐帧丢弃，不向上层传出半帧。snaplen 取 65553 是为了容纳最大 IPv4 报文加上 Ethernet/VLAN 链路层头，避免最大合法帧被截断后丢弃。
+- 每会话只有一块 65553 字节复用缓冲，内存有界。
 
 ## 6. 生命周期与并发
 
@@ -93,9 +95,11 @@ func openPassiveSource(ctx context.Context, index int, emit func([]byte, time.Ti
 - 合法、大小写混合与伪造 GUID/路径（rpcap、任意设备路径、错误长度、非十六进制、NUL）的规范化与拒绝。
 - 接口不存在、index 不符、down、loopback、point-to-point、只有 IPv6、地址查询失败、AdapterName 查询失败。
 - 库缺失（`ErrComponent`）、打开被拒（`ErrPermission`）、错误链路类型、`pcap_setnonblock` 失败与打开失败时的 handle/DLL 回收。
-- 双向帧与时间戳透传；零长、短帧、`caplen != len`、数据长度不符、微秒越界、负时间戳逐帧丢弃。
+- 双向帧与时间戳透传；零长、短帧、`caplen != len`、数据长度不符、微秒越界、负时间戳逐帧丢弃；`caplen == snaplen` 接受、`snaplen+1` 拒绝，并断言 snaplen 至少为 65535+18。
 - 读空后的可取消等待、上下文取消、`Close` 解除阻塞、重复 `Close`、`Serve` 前后 `Close`、驱动错误终止、关闭与回调的先后关系、卸载失败映射 `ErrCleanup`。
-- `pcap_pkthdr` 的 LLP64 偏移、`caplen` 上限、版本产品标识与 errbuf 权限映射。
+- `pcap_lib_version` 的调用层：用 `windows.NewCallback` 构造本地假库函数，返回包级保活字符串地址，断言实现调用函数后读取返回值，而不是读取函数入口机器码；另测官方 `Npcap version 1.80, based on libpcap version 1.10.5` 串与解析边界。
+- `pcap_pkthdr` 的 LLP64 偏移、`caplen` 上限、`snaplen` 边界夹具。
+- errbuf 权限映射：英文、简体中文与繁体中文关键词；中文夹具按系统 `CP_ACP` 编码，代码页无法无损表示时显式 skip，并以纯匹配器用例覆盖中文文本判定。
 
 本轮用户明确要求只构建、不执行任何测试（包括 `internal/doccheck`），以上用例只做编译检查。
 
@@ -120,9 +124,10 @@ CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go test -exec=/usr/bin/true -run '^$' ./
 
 1. 用官方安装器安装 Npcap，确认 `%SystemRoot%\System32\Npcap\wpcap.dll` 存在；应用与 Npcap 架构一致。
 2. 由 K 的入口选择一块有 IPv4 的物理网卡，先建立局域网/默认网关上的 TCP 连接再开始旁路抓包，确认连接中途打开也能看到双向帧。
-3. 制造合成流量（例如私网地址之间的 TCP/UDP），确认上下行都到达详情页；确认没有注入、没有混杂模式、没有改动 Npcap 服务/注册表/路由。
+3. 制造合成流量（例如私网地址之间的 TCP/UDP），确认上下行都到达详情页；确认没有注入、没有混杂模式、没有改动 Npcap 服务/注册表/路由。窗口允许时用受控的最大长度 IPv4 报文（含 Ethernet/VLAN 头，接近 65553 字节）验证完整帧不被截断或丢弃。
 4. 反复停止与重新开始至少 10 次，确认每次都成功重新绑定（无 handle 或 DLL 泄漏），关闭过程不卡住。
 5. 分别验证：未安装 Npcap → `ErrComponent`；安装器限制管理员访问且以普通用户运行 → `ErrPermission`；所选接口无 IPv4/down → `ErrDeviceUnavailable`；错误架构 DLL → `ErrComponent`。
-6. 应用空闲时卸载/升级 Npcap，确认错误被归类且不影响代理与 TUN 原有模式。
+6. 在简体中文与繁体中文 Windows 上重复第 5 步的管理员限制用例，确认本地化 errbuf 仍映射 `ErrPermission`，且提示同时给出“以管理员身份运行”和“管理员调整 Npcap 安装选项”两条路径。
+7. 应用空闲时卸载/升级 Npcap，确认错误被归类且不影响代理与 TUN 原有模式。
 
 以上各项在实机执行前均标记为“待验”，不以交叉编译或测试源码编译代替。

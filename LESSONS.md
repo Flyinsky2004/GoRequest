@@ -639,3 +639,21 @@
 - 修复 commit：本轮返修提交（哈希见 result.txt）。增加 `macBPFMaxIndex = 1<<31-1`（与 Helper 端拒绝范围一致），并补 0/-1/上界+1/nil emit 的参数拒绝测试。
 - Done right: 跨宽度转换前在入口处同时校验下界与上界，并让桌面与 Helper 使用同一上界；测试覆盖边界值本身及其 +1，而不只测典型值。
 - Seen 1× (2026-12-14).
+
+**GetProcAddress 得到的是函数入口，读取字符串前必须先调用函数，不能把入口地址当数据。**
+- GR61-W 首轮 `29829292` 在 `internal/capture/npcap_windows.go` 把 `pcap_lib_version` 的函数入口地址直接传给 `npcapReadString`，读到的是入口机器码而非版本串，Npcap 产品/版本校验必然失败或误判；GR61-W 独立审查退回，未合入主线。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 经 `syscall.SyscallN` 调用函数指针后再读取其返回的 `const char *`；回归必须覆盖调用层，用 `windows.NewCallback` 构造本地假库函数返回包级保活的字符串地址，不能只测解析器。
+- Seen 1× (2026-12-14).
+
+**snaplen 必须覆盖最大 IPv4 报文加上 Ethernet/VLAN 链路层头，而不是只取 IP 最大长度。**
+- GR61-W 首轮 `29829292` 将 Npcap snaplen 设为 65535，小于 65535 字节 IPv4 报文 + 14 字节 Ethernet 头 + 4 字节 VLAN 头的完整帧；最大合法帧会被截断后按长度校验丢弃，GR61-W 独立审查退回。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: snaplen 至少 65535+18，缓冲与长度上限同步；补恰好等于 snaplen 与 snaplen+1 的边界夹具，并在步骤文档写明 14+4 头的来源与实机最大帧验证。
+- Seen 1× (2026-12-14).
+
+**Windows 系统错误文本按系统 ANSI 代码页本地化，权限关键词匹配必须先转码再覆盖中英文。**
+- GR61-W 首轮 `29829292` 的 `npcapOpenError` 只匹配英文 errbuf 关键词；中文 Windows 的“拒绝访问/权限不足”以 ANSI 代码页返回，会被误映射为 `ErrDeviceUnavailable`，管理员限制提示也随之错误；GR61-W 独立审查退回。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 先按 `CP_ACP` 将 errbuf 转 UTF-16/UTF-8，再匹配英文与简繁中文的拒绝访问/权限/提升类关键词；回归用系统代码页编码中文夹具并在无法无损表示时显式 skip，同时以纯匹配器用例覆盖中文文本，文档说明管理员限制下的两条合法用户路径。
+- Seen 1× (2026-12-14).

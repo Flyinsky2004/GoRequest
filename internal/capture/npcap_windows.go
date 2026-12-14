@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	// Enough for any Ethernet frame seen through Npcap on Windows and a hard
-	// bound for the per-session copy buffer.
-	npcapSnaplen      = 65535
+	// Largest IPv4 datagram (65535) plus the 14-byte Ethernet header and a
+	// 4-byte VLAN tag. A smaller snaplen would truncate a legal maximum frame,
+	// which the frame length check in passive_windows.go then drops.
+	npcapSnaplen      = 65535 + 18
 	npcapTimeoutMS    = 100
 	npcapErrBufSize   = 256
 	npcapLinkEthernet = 1  // DLT_EN10MB
@@ -26,6 +27,10 @@ const (
 	// int32 tv_usec, uint32 caplen, uint32 len. It is 16 bytes on both
 	// windows/amd64 and windows/arm64 and is read by explicit offsets.
 	npcapHeaderSize = 16
+
+	// CP_ACP asks MultiByteToWideChar to use the same system ANSI code page
+	// that Npcap's FormatMessage-based errbuf uses.
+	npcapCPACP = 0
 )
 
 type npcapPacket struct {
@@ -100,11 +105,21 @@ func openNpcapBackend() (npcapBackend, error) {
 			return nil, ErrComponent
 		}
 	}
-	if !npcapVersionSupported(npcapReadString(b.version, npcapVersionMax)) {
+	if !npcapVersionSupported(b.libVersion()) {
 		windows.FreeLibrary(lib)
 		return nil, ErrComponent
 	}
 	return b, nil
+}
+
+// libVersion calls pcap_lib_version and copies the C string it returns. The
+// GetProcAddress result is the function entry point, not the version text.
+func (b *winNpcapBackend) libVersion() string {
+	if b.version == 0 {
+		return ""
+	}
+	addr, _, _ := syscall.SyscallN(b.version)
+	return npcapReadString(addr, npcapVersionMax)
 }
 
 // npcapReadString copies a bounded NUL-terminated C string without converting
@@ -152,17 +167,52 @@ func npcapVersionSupported(version string) bool {
 	return true
 }
 
-// npcapOpenError maps the errbuf text to a coarse safe error. The message
-// itself is never returned or logged because it can name the device.
-func npcapOpenError(errbuf []byte) error {
-	msg := strings.ToLower(windows.ByteSliceToString(errbuf))
+// npcapErrText converts the ANSI errbuf to UTF-8 before matching so localized
+// Windows messages are classified correctly. Raw bytes are kept when the
+// conversion fails; ASCII keywords still match in that fallback.
+func npcapErrText(errbuf []byte) string {
+	raw := windows.ByteSliceToString(errbuf)
+	if raw == "" {
+		return ""
+	}
+	p, err := windows.BytePtrFromString(raw)
+	if err != nil {
+		return raw
+	}
+	n, err := windows.MultiByteToWideChar(npcapCPACP, 0, p, -1, nil, 0)
+	if err != nil || n <= 0 {
+		return raw
+	}
+	wide := make([]uint16, n)
+	if n2, err := windows.MultiByteToWideChar(npcapCPACP, 0, p, -1, &wide[0], n); err != nil || n2 <= 0 {
+		return raw
+	}
+	return windows.UTF16ToString(wide)
+}
+
+// npcapPermissionText covers English plus Simplified and Traditional Chinese
+// Windows messages. Npcap builds its errbuf from FormatMessage, so the system
+// ANSI code page must be decoded before these tokens are matched.
+func npcapPermissionText(text string) bool {
+	text = strings.ToLower(text)
 	for _, token := range []string{
 		"access is denied", "access denied", "not available to the current user",
 		"permission", "privilege", "elevation",
+		"拒绝访问", "访问被拒绝", "权限", "特权", "提升",
+		"存取被拒", "存取遭拒", "權限", "特權", "提高",
 	} {
-		if strings.Contains(msg, token) {
-			return ErrPermission
+		if strings.Contains(text, token) {
+			return true
 		}
+	}
+	return false
+}
+
+// npcapOpenError maps the errbuf text to a coarse safe error. The message
+// itself is never returned or logged because it can name the device.
+func npcapOpenError(errbuf []byte) error {
+	if npcapPermissionText(npcapErrText(errbuf)) {
+		return ErrPermission
 	}
 	return ErrDeviceUnavailable
 }

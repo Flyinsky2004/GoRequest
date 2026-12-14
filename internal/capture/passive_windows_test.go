@@ -472,6 +472,22 @@ func TestGR61PassiveFrameValidation(t *testing.T) {
 	}
 }
 
+func TestGR61PassiveSnaplenBoundary(t *testing.T) {
+	if npcapSnaplen < 65535+18 {
+		t.Fatalf("snaplen %d does not cover max IPv4 + Ethernet/VLAN headers", npcapSnaplen)
+	}
+	full := make([]byte, npcapSnaplen)
+	full[12], full[13] = 0x08, 0x00
+	if !passiveFrameOK(npcapPacket{sec: 1, caplen: npcapSnaplen, wireLen: npcapSnaplen, data: full}) {
+		t.Fatal("frame at the snaplen boundary rejected")
+	}
+	over := make([]byte, npcapSnaplen+1)
+	over[12], over[13] = 0x08, 0x00
+	if passiveFrameOK(npcapPacket{sec: 1, caplen: npcapSnaplen + 1, wireLen: npcapSnaplen + 1, data: over}) {
+		t.Fatal("frame beyond snaplen accepted")
+	}
+}
+
 func TestGR61PassiveServeError(t *testing.T) {
 	session := newGR61Session()
 	session.errAt = 1
