@@ -66,8 +66,13 @@ type networkMessages struct {
 	HideSecret              string
 
 	// Network Settings Modal & Request Settings
-	NetworkModalTitle   string
+	NetworkModalTitle string
+	// StageTimeoutsHeader titles the device-local timeout limits (config), so
+	// it keeps the "timeout" wording. StageTimingsHeader titles the measured
+	// per-stage durations of an actual response (GR62-R UX16): those values
+	// are observations, never configured limits.
 	StageTimeoutsHeader string
+	StageTimingsHeader  string
 	DialTimeoutLabel    string
 	TLSTimeoutLabel     string
 	TTFBTimeoutLabel    string
@@ -189,6 +194,7 @@ var networkMessagesZh = networkMessages{
 
 	NetworkModalTitle:   "网络传输、代理、TLS/mTLS 与目标策略",
 	StageTimeoutsHeader: "阶段超时（均可随时取消）",
+	StageTimingsHeader:  "各阶段耗时",
 	DialTimeoutLabel:    "连接/握手拨号超时 (Dial)",
 	TLSTimeoutLabel:     "TLS 握手超时",
 	TTFBTimeoutLabel:    "首字节响应头超时 (TTFB)",
@@ -308,6 +314,7 @@ var networkMessagesEn = networkMessages{
 
 	NetworkModalTitle:   "Network Transport, Proxy, TLS/mTLS & Target Policy",
 	StageTimeoutsHeader: "Stage Timeouts (Cancellable)",
+	StageTimingsHeader:  "Stage timings",
 	DialTimeoutLabel:    "Connect / Dial Timeout",
 	TLSTimeoutLabel:     "TLS Handshake Timeout",
 	TTFBTimeoutLabel:    "Response Header Timeout (TTFB)",
@@ -1159,9 +1166,11 @@ func (a *App) responseNetworkDetail(c *ui.Context, t *ui.Theme, res *core.ExecRe
 				}
 			})
 
-			// 2. Stage Timings (tnum, never faking 0ms for unobserved stages)
+			// 2. Stage Timings (tnum, never faking 0ms for unobserved stages).
+			// These are measured durations, so the header never says "timeout";
+			// configured limits stay under StageTimeoutsHeader in the settings.
 			ui.Column(c).Gap(4).Padding(8, 10).BorderWidth(1).BorderColor(p.Hairline).Radius(8).FillWidth().Children(func() {
-				ui.Text(c, nm.StageTimeoutsHeader).FontSize(12).FontWeight(600)
+				ui.Text(c, nm.StageTimingsHeader).FontSize(12).FontWeight(600)
 				traceKVRow(c, p, nm.TraceStageDNS, formatObservedDuration(tr.DNSDuration, tr.DNSObserved, nm.TraceNotObserved))
 				traceKVRow(c, p, nm.TraceStageConnect, formatObservedDuration(tr.ConnectDuration, tr.ConnectObserved, nm.TraceNotObserved))
 				traceKVRow(c, p, nm.TraceStageTLS, formatObservedDuration(tr.TLSDuration, tr.TLSObserved, nm.TraceNotObserved))

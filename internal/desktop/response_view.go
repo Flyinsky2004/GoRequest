@@ -191,6 +191,9 @@ func (a *App) responseView(c *ui.Context, t *ui.Theme, tab *Tab) {
 		ps = tab.Owner
 	}
 	jar := a.cookieJarFor(ps)
+	// GR62-R: evaluate the tab's send-deciding edit inputs once per frame so
+	// the provenance line, stale marker and pre-send issue share one digest.
+	frame := gr62rFrameFor(tab)
 
 	ui.Column(c).Grow(1).FillHeight().Background(p.BG).Children(func() {
 		// One wrapping tool row. The status group is its first child, so the
@@ -207,16 +210,17 @@ func (a *App) responseView(c *ui.Context, t *ui.Theme, tab *Tab) {
 			BorderWidth(1, 0, 0, 0).BorderColor(p.Hairline).Children(func() {
 			// Status elements are direct children (not one non-wrapping group)
 			// so a long status can wrap at narrow widths without overflowing.
-			a.responseStatus(c, tab, m, p)
-			if tab.Resp != nil && !tab.Sending && tab.RespErr == "" && tab.Resp.Stream != nil &&
+			a.responseStatus(c, tab, m, p, frame.issue)
+			if tab.Resp != nil && !tab.Sending && tab.RespErr == "" && frame.issue == nil &&
+				tab.Resp.Stream != nil &&
 				tab.Resp.Stream.Phase != core.StreamPhaseCompleted {
 				// A canceled, timed-out or disconnected stream keeps its events;
 				// this offers a truthful retry without hiding what arrived.
 				if b := uikit.IconButton(c, p, uikit.IconRetry, m.Retry).Label(m.Retry).Cursor(ui.CursorPointer); b.Clicked() {
-					a.send(tab)
+					a.trySend(tab)
 				}
 			}
-			if tab.Resp != nil && !tab.Sending && tab.RespErr == "" {
+			if tab.Resp != nil && !tab.Sending && tab.RespErr == "" && frame.issue == nil {
 				uikit.NativeSegmented(c, &tab.RespSection, m.BodySection, m.HeadersSection,
 					cookieSectionLabel(nm, jar.Count()), nm.NetworkSection)
 				if tab.RespSection == 0 && !tab.Resp.IsBinary {
@@ -248,7 +252,15 @@ func (a *App) responseView(c *ui.Context, t *ui.Theme, tab *Tab) {
 					})
 				}
 			}
+			// GR62-R: the transient expand/restore toggle lives with the
+			// response controls; at narrow widths the wrapping row keeps it on
+			// screen without pushing the primary actions away.
+			a.gr62rRenderExpandToggle(c, p, tab)
 		})
+
+		// GR62-R: name the send behind the retained response, and tag it as the
+		// previous one while a newer send runs or as stale after an edit.
+		a.gr62rRenderProvenance(c, tab, frame, p)
 
 		// In flight: progress line over the previous response at 40%, or a
 		// skeleton when there is nothing yet.
@@ -272,6 +284,17 @@ func (a *App) responseView(c *ui.Context, t *ui.Theme, tab *Tab) {
 					uikit.SkeletonLines(c, p, 12)
 				})
 			}
+			a.cookieJarModal(c, t, tab)
+			a.networkSettingsModal(c, t, tab)
+			return
+		}
+
+		// GR62-R: a plan-build failure never connected. It replaces the stale
+		// response and any old Retry entry with a localized "not sent" panel;
+		// the previous response stays available through its provenance only.
+		if frame.issue != nil {
+			clearStaleJSONTreeFor(tab)
+			a.gr62rRenderIssue(c, t, tab)
 			a.cookieJarModal(c, t, tab)
 			a.networkSettingsModal(c, t, tab)
 			return
@@ -495,10 +518,16 @@ func (a *App) saveResponse(tab *Tab) {
 	}()
 }
 
-// responseStatus draws the status line's left part.
-func (a *App) responseStatus(c *ui.Context, tab *Tab, m *messages, p uikit.Palette) {
+// responseStatus draws the status line's left part. A pre-send issue takes the
+// slot: the retained response (or its canceled/error label) must never read as
+// the result of the request that never started.
+func (a *App) responseStatus(c *ui.Context, tab *Tab, m *messages, p uikit.Palette, issue *gr62rIssue) {
 	nm := a.networkMsg()
 	sm := a.sseMsg()
+	if issue != nil {
+		ui.Text(c, a.gr62rMsg().NotSent).FontSize(12).TextColor(p.Warning)
+		return
+	}
 	switch {
 	case tab.Sending && tab.sse != nil && tab.sse.opened:
 		// The stream is connected and events are arriving: show progress by
@@ -614,7 +643,9 @@ func (a *App) responseError(c *ui.Context, t *ui.Theme, tab *Tab, m *messages, p
 	ui.Column(c).Grow(1).FillWidth().Center().Gap(12).Children(func() {
 		ui.Text(c, tab.RespErr).FontSize(13).TextColor(p.Muted).MaxWidth(460).TextAlign(ui.Center)
 		if b := uikit.PillButton(c, p, uikit.PillPrimary, m.Retry, uikit.IconRetry).Cursor(ui.CursorPointer); b.Clicked() {
-			a.send(tab)
+			// Retry runs the same pre-send guard as the Send button, so an
+			// undefined-variable confirmation is never bypassed.
+			a.trySend(tab)
 		}
 	})
 }
@@ -982,6 +1013,9 @@ func (a *App) responseEditorFor(t *ui.Theme, tab *Tab) *editor.State {
 	st := &editor.State{
 		Buffer:   editor.NewBuffer(responseBodyText(tab.Resp, tab.RespRawIdx == 1)),
 		ReadOnly: true,
+		// GR62-R: the accessible name lets keyboard and assistive-technology
+		// users (and the expand/restore regression tests) locate the body.
+		Label: "response body",
 		// A read-only response is not an editing surface: the caret's line
 		// must not get the editor's active-line wash (the first line would
 		// otherwise show a grey band straight under the tool row), and the

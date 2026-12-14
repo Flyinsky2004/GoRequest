@@ -801,3 +801,9 @@
 - 修复 commit：随 GR62-N 公共入口接线提交，见任务账本 §62。
 - Done right: 核对各协议实际渲染入口，保留单一窗口级 HTTP 入口断言，重复注册必须报告失败。后续分别用侧栏、地址栏、参数表、GraphQL 和 WebSocket 验证分派。
 - Seen 1× (2026-12-15).
+
+**错误分类必须对照错误在真实调用链中的构造与包装方式，类型断言不能假设底层类型被保留。**
+- GR62-R 首版 `gr62rURLFailure` 只按 `*url.Error` 判断 URL 解析失败；核对 `core.BuildTrackedPlanWithOptions` 后发现它用 `configErrorf("invalid url %q: %v", …)` 把 url.Error 拍平成文本，类型和 Op 全部丢失，真实发送路径的非法端口不会被识别为地址问题。工作区自查发现，未进入历史提交，无单独引入 commit。
+- 修复 commit：随本卡首次提交修正（哈希见 result.txt）；同时按 `Op == "parse"` 排除 OAuth 等传输型 `*url.Error`，并识别 core 的稳定英文包装文本（invalid url / must be absolute / request url is empty）。
+- Done right: 写错误分类前 grep 错误构造点，确认用 `%w` 还是 `%v`、是否经过 RedactError 重建消息；类型断言覆盖不到时按稳定的消息前缀分类，并同时排除同类型但不同语义的错误（url.Error 的 Op）。回归用真实 buildTrackedTabPlan 失败路径构造错误，而不是手搓 url.Parse 错误，并覆盖传输型 url.Error 不误判为地址问题。
+- Seen 1× (2026-12-15).
