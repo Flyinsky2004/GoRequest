@@ -68,8 +68,20 @@ type gr53CaptureController struct {
 	passiveIfaces     []capture.PassiveInterface
 	passiveTargetText string // optional remote IPv4 filter in ModePassive
 
-	// Target filter applied to rendered results (always editable).
+	// Target filter applied to rendered results (always editable). It matches
+	// the visible record summary via gr62cMatchesQuery.
 	filterText string
+
+	// GR62-C temporary results layout: record-row density (0 compact,
+	// 1 comfortable) and the docked detail split. These are per-window UI
+	// state and are never persisted. dockSplitRef measures the committed split
+	// height; recordsPaneRef/inspectPaneRef expose the two panes for tests.
+	density          int
+	dockPct          float32
+	dockPctEffective float32
+	dockSplitRef     ui.Handle
+	recordsPaneRef   ui.Handle
+	inspectPaneRef   ui.Handle
 
 	// Most recent redacted diagnostics record, retained across stop, failure,
 	// Clear, and draft mode/egress/scope switches until the next real session
@@ -148,6 +160,7 @@ type gr53CaptureController struct {
 func newGR53CaptureController() *gr53CaptureController {
 	return &gr53CaptureController{
 		listenPortText: gr53CaptureDefaultListenPort,
+		dockPct:        gr62cDefaultDockPct,
 	}
 }
 
@@ -1135,9 +1148,10 @@ func gr53CaptureStopWorker(sess gr53CaptureSession, gen uint64, ownerKey weak.Po
 	})
 }
 
-// gr53CaptureVisibleRecords filters snapshot records by case-insensitive
-// substring match on Target, orders newest-first, and caps rendered rows at
-// limit. It returns the capped rows and the total number of matching records.
+// gr53CaptureVisibleRecords filters snapshot records by the visible record
+// summary (target, HTTP method/path/status, DNS fields and sniff summary, see
+// gr62cMatchesQuery), orders newest-first, and caps rendered rows at limit. It
+// returns the capped rows and the total number of matching records.
 func gr53CaptureVisibleRecords(records []capture.Record, targetFilter string, limit int) (visible []capture.Record, matched int) {
 	if limit <= 0 {
 		limit = gr53CaptureMaxRenderRows
@@ -1145,7 +1159,7 @@ func gr53CaptureVisibleRecords(records []capture.Record, targetFilter string, li
 	q := strings.ToLower(strings.TrimSpace(targetFilter))
 	for i := len(records) - 1; i >= 0; i-- {
 		rec := records[i]
-		if q != "" && !strings.Contains(strings.ToLower(rec.Target), q) {
+		if q != "" && !gr62cMatchesQuery(rec, q) {
 			continue
 		}
 		matched++

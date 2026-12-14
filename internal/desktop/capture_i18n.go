@@ -398,7 +398,7 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 
 	ResultsTitle:       "Captured Traffic",
 	ActiveTag:          "Active",
-	FilterPlaceholder:  "Filter by target host or port…",
+	FilterPlaceholder:  "Filter by target, path, method or status…",
 	ActiveFlowsFmt:     "Active flows: %d",
 	RecordsSummaryFmt:  "Records: %d / %d",
 	FilteredSummaryFmt: "Matched: %d",
@@ -678,7 +678,7 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 
 	ResultsTitle:       "抓包记录",
 	ActiveTag:          "进行中",
-	FilterPlaceholder:  "按目标主机或端口过滤…",
+	FilterPlaceholder:  "按目标、路径、方法或状态过滤…",
 	ActiveFlowsFmt:     "活动流：%d",
 	RecordsSummaryFmt:  "记录：%d / %d",
 	FilteredSummaryFmt: "匹配：%d",

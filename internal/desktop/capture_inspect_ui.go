@@ -222,7 +222,9 @@ func (a *App) gr59RenderCaptureInspect(c *ui.Context, p uikit.Palette, m *gr53Ca
 		// internal regions and grows naturally (the sheet scrolls if needed).
 		panel.MinHeight(420)
 	case !narrow:
-		panel.MaxHeight(480)
+		// Docked beside the record-list split: fill the pane. The title row
+		// stays fixed and the body below it scrolls when the pane is short.
+		panel.Grow(1).MinHeight(0)
 	}
 	panel.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -257,6 +259,7 @@ func (a *App) gr59RenderCaptureInspect(c *ui.Context, p uikit.Palette, m *gr53Ca
 					}
 				})
 			})
+			a.gr62cRenderOpenInRequests(c, m, ctrl, exchange)
 			if inModal {
 				if uikit.ActionCursor(ui.Button(c, m.InspectDockBelow)).Clicked() {
 					a.GR60CaptureSetInspectModal(false)
@@ -269,132 +272,119 @@ func (a *App) gr59RenderCaptureInspect(c *ui.Context, p uikit.Palette, m *gr53Ca
 			}
 		})
 
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, m.InspectPacketsTitle).FontSize(12).FontWeight(700).TextColor(p.Text).Shrink(0)
-			ui.Text(c, fmt.Sprintf(m.InspectPacketsSummaryFmt, len(packets))).FontSize(11).TextColor(p.Muted).Shrink(0)
-			uikit.TextInput(c, &ctrl.packetQuery).Grow(1).MinWidth(0).
-				Placeholder(m.InspectSearchPlaceholder).Label(m.InspectSearchPlaceholder)
-		})
-
-		if len(packets) == 0 {
-			hint := m.InspectNoPackets
-			if gr59FlowIsEncrypted(ctrl.selFlow) {
-				hint = m.InspectNoPacketsEncrypted
-			}
-			ui.Text(c, hint).FontSize(11).TextColor(p.Muted)
-		} else {
-			ui.Scroll(c).MaxHeight(packetListMax).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					for i := range packets {
-						a.gr59RenderCapturePacketRow(c, p, m, ctrl, i, packets[i])
-					}
-				})
-			})
-		}
-
-		if selected == nil {
-			// A plaintext exchange can still be inspected when the flow has no
-			// packet records (for example a proxy-captured exchange): overview
-			// and hex need a packet, but the structured HTTP view does not.
-			if exchange == nil {
-				return
-			}
-			ctrl.packetTab = 2
-			idx := 2
-			entries := []uikit.TabEntry{
-				{Label: m.InspectTabOverview, Disabled: true},
-				{Label: m.InspectTabHex, Disabled: true},
-				{Label: m.InspectTabHTTP},
-			}
-			seg, _ := uikit.Segments(c, p, &idx, entries)
-			seg.FillWidth()
+		body := func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Grow(1).Justify(ui.End).Children(func() {
-					a.gr61RenderOpenInRequests(c, m)
-				})
+				ui.Text(c, m.InspectPacketsTitle).FontSize(12).FontWeight(700).TextColor(p.Text).Shrink(0)
+				ui.Text(c, fmt.Sprintf(m.InspectPacketsSummaryFmt, len(packets))).FontSize(11).TextColor(p.Muted).Shrink(0)
+				uikit.TextInput(c, &ctrl.packetQuery).Grow(1).MinWidth(0).
+					Placeholder(m.InspectSearchPlaceholder).Label(m.InspectSearchPlaceholder)
 			})
-			ui.Scroll(c).Key("gr59-inspect-page").MaxHeight(httpMax).FillWidth().Children(func() {
-				uikit.TabContent(c, 2, func(int) { a.gr59RenderHTTPExchange(c, p, m, exchange) })
-			})
-			return
-		}
-		view := capture.ParsePacketView(*selected)
-		entries := []uikit.TabEntry{
-			{Label: m.InspectTabOverview},
-			{Label: m.InspectTabHex},
-			{Label: m.InspectTabHTTP, Disabled: exchange == nil},
-		}
-		idx := ctrl.packetTab
-		if idx < 0 || idx >= len(entries) {
-			idx = 0
-		}
-		if exchange == nil && idx == 2 {
-			idx = 0
-		}
-		seg, changed := uikit.Segments(c, p, &idx, entries)
-		seg.FillWidth()
-		if changed {
-			ctrl.packetTab = idx
-		}
-		tab := ctrl.packetTab
-		if tab < 0 || tab >= len(entries) || (exchange == nil && tab == 2) {
-			tab = 0
-		}
-		if exchange == nil {
-			ui.Text(c, m.InspectNoHTTP).FontSize(11).TextColor(p.Muted)
-		}
-		// Per-tab controls stay outside the scrolling page (a control inside it
-		// could scroll out of reach). The page Scroll carries an explicit key,
-		// so it keeps its identity—and the scroll offset—when these rows come
-		// and go.
-		switch tab {
-		case 1:
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				a.gr59RenderPacketHexToolbar(c, p, m, ctrl, view, selected)
-			})
-		case 2:
-			if exchange != nil {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Row(c).Grow(1).Justify(ui.End).Children(func() {
-						a.gr61RenderOpenInRequests(c, m)
+
+			if len(packets) == 0 {
+				hint := m.InspectNoPackets
+				if gr59FlowIsEncrypted(ctrl.selFlow) {
+					hint = m.InspectNoPacketsEncrypted
+				}
+				ui.Text(c, hint).FontSize(11).TextColor(p.Muted)
+			} else {
+				ui.Scroll(c).MaxHeight(packetListMax).FillWidth().Children(func() {
+					ui.Column(c).FillWidth().Gap(2).Children(func() {
+						for i := range packets {
+							a.gr59RenderCapturePacketRow(c, p, m, ctrl, i, packets[i])
+						}
 					})
 				})
 			}
-		}
-		maxHeight := overviewMax
-		switch tab {
-		case 1:
-			maxHeight = hexMax
-		case 2:
-			maxHeight = httpMax
-		}
-		ui.Scroll(c).Key("gr59-inspect-page").MaxHeight(maxHeight).FillWidth().Children(func() {
-			// TabContent builds only the selected page and fades/rises only when
-			// the page identity changes, reusing the request workspace's switch
-			// instead of a second animation stack.
-			uikit.TabContent(c, tab, func(page int) {
-				switch page {
-				case 1:
-					a.gr59RenderPacketHex(c, p, m, ctrl, view, selected)
-				case 2:
-					if exchange != nil {
-						a.gr59RenderHTTPExchange(c, p, m, exchange)
-					}
-				default:
-					a.gr59RenderPacketOverview(c, p, m, ctrl, view, selected)
-				}
-			})
-		})
-	})
-}
 
-// gr61RenderOpenInRequests draws the handoff action outside any scrolling
-// exchange, so a long body can never push the only way into Requests out of
-// reach (GR59 lesson).
-func (a *App) gr61RenderOpenInRequests(c *ui.Context, m *gr53CaptureMessages) {
-	if uikit.ActionCursor(ui.Button(c, m.InspectOpenInRequests).Disabled(a.ps == nil || a.ps.project == nil)).Clicked() {
-		a.GR59CaptureOpenInRequests()
-	}
+			if selected == nil {
+				// A plaintext exchange can still be inspected when the flow has no
+				// packet records (for example a proxy-captured exchange): overview
+				// and hex need a packet, but the structured HTTP view does not.
+				if exchange == nil {
+					return
+				}
+				ctrl.packetTab = 2
+				idx := 2
+				entries := []uikit.TabEntry{
+					{Label: m.InspectTabOverview, Disabled: true},
+					{Label: m.InspectTabHex, Disabled: true},
+					{Label: m.InspectTabHTTP},
+				}
+				seg, _ := uikit.Segments(c, p, &idx, entries)
+				seg.FillWidth()
+				ui.Scroll(c).Key("gr59-inspect-page").MaxHeight(httpMax).FillWidth().Children(func() {
+					uikit.TabContent(c, 2, func(int) { a.gr59RenderHTTPExchange(c, p, m, exchange) })
+				})
+				return
+			}
+			view := capture.ParsePacketView(*selected)
+			entries := []uikit.TabEntry{
+				{Label: m.InspectTabOverview},
+				{Label: m.InspectTabHex},
+				{Label: m.InspectTabHTTP, Disabled: exchange == nil},
+			}
+			idx := ctrl.packetTab
+			if idx < 0 || idx >= len(entries) {
+				idx = 0
+			}
+			if exchange == nil && idx == 2 {
+				idx = 0
+			}
+			seg, changed := uikit.Segments(c, p, &idx, entries)
+			seg.FillWidth()
+			if changed {
+				ctrl.packetTab = idx
+			}
+			tab := ctrl.packetTab
+			if tab < 0 || tab >= len(entries) || (exchange == nil && tab == 2) {
+				tab = 0
+			}
+			if exchange == nil {
+				ui.Text(c, m.InspectNoHTTP).FontSize(11).TextColor(p.Muted)
+			}
+			// Per-tab controls stay outside the scrolling page (a control inside it
+			// could scroll out of reach). The page Scroll carries an explicit key,
+			// so it keeps its identity—and the scroll offset—when these rows come
+			// and go.
+			switch tab {
+			case 1:
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					a.gr59RenderPacketHexToolbar(c, p, m, ctrl, view, selected)
+				})
+			}
+			maxHeight := overviewMax
+			switch tab {
+			case 1:
+				maxHeight = hexMax
+			case 2:
+				maxHeight = httpMax
+			}
+			ui.Scroll(c).Key("gr59-inspect-page").MaxHeight(maxHeight).FillWidth().Children(func() {
+				// TabContent builds only the selected page and fades/rises only when
+				// the page identity changes, reusing the request workspace's switch
+				// instead of a second animation stack.
+				uikit.TabContent(c, tab, func(page int) {
+					switch page {
+					case 1:
+						a.gr59RenderPacketHex(c, p, m, ctrl, view, selected)
+					case 2:
+						if exchange != nil {
+							a.gr59RenderHTTPExchange(c, p, m, exchange)
+						}
+					default:
+						a.gr59RenderPacketOverview(c, p, m, ctrl, view, selected)
+					}
+				})
+			})
+		}
+		if !narrow && !inModal {
+			ui.Scroll(c).Key("gr62c-inspect-body-scroll").Grow(1).MinHeight(0).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Gap(8).Children(body)
+			})
+		} else {
+			body()
+		}
+	})
 }
 
 func gr59InspectSelectedPacket(packets []capture.PacketRecord, ctrl *gr53CaptureController) *capture.PacketRecord {

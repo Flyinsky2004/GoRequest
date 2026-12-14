@@ -69,7 +69,13 @@ func (a *App) gr53RenderCaptureHeader(c *ui.Context, p uikit.Palette, m *gr53Cap
 
 	title := func() {
 		ui.Text(c, m.Title).FontSize(16).FontWeight(700).TextColor(p.Text).SingleLine().MinWidth(0).Ellipsis("…")
-		gr53RenderCaptureStateBadge(c, p, m, ctrl.displayState())
+	}
+	// The access mode is always visible beside the title. The listen address
+	// only appears while a proxy session actually runs (UX10).
+	modeChip := func() {
+		ui.Row(c).Padding(2, 8).Radius(4).Background(p.Hover).Shrink(0).Children(func() {
+			ui.Text(c, gr62cModeLabel(m, ctrl.selectedMode())).FontSize(11).FontWeight(700).TextColor(p.Text).SingleLine()
+		})
 	}
 	actions := func() {
 		if uikit.ActionCursor(uikit.PrimaryButton(c, m.Start).Disabled(!canStart)).Clicked() {
@@ -88,12 +94,20 @@ func (a *App) gr53RenderCaptureHeader(c *ui.Context, p uikit.Palette, m *gr53Cap
 	ui.Column(c).FillWidth().Shrink(0).Padding(10, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(p.Hairline).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			title()
-			if !compact {
+			modeChip()
+			gr53RenderCaptureStateBadge(c, p, m, ctrl.displayState())
+			if compact {
+				// Mode and state stay on the title row; the access text and the
+				// action row wrap below so nothing leaves a narrow viewport.
 				ui.Box(c).Grow(1)
-				actions()
+				return
 			}
+			a.gr62cRenderAccessInline(c, p, m, ctrl)
+			ui.Box(c).Grow(1)
+			actions()
 		})
 		if compact {
+			a.gr62cRenderAccessRow(c, p, m, ctrl)
 			ui.Row(c).Gap(8).Children(actions)
 		}
 	})
@@ -306,6 +320,7 @@ func (a *App) gr53RenderCaptureScopeCard(c *ui.Context, p uikit.Palette, m *gr53
 }
 
 func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, narrow bool) {
+	m2 := a.gr62cMsg()
 	// In offline browsing the record list comes from the opened archive while
 	// the live session keeps running in the background untouched.
 	sourceActive, sourceRecords := ctrl.snapshot.ActiveFlows, ctrl.snapshot.Records
@@ -338,6 +353,7 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, m.ResultsTitle).FontSize(14).FontWeight(700).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			a.gr62cRenderDensitySwitch(c, p, ctrl)
 			ui.Text(c, fmt.Sprintf(m.ActiveFlowsFmt, activeCount)).FontSize(11).TextColor(p.Muted).SingleLine()
 			ui.Text(c, fmt.Sprintf(m.RecordsSummaryFmt, recordsTotal, capture.MaxRecords)).FontSize(11).TextColor(p.Muted).SingleLine()
 		})
@@ -385,14 +401,19 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 
 		rows := func() {
 			if len(visibleActive) == 0 && len(visible) == 0 {
-				hint := m.NoMatchingRecords
 				if !filtering && recordsTotal == 0 && activeCount == 0 {
-					hint = m.NoRecords
 					if ctrl.archive != nil {
-						hint = m.OfflineEmpty
+						ui.Text(c, m.OfflineEmpty).FontSize(12).TextColor(p.Muted).Padding(12, 0)
+						return
 					}
+					// Explain the mode-specific way to produce the first flow,
+					// then keep the existing in-memory privacy notice.
+					ui.Text(c, gr62cNoRecordsNext(m2, ctrl.selectedMode())).
+						FontSize(12).TextColor(p.Muted).Padding(12, 0)
+					ui.Text(c, m.NoRecords).FontSize(11).TextColor(p.Muted).Padding(0, 0, 6, 0)
+					return
 				}
-				ui.Text(c, hint).FontSize(12).TextColor(p.Muted).Padding(12, 0)
+				ui.Text(c, m.NoMatchingRecords).FontSize(12).TextColor(p.Muted).Padding(12, 0)
 				return
 			}
 			// Live flows render first (newest first) above finished records;
@@ -404,18 +425,43 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 				a.gr59RenderCaptureRecordRow(c, p, m, ctrl, len(visibleActive)+i, rec, narrow, false)
 			}
 		}
+		recordList := func() {
+			ui.Scroll(c).Key("capture-records").Grow(1).MinHeight(0).FillWidth().TrackScroll(&ctrl.recordsScroll).
+				Bind(&ctrl.recordsPaneRef).Children(func() {
+				ui.Column(c).FillWidth().Gap(gr62cRecordRowGap).Children(rows)
+			})
+		}
 		dockInspect := ctrl.hasSelFlow && !a.gr60InspectModalPref()
 		if narrow {
 			rows()
 			if dockInspect {
 				a.gr59RenderCaptureInspect(c, p, m, ctrl, true, false)
 			}
-		} else {
-			ui.Scroll(c).Key("capture-records").Grow(1).MinHeight(0).FillWidth().TrackScroll(&ctrl.recordsScroll).
-				Children(func() { ui.Column(c).FillWidth().Gap(6).Children(rows) })
-			if dockInspect {
-				a.gr59RenderCaptureInspect(c, p, m, ctrl, false, false)
+		} else if dockInspect {
+			// The record list and the docked detail share the remaining height
+			// through a draggable split (UX12). The detail panel keeps its title
+			// row fixed and scrolls only its body when the pane is short.
+			inspectPane := func() {
+				ui.Column(c).Grow(1).MinHeight(0).FillWidth().Bind(&ctrl.inspectPaneRef).Children(func() {
+					a.gr59RenderCaptureInspect(c, p, m, ctrl, false, false)
+				})
 			}
+			splitHeight := ctrl.dockSplitRef.Bounds(c).H
+			eff := gr62cClampDockPct(ctrl.dockPct, splitHeight)
+			ctrl.dockPctEffective = eff
+			split := ui.SplitVerticalPercent(c, &ctrl.dockPctEffective, recordList, inspectPane).
+				Grow(1).FillWidth().MinHeight(0).Bind(&ctrl.dockSplitRef)
+			// The splitter writes the share only on a real move; folding it in
+			// as a delta keeps a temporary height clamp out of the preference.
+			if moved := ctrl.dockPctEffective; moved != eff {
+				ctrl.dockPct = gr62cApplyDockMove(ctrl.dockPct, eff, moved)
+			}
+			if split.DoubleClicked() {
+				ctrl.dockPct = gr62cDefaultDockPct
+				ctrl.dockPctEffective = gr62cDefaultDockPct
+			}
+		} else {
+			recordList()
 		}
 	})
 }
@@ -554,7 +600,15 @@ func (a *App) gr59RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53
 	if rec.ID == 0 {
 		key = fmt.Sprintf("gr53-rec-t%d-%d", rec.Started.UnixNano(), idx)
 	}
+	// Compact is the factory density: a fixed two-line row keeps five records
+	// comparable while the docked detail is open. The explicit switch changes
+	// only this window's state; nothing forces it back on later frames.
+	compact := ctrl != nil && ctrl.density == 0
 	row := ui.Column(c).Key(key).FillWidth().Gap(3).Padding(8, 10).Radius(6).BorderWidth(1)
+	if compact {
+		row = ui.Column(c).Key(key).FillWidth().Height(gr62cCompactRowHeight).Gap(2).
+			Padding(6, 10).Radius(6).BorderWidth(1)
+	}
 	rowEl := uikit.ActionCursor(row)
 	hovered := rowEl.Hovered()
 	bg, border := p.BG, p.Hairline
@@ -568,6 +622,39 @@ func (a *App) gr59RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53
 		BorderColor(row.AnimateColor("gr53-rec-border", border, uikit.AnimTabHover))
 	if rowEl.Clicked() {
 		a.GR59CaptureSelectFlow(rec)
+	}
+	if compact {
+		row.Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, timeText).Font("monospace").FontSize(11).TextColor(p.Muted).SingleLine().Shrink(0)
+				ui.Row(c).Padding(1, 6).Radius(4).Background(p.Hover).Shrink(0).Children(func() {
+					ui.Text(c, protoText).Font("monospace").FontSize(11).FontWeight(700).TextColor(p.Text).SingleLine()
+				})
+				if active {
+					ui.Row(c).Padding(1, 6).Radius(4).Background(p.Hover).Shrink(0).Children(func() {
+						ui.Text(c, m.ActiveTag).FontSize(11).FontWeight(700).TextColor(p.Info).SingleLine()
+					})
+				}
+				ui.Text(c, targetText).Font("monospace").FontSize(12).FontWeight(600).TextColor(p.Text).
+					SingleLine().Grow(1).Shrink(1).MinWidth(0).Ellipsis("…").Tooltip(targetText)
+			})
+			// Method/path stay next to the outcome and duration; the byte
+			// counters keep the row's right edge. A long summary ellipsizes
+			// instead of pushing those fields apart.
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				if summary != "" {
+					ui.Text(c, summary).Font("monospace").FontSize(11).TextColor(p.Muted).
+						Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(summary)
+				}
+				if resultText != "" {
+					ui.Text(c, resultText).Font("monospace").FontSize(11).FontWeight(700).TextColor(resultColor).SingleLine().Shrink(0)
+				}
+				ui.Text(c, durText).Font("monospace").FontSize(11).TextColor(p.Muted).SingleLine().Shrink(0)
+				ui.Box(c).Grow(1)
+				ui.Text(c, bytesText).Font("monospace").FontSize(11).TextColor(p.Muted).SingleLine().Shrink(0)
+			})
+		})
+		return
 	}
 	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
