@@ -26,6 +26,10 @@ type Tab struct {
 	URL        string
 	QueryRows  []*KVRow
 	HeaderRows []*KVRow
+	// gr62qInline caches this tab's URL-inline query projection (GR62-Q) so an
+	// inline parameter row keeps its identity and caret while it is edited. It
+	// is owned by the tab and released with it.
+	gr62qInline *gr62qProjection
 	// KV batch-edit state (key:value text mode & raw query mode) per section.
 	queryText       bool
 	queryRawEncoded bool

@@ -251,7 +251,7 @@ func (a *App) requestView(c *ui.Context, t *ui.Theme, tab *Tab) {
 		// Tests / Settings, with counts on Params and Headers.
 		labels := []string{m.ParamsTab, m.AuthTab, m.HeadersTab, m.BodyTab, m.ScriptsTab, m.TestsTab, m.BuildSettings}
 		badges := make([]string, len(labels))
-		if n := kvCount(tab.QueryRows); n > 0 {
+		if n := gr62qCount(tab); n > 0 {
 			badges[0] = badgeCount(n)
 		}
 		if n := kvCount(tab.HeaderRows); n > 0 {
