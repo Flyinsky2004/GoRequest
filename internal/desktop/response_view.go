@@ -183,6 +183,15 @@ func isCanceledErr(msg string) bool { return strings.Contains(msg, "canceled") }
 // with a Retry pill, and the body as a read-only code view, interactive JSON
 // tree, or binary inspector.
 func (a *App) responseView(c *ui.Context, t *ui.Theme, tab *Tab) {
+	// Direct callers (and tests) evaluate the provenance frame here; requestView
+	// computes one frame per pass and hands it to gr62rResponseView, so a
+	// request frame hashes the edit inputs at most once.
+	a.gr62rResponseView(c, t, tab, gr62rFrameFor(tab))
+}
+
+// gr62rResponseView is responseView with the provenance frame already
+// evaluated, so one request pass never derives the edit digest twice.
+func (a *App) gr62rResponseView(c *ui.Context, t *ui.Theme, tab *Tab, frame gr62rFrame) {
 	m := a.msg()
 	nm := a.networkMsg()
 	p := uikit.PaletteFor(t)
@@ -191,9 +200,6 @@ func (a *App) responseView(c *ui.Context, t *ui.Theme, tab *Tab) {
 		ps = tab.Owner
 	}
 	jar := a.cookieJarFor(ps)
-	// GR62-R: evaluate the tab's send-deciding edit inputs once per frame so
-	// the provenance line, stale marker and pre-send issue share one digest.
-	frame := gr62rFrameFor(tab)
 
 	ui.Column(c).Grow(1).FillHeight().Background(p.BG).Children(func() {
 		// One wrapping tool row. The status group is its first child, so the
@@ -294,7 +300,7 @@ func (a *App) responseView(c *ui.Context, t *ui.Theme, tab *Tab) {
 		// the previous response stays available through its provenance only.
 		if frame.issue != nil {
 			clearStaleJSONTreeFor(tab)
-			a.gr62rRenderIssue(c, t, tab)
+			a.gr62rRenderIssue(c, t, tab, frame.issue)
 			a.cookieJarModal(c, t, tab)
 			a.networkSettingsModal(c, t, tab)
 			return

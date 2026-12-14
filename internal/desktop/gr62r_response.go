@@ -92,10 +92,10 @@ func (a *App) gr62rIssueReason(issue *gr62rIssue) string {
 
 // gr62rRenderIssue shows the pre-send validation panel in the response area.
 // The request never connected, so the panel names that state instead of
-// reusing the retained response or its Retry entry; the redacted technical
-// detail stays available on demand.
-func (a *App) gr62rRenderIssue(c *ui.Context, t *ui.Theme, tab *Tab) {
-	issue := gr62rActiveIssue(tab)
+// reusing the retained response or its Retry entry; the safe, redacted
+// technical detail stays available on demand. issue is the already-scoped
+// value from the frame, so this renderer never re-derives the edit digest.
+func (a *App) gr62rRenderIssue(c *ui.Context, t *ui.Theme, tab *Tab, issue *gr62rIssue) {
 	if issue == nil {
 		return
 	}
@@ -133,9 +133,10 @@ func (a *App) gr62rRenderIssue(c *ui.Context, t *ui.Theme, tab *Tab) {
 
 // gr62rRenderURLHint shows the localized invalid-address hint directly below
 // the URL row, the field the user must fix. Non-URL failures render nothing
-// here so an unrelated error is never blamed on the address.
-func (a *App) gr62rRenderURLHint(c *ui.Context, t *ui.Theme, tab *Tab) {
-	issue := gr62rActiveIssue(tab)
+// here so an unrelated error is never blamed on the address. It reads the
+// frame's already-scoped issue and never re-derives the edit digest.
+func (a *App) gr62rRenderURLHint(c *ui.Context, t *ui.Theme, tab *Tab, frame gr62rFrame) {
+	issue := frame.issue
 	if issue == nil || !issue.urlErr {
 		return
 	}

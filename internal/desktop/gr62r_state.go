@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -46,12 +47,14 @@ type gr62rAttempt struct {
 
 // gr62rIssue is a pre-send validation failure (the plan never ran, so it has
 // no response). sig scopes it to the edit state that produced it: fixing the
-// request hides the issue and restores normal send feedback.
+// request hides the issue and restores normal send feedback. detail is always
+// a bounded, address-free summary — never the raw error text; port is a
+// bounded token.
 type gr62rIssue struct {
 	sig    gr62rSig
 	urlErr bool
-	port   string // invalid port token without its colon, when known
-	detail string // redacted technical detail, shown only on request
+	port   string // invalid port token without its colon, when known (bounded)
+	detail string // sanitized technical detail, shown only on request
 	at     time.Time
 }
 
@@ -128,18 +131,23 @@ func gr62rMarkShown(tab *Tab) {
 // gr62rMarkPreSendFailure records a validation failure that stopped the send
 // before any connection: the plan build failed, so the tab keeps its previous
 // response but must not present it (or its Retry) as this result.
+//
+// The retained detail is deliberately not the raw error text. core builds its
+// URL errors with %q over the fully resolved URL, and RedactError only replaces
+// already-registered secret values, so unregistered userinfo and query strings
+// would otherwise sit in tab memory and the disclosure. URL failures keep only
+// a fixed parse classification plus a bounded port token; everything else is
+// redacted, scrubbed of embedded addresses and length-bounded.
 func gr62rMarkPreSendFailure(tab *Tab, red *core.Redactor, err error) {
 	st := gr62rOf(tab)
 	if st == nil || err == nil {
 		return
 	}
-	detail := err.Error()
-	if red != nil {
-		if re := red.RedactError(err); re != nil {
-			detail = re.Error()
-		}
+	port, reason, urlErr := gr62rURLFailure(err)
+	detail := "url: " + reason
+	if !urlErr {
+		detail = gr62rSafeDetail(err, red)
 	}
-	port, urlErr := gr62rURLFailure(err)
 	st.issue = &gr62rIssue{
 		sig:    st.signature(tab),
 		urlErr: urlErr,
@@ -437,39 +445,57 @@ func gr62rDisplayPath(raw string) string {
 	return raw
 }
 
-// gr62rURLFailure classifies a plan-build error as a URL problem and extracts
-// the invalid port token when one is named. Only address failures qualify:
-// transport errors (an OAuth token request also yields *url.Error, with Op
-// "Get"/"Post") must not be blamed on the request address.
+// gr62rURLFailure classifies a plan-build error as a URL problem and returns a
+// fixed, data-free parse reason plus the invalid port token when one is named.
+// Only address failures qualify: transport errors (an OAuth token request also
+// yields *url.Error, with Op "Get"/"Post") must not be blamed on the address.
 //
 // core.BuildTrackedPlanWithOptions reports its own url.Parse failure as a
-// plain `invalid url %q: %v` error, which erases the *url.Error type, so the
-// builder's stable English wrappers are recognized by message as well.
-func gr62rURLFailure(err error) (port string, isURL bool) {
+// plain `invalid url %q: %v` error, which erases the *url.Error type and embeds
+// the fully resolved URL, so the builder's stable English wrappers are
+// recognized by message; the message itself is never retained.
+func gr62rURLFailure(err error) (port, reason string, isURL bool) {
 	if err == nil {
-		return "", false
+		return "", "", false
 	}
 	var uerr *url.Error
 	if errors.As(err, &uerr) {
 		if uerr.Op != "parse" {
-			return "", false
+			return "", "", false
 		}
-		return gr62rPortToken(uerr.Err.Error()), true
+		inner := uerr.Err.Error()
+		if strings.Contains(inner, "invalid port") {
+			return gr62rPortToken(inner), "invalid port", true
+		}
+		return "", "malformed URL", true
 	}
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "invalid url "):
-		return gr62rPortToken(msg), true
+		if strings.Contains(msg, `invalid port "`) {
+			return gr62rPortToken(msg), "invalid port", true
+		}
+		return "", "malformed URL", true
 	case strings.Contains(msg, "must be absolute (scheme and host)"):
-		return "", true
+		return "", "URL must be absolute", true
 	case strings.Contains(msg, "request url is empty"):
-		return "", true
+		return "", "empty URL", true
 	}
-	return "", false
+	return "", "", false
 }
 
+// Bounds for retained, user-derived fragments. The port token is parsed out of
+// an arbitrary (possibly attacker-shaped) error message, so it is filtered to
+// printable characters and capped; the detail is capped too.
+const (
+	gr62rMaxPortToken   = 16
+	gr62rMaxIssueDetail = 240
+)
+
 // gr62rPortToken extracts the token from Go's `invalid port ":abc" after host`
-// wording, without its colon.
+// wording, without its colon. The token is parsed out of text that embeds a
+// user-supplied URL, so it is filtered to a small ASCII set and capped: it is
+// display data, never a faithful echo.
 func gr62rPortToken(msg string) string {
 	const prefix = `invalid port "`
 	i := strings.Index(msg, prefix)
@@ -485,5 +511,117 @@ func gr62rPortToken(msg string) string {
 	if token == "" {
 		token = rest[:j]
 	}
-	return token
+	var b strings.Builder
+	for _, r := range token {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z',
+			r == '.', r == '_', r == '~', r == '%', r == '+', r == '-':
+			b.WriteRune(r)
+		}
+		if b.Len() >= gr62rMaxPortToken {
+			break
+		}
+	}
+	return gr62rBoundText(b.String(), gr62rMaxPortToken)
+}
+
+// gr62rSafeDetail is the retained technical detail for a non-URL failure:
+// registered secrets are masked, embedded URLs are reduced to their origin,
+// control characters are dropped and the result is length-bounded. It never
+// holds a complete address (userinfo, path or query) in tab memory.
+func gr62rSafeDetail(err error, red *core.Redactor) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if red != nil {
+		if re := red.RedactError(err); re != nil {
+			msg = re.Error()
+		}
+	}
+	return gr62rBoundText(gr62rScrubURLs(msg), gr62rMaxIssueDetail)
+}
+
+// gr62rScrubURLs replaces every scheme-qualified URL inside s with its origin
+// (scheme://host). Paths can carry tokens too, so only the origin survives;
+// text that fails to parse is replaced with a fixed placeholder.
+func gr62rScrubURLs(s string) string {
+	var b strings.Builder
+	rest := s
+	for {
+		i := strings.Index(rest, "://")
+		if i < 0 {
+			b.WriteString(rest)
+			return b.String()
+		}
+		start := i
+		for start > 0 && gr62rURLSchemeChar(rest[start-1]) {
+			start--
+		}
+		if start == i {
+			b.WriteString(rest[:i+3])
+			rest = rest[i+3:]
+			continue
+		}
+		b.WriteString(rest[:start])
+		end := i + 3
+		for end < len(rest) && gr62rURLTokenChar(rest[end]) {
+			end++
+		}
+		b.WriteString(gr62rURLOrigin(rest[start:end]))
+		rest = rest[end:]
+		if rest == "" {
+			return b.String()
+		}
+	}
+}
+
+func gr62rURLSchemeChar(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+		c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'
+}
+
+// gr62rURLTokenChar reports whether c continues a URL token in free text.
+func gr62rURLTokenChar(c byte) bool {
+	if c <= ' ' || c == 0x7f {
+		return false
+	}
+	switch c {
+	case '"', '\'', '<', '>', '(', ')', '[', ']', '{', '}', ',', ';':
+		return false
+	}
+	return true
+}
+
+// gr62rURLOrigin keeps only scheme://host; userinfo, path, query and fragment
+// are dropped. An unparsable token becomes a fixed placeholder.
+func gr62rURLOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" {
+		return "<url>"
+	}
+	if host := u.Hostname(); host != "" {
+		return u.Scheme + "://" + host
+	}
+	return u.Scheme + "://<host>"
+}
+
+// gr62rBoundText drops control characters (newlines become spaces) and caps
+// the result at max bytes on a rune boundary.
+func gr62rBoundText(s string, max int) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '\n', '\r', '\t':
+			r = ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if b.Len()+utf8.RuneLen(r) > max {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }

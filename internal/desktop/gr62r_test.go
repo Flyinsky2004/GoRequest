@@ -143,13 +143,15 @@ func TestGR62RProvenanceNeverStoresQueryOrCredentials(t *testing.T) {
 // TestGR62RInvalidPortIssueReplacesStaleCancel reproduces the UX03 scene: a
 // slow request was canceled, then a send with an invalid port fails during
 // plan validation. The response area must say "not sent this time", localize
-// the invalid port, keep the redacted detail behind a disclosure, and never
-// present the canceled response's Retry as this result.
+// the invalid port, keep a safe technical detail behind a disclosure, and never
+// present the canceled response's Retry as this result. The failing address
+// carries unregistered userinfo and a query token, which core embeds verbatim
+// in its error text; none of it may reach the issue detail or the panel.
 func TestGR62RInvalidPortIssueReplacesStaleCancel(t *testing.T) {
 	a, ps := openTestProject(t, "GR62RPort")
 	tab := openRequestTabs(t, ps, "Req")[0]
 	tab.Method = "GET"
-	tab.URL = "http://127.0.0.1:abc/list"
+	tab.URL = "http://user:pw-value@127.0.0.1:abc/list?token=query-secret"
 	tab.RespErr = "request canceled: context canceled"
 	tab.respVersion++
 
@@ -169,6 +171,16 @@ func TestGR62RInvalidPortIssueReplacesStaleCancel(t *testing.T) {
 		t.Fatal("a URL problem should put the caret back in the address bar")
 	}
 	tab.focusURL = false
+	// The detail is a fixed classification, not core's raw text. Unregistered
+	// userinfo and query values must not be reachable from tab memory.
+	if issue.detail != "url: invalid port" {
+		t.Fatalf("URL issue detail = %q, want the safe parse classification", issue.detail)
+	}
+	for _, leak := range []string{"pw-value", "query-secret", "token=", "://", "127.0.0.1", "user:"} {
+		if strings.Contains(issue.detail, leak) {
+			t.Fatalf("URL issue detail leaked %q: %q", leak, issue.detail)
+		}
+	}
 
 	gm := a.gr62rMsg()
 	m := a.msg()
@@ -196,6 +208,11 @@ func TestGR62RInvalidPortIssueReplacesStaleCancel(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(issue.detail) {
 		t.Fatalf("technical detail not shown after disclosure; texts=%v", tt.Texts())
+	}
+	for _, leak := range []string{"pw-value", "query-secret", "token=", "127.0.0.1"} {
+		if tt.HasText(leak) {
+			t.Fatalf("disclosed panel leaked %q; texts=%v", leak, tt.Texts())
+		}
 	}
 
 	// Fixing the address drops the issue and restores normal feedback: the
@@ -229,7 +246,70 @@ func TestGR62RNonParseURLErrorIsNotBlamedOnAddress(t *testing.T) {
 		t.Fatal("a non-URL failure must not focus the address bar")
 	}
 	if !strings.Contains(issue.detail, "connection refused") {
-		t.Fatalf("the redacted detail should keep the technical cause: %q", issue.detail)
+		t.Fatalf("the sanitized detail should keep the technical cause: %q", issue.detail)
+	}
+	if strings.Contains(issue.detail, "/token") {
+		t.Fatalf("the sanitized detail kept the token endpoint path: %q", issue.detail)
+	}
+	if !strings.Contains(issue.detail, "https://idp.example.com") {
+		t.Fatalf("the sanitized detail should keep the origin only: %q", issue.detail)
+	}
+}
+
+// TestGR62RNonURLDetailScrubsEmbeddedAddress keeps unregistered URL userinfo
+// and query values out of the retained technical detail of a non-URL failure:
+// the redactor only replaces registered values, so the detail itself must
+// reduce embedded addresses to their origin.
+func TestGR62RNonURLDetailScrubsEmbeddedAddress(t *testing.T) {
+	tab := &Tab{Method: "GET", URL: "http://127.0.0.1:1/ok"}
+	raw := "https://user:pw-value@idp.example.com:8443/reset/usertoken?token=query-secret"
+	gr62rMarkPreSendFailure(tab, core.NewRedactor(),
+		fmt.Errorf("token request failed: %s", raw))
+	issue := gr62rActiveIssue(tab)
+	if issue == nil {
+		t.Fatal("a failed plan build must record an issue")
+	}
+	for _, leak := range []string{"pw-value", "usertoken", "query-secret", "token=", "user:", ":8443", "/reset"} {
+		if strings.Contains(issue.detail, leak) {
+			t.Fatalf("detail leaked %q: %q", leak, issue.detail)
+		}
+	}
+	if !strings.Contains(issue.detail, "token request failed") {
+		t.Fatalf("detail lost the failure cause: %q", issue.detail)
+	}
+	if !strings.Contains(issue.detail, "https://idp.example.com") {
+		t.Fatalf("detail should keep only the origin: %q", issue.detail)
+	}
+	if len(issue.detail) > gr62rMaxIssueDetail {
+		t.Fatalf("detail is not bounded: %d bytes", len(issue.detail))
+	}
+}
+
+// TestGR62RPortTokenIsBounded feeds a message with a hostile, oversized port
+// token and checks the retained token and the rendered hint stay bounded.
+func TestGR62RPortTokenIsBounded(t *testing.T) {
+	a, _ := openTestProject(t, "GR62RPortBound")
+	tab := &Tab{Method: "GET", URL: "http://127.0.0.1:1/ok", Owner: a.ps}
+	long := strings.Repeat("9", 400)
+	raw := fmt.Sprintf(`invalid url "http://h:%s/x": parse "http://h:%s/x": invalid port ":%s" after host`, long, long, long)
+	gr62rMarkPreSendFailure(tab, core.NewRedactor(), errors.New(raw))
+	issue := gr62rActiveIssue(tab)
+	if issue == nil || !issue.urlErr {
+		t.Fatalf("issue = %+v, want a URL problem", issue)
+	}
+	if len(issue.port) == 0 || len(issue.port) > gr62rMaxPortToken {
+		t.Fatalf("port token not bounded: len=%d %q", len(issue.port), issue.port)
+	}
+	if issue.detail != "url: invalid port" {
+		t.Fatalf("URL issue detail = %q, want the safe parse classification", issue.detail)
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) { a.responseView(c, c.Theme(), tab) }, 900, 600)
+	if _, ok := tt.Find(a.gr62rMsg().NotSent); !ok {
+		t.Fatalf("bounded issue did not render; texts=%v", tt.Texts())
+	}
+	if tt.HasText(strings.Repeat("9", gr62rMaxPortToken+1)) {
+		t.Fatalf("panel rendered an unbounded port token; texts=%v", tt.Texts())
 	}
 }
 
@@ -239,12 +319,12 @@ func TestGR62RURLHintSitsUnderAddressBar(t *testing.T) {
 	a, ps := openTestProject(t, "GR62RHint")
 	tab := openRequestTabs(t, ps, "Req")[0]
 	tab.Method = "GET"
-	tab.URL = "http://127.0.0.1:abc/list"
-	_, perr := url.Parse(tab.URL)
+	tab.URL = "http://user:pw-value@127.0.0.1:abc/list?token=query-secret"
+	_, _, red, perr := a.buildTrackedTabPlan(context.Background(), tab)
 	if perr == nil {
-		t.Fatal("test URL must fail to parse")
+		t.Fatal("test URL must fail plan validation")
 	}
-	gr62rMarkPreSendFailure(tab, core.NewRedactor(), perr)
+	gr62rMarkPreSendFailure(tab, red, perr)
 
 	tt := ui.NewTester(a.View, 1200, 820)
 	tt.Frame()

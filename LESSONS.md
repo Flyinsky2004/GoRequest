@@ -807,3 +807,9 @@
 - 修复 commit：随本卡首次提交修正（哈希见 result.txt）；同时按 `Op == "parse"` 排除 OAuth 等传输型 `*url.Error`，并识别 core 的稳定英文包装文本（invalid url / must be absolute / request url is empty）。
 - Done right: 写错误分类前 grep 错误构造点，确认用 `%w` 还是 `%v`、是否经过 RedactError 重建消息；类型断言覆盖不到时按稳定的消息前缀分类，并同时排除同类型但不同语义的错误（url.Error 的 Op）。回归用真实 buildTrackedTabPlan 失败路径构造错误，而不是手搓 url.Parse 错误，并覆盖传输型 url.Error 不误判为地址问题。
 - Seen 1× (2026-12-15).
+
+**面向用户的错误详情不能依赖 Redactor 兜底：未注册的 URL userinfo/query 会原样保留，必须按来源剥离并限长。**
+- GR62-R 首轮 `e1ed08a` 的 `gr62rMarkPreSendFailure` 保存 `RedactError(err).Error()` 全文；`core.BuildTrackedPlanWithOptions`（`internal/core/identity_redact.go`）用 `%q` 把完整 rawURL 写进错误，而 `RedactError`/`RedactString` 只替换已注册值，未注册的地址 userinfo、查询串因此进入 issue 内存与可展开详情；端口 token 也未限长。用户退回指出。
+- 修复 commit：本卡返修提交（哈希见 result.txt）。URL 问题只保留固定的解析分类与过滤、限长后的端口 token；其他错误的详情先 RedactError，再把嵌入式 URL 收敛为 scheme://host 并限长，不再保留原始错误全文。
+- Done right: 任何进入 UI 或 Tab 状态的错误文本都要按数据来源消毒，不能假设 Redactor 认识所有敏感值；URL 只保留固定分类/有限 token，其他文本剥离 URL 的 userinfo、路径、query、fragment 并设置长度上限。回归覆盖未注册 userinfo + token 查询 + 坏端口（真实 buildTrackedTabPlan 失败路径）、非 URL 错误里的地址清洗、超长端口以及实际渲染文本。
+- Seen 1× (2026-12-15).
