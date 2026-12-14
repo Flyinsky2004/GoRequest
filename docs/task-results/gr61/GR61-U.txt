@@ -1,0 +1,70 @@
+# GR61-U 交付结果（返修后）
+
+构建级通过，测试未跑。
+
+## 提交
+
+- 首轮功能提交：`cb31488`（本地 `claude/gr61-u`，未 push）
+- 返修提交：`d808ac6`（按退回意见修正，未 push）
+- 共同基线：`e5c526d`
+
+## 退回意见的处理
+
+| 退回点 | 处理 |
+| --- | --- |
+| 目标行、请求/响应标题文字 `Grow(1)` 把复制图标推到最右 | 三处去掉 `Grow`；目标行拆为「badge · target」文本 + 目标复制图标 + 地区文本，地区移到图标后；`gr61CopyIconButton` 显式 `Shrink(0)`；新增目标行 4–8 DIP 间距与请求/响应标题 4–8 DIP 间距回归。 |
+| 二级 `hexMode` 未接共享切换，与 result.txt 不符 | `gr59RenderPacketHex` 用 `uikit.TabContent(c, hexMode, …)` 包住当前 dump，只构建所选模式；新增 `TestGR61InspectHexModeTransition`（中间帧、ReduceMotion、连续快速切换不堆层）。 |
+| `track.Draw` 的 `r` 与外框/内容框、padding 对齐 | 已核实 MyGo v0.7.4：`Paint` 向 `Draw` 传 `{e.x,e.y,e.w,e.h}`（外框，含 padding），`contentX/Y` 才是内容框。胶囊与分隔线改按 `segmentInset = 2` 的内容框计算（`inner`），与 `Grow(1)` 选项单元的布局一致；测试比较选中 cell 中心与上边缘像素验证内缩对齐。 |
+
+## 改动文件
+
+| 文件 | 改动 |
+| --- | --- |
+| `internal/desktop/uikit/tabs.go` | 胶囊/分隔线改为 `track.Draw` 在标签前绘制；新增 `segmentInset` 并按内容框（外框减 padding）对齐胶囊与分隔线；标签/图标显式 `TextColor`。修复亮色 modal 中活动 segment 文字被白色胶囊覆盖。 |
+| `internal/desktop/uikit/motion_rows.go`（新增） | 共享 API `uikit.RowTransition(order int)` 与 `RowRise`。 |
+| `internal/desktop/collection_tree.go` | 删除本地 `rowTransition`，三个调用点改用 `uikit.RowTransition(order)`。 |
+| `internal/desktop/gr61_inspect_copy.go`（新增） | 包内私有 `gr61CopyIconButton`：26×26 点击区、`Shrink(0)`、无障碍 label+tooltip、禁用先于 `ActionCursor`、返回单次点击布尔值。 |
+| `internal/desktop/capture_inspect_ui.go` | 复制图标紧邻记录/目标/字段/header/请求/响应/Hex/文本值；目标行与请求/响应标题去掉 `Grow`、目标图标紧贴目标且地区在图标后；点击后才构造复制文本。主/次页签均用 `uikit.TabContent`；页面 `Scroll` 固定 `Key`；包列表以 `Seq` 为 key、`RowTransition` 有界错峰、背景 `AnimHoverRow`。 |
+| `internal/desktop/uikit/tabs_theme_test.go` | 新增：modal 亮/暗标签前景像素、胶囊与 padded cell 对齐、hover、滑动态、ReduceMotion、`RowTransition` 契约。 |
+| `internal/desktop/gr61_inspect_test.go`（新增） | 新增：复制位置/点击区 4–8 DIP 与 24–28 DIP、目标行与请求/响应标题间距、剪贴板完整值、重复 header 按序复制、窄窗、主/次页签动画与 ReduceMotion、单页构建、快速切换不堆层、错峰上限。 |
+| `internal/desktop/gr60_capture_test.go` | 兼容更新两处按文字点击为可靠 Label（`Copy Src`、`Copy X-Demo`）。 |
+| `docs/gr61-motion.md`（新增） | 动效复用说明与手验步骤。 |
+| `LESSONS.md` | 追加绘制顺序与“声明复用需逐处接线”两条复盘。 |
+
+未改动：`capture_ui.go`、`gr60_capture_ui.go`、`capture_i18n.go`、controller、`go.mod`/`go.sum`、其他卡文件、`SPEC.md`。
+
+## 实际运行命令与退出状态（工作树根目录，返修提交后）
+
+| 命令 | 退出 |
+| --- | --- |
+| `gofmt -l` 改动 Go 文件（无输出） | 0 |
+| `git diff --check` / `git diff --cached --check` | 0 / 0 |
+| `go build -p 2 ./...` | 0 |
+| `go vet -p 2 ./...` | 0 |
+| `go test -p 2 -exec=/usr/bin/true -run '^$' ./...`（仅编译，含 `internal/doccheck`） | 0 |
+| `CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -p 2 ./...` | 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...` | 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -p 2 ./...` | 0 |
+
+本机 `darwin/arm64` 由 `go build ./...` 覆盖。未运行任何测试（含 `go test ./internal/doccheck`）、UI 或实机验收。
+
+## 实现与假设
+
+- MyGo v0.7.4 `paint.go` 先画 in-flow、最后画 absolute 子元素；旧绝对定位胶囊会盖住标签。现改为 track 背景、`Draw` 画的胶囊/阴影/分隔线、子元素依次绘制。
+- `Draw` 的 `r` 为外框；segment 布局在内容框。胶囊/分隔线按 `r` 四周内缩 `segmentInset(2)` 的 `inner` 计算，与 `Grow(1)` 的 cell 一致；分隔线在内容框内垂直居中（10 DIP 高）。
+- 复制图标 label/tooltip 复用 `m.InspectCopy*`；字段/header 用“动作 + 字段名”。复制内容仍取自完整捕获数据/原格式化函数，点击后才格式化 Hex/文本。
+- 详情页面 Scroll 固定 `Key("gr59-inspect-page")`；主/次页签都只构建当前页，快速切换重定向同一动画通道。
+- 包列表以稳定 `Seq` 为 key，错峰截断到 `gr61InspectStaggerMax = 10`；同列表刷新不重播整表入场。
+- 所有动画来自 `ui.AnimateTo`/`ui.ElementTransition`，遵守 `Preferences.ReduceMotion`，静止后不请求帧。
+
+## 未验证内容（明确留作未验）
+
+- 所有测试仅编译未运行：像素对比、胶囊 cell 对齐、复制几何/间距、剪贴板、重复 header、窄窗、主/次页签动画中间帧、快速切换、ReduceMotion、`-race`。
+- 未运行 UI、未导出截图，未做真实窗口/键盘/IME/剪贴板/系统 Reduce Motion 实机验收。
+- 未验证真实抓包下包列表刷新与新包入场时序。
+
+## 平台限制
+
+- 仅本机 macOS arm64 与交叉编译 darwin/amd64、windows/amd64、windows/arm64；未在 Windows 实机运行，字体度量与控件渲染差异未验。
+- 未联网探测、未改网络/路由/代理/权限、未运行产品、未提权、未安装 Helper。
+- 未 push、未 merge/rebase、未清理工作树；`SPEC.md` 与 `result.txt` 保持未跟踪、不提交。

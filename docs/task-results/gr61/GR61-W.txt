@@ -1,0 +1,74 @@
+# GR61-W 交付结果（含审查返修）
+
+## 提交
+
+- 分支：`claude/gr61-w`
+- 首轮提交（已被审查退回，未合入主线）：`298292923cef0ebdb85c6fe371b2aaf7a4a0cd28`
+- 返修提交：`e5a7d4fd19eebde3c75574cd3a70c6af2d94ecf7`
+- 共同基线：`e5c526d`
+- 未 push、未 merge/rebase、未清理其他工作区。
+
+## 审查问题与修复
+
+1. **`pcap_lib_version` 被当作数据读取。** 首轮把 `GetProcAddress("pcap_lib_version")` 的函数入口地址直接传给 `npcapReadString`，读到的是入口机器码。返修新增 `winNpcapBackend.libVersion()`：先经 `syscall.SyscallN` 调用函数，再读取其返回的 `const char *`；打开流程改用该方法。新增 `TestGR61NpcapLibVersionCallsFunction`，用 `windows.NewCallback` 构造本地假库函数（返回包级保活字符串地址）验证调用层，而不是只测字符串解析器。
+2. **snaplen 不足。** 65535 小于最大 IPv4 报文 + 14 字节 Ethernet 头 + 4 字节 VLAN 头的完整帧。`npcapSnaplen` 改为 `65535 + 18 = 65553`，会话缓冲与头解析/服务层长度校验同步使用该值；新增 `caplen == snaplen` 接受、`snaplen+1` 拒绝的边界夹具，并在实现注释、交付文档与实机步骤中写明来源和最大帧验证。
+3. **中文环境权限错误误映射。** 首轮只匹配英文 errbuf。返修新增 `npcapErrText`：按系统 ANSI 代码页（`CP_ACP`）将 Npcap/FormatMessage 产生的 errbuf 转为 UTF-16/UTF-8，再匹配英文与简繁中文的拒绝访问/权限/提升类关键词；新增纯匹配器中文用例，以及按系统代码页编码的端到端夹具（代码页无法无损表示时显式 skip）。文档补充中文映射、管理员限制下的两条合法用户提示路径，以及简繁中文实机验证步骤。
+4. 三条教训已按模板追加到本工作树 `LESSONS.md`。
+
+## 改动文件
+
+本轮返修提交 `e5a7d4f`：
+
+| 文件 | 内容 |
+| --- | --- |
+| `internal/capture/npcap_windows.go` | 调用 `pcap_lib_version` 后读取返回值；snaplen 65535+18；CP_ACP 解码与中英文权限关键词映射 |
+| `internal/capture/npcap_windows_test.go` | `windows.NewCallback` 调用层回归、snaplen 边界、官方版本串、中英文权限用例与 CP_ACP 夹具 |
+| `internal/capture/passive_windows_test.go` | snaplen 边界夹具（等于 snaplen 接受、snaplen+1 拒绝） |
+| `docs/gr61-npcap.md` | 版本调用语义、65553 snaplen、中文 errbuf/管理员提示、测试清单、实机步骤 |
+| `LESSONS.md` | 三条本轮审查教训 |
+
+首轮提交 `2982929` 新增：`internal/capture/passive_windows.go`、`internal/capture/npcap_windows.go`、`internal/capture/passive_windows_test.go`、`internal/capture/npcap_windows_test.go`、`docs/gr61-npcap.md`。`passive_windows.go` 本轮无改动（常量在 npcap 文件，服务层直接复用）。
+
+未改动 `win_*`、`cmd`、go.mod/go.sum、发布配置、其他平台、SPEC.md、AGENTS.md、任务账本、用户配置或自动生成文件。根目录 `SPEC.md` 与 `result.txt` 保持未跟踪、未提交。
+
+## 实际运行命令与退出状态（返修后最终代码）
+
+所有命令在工作树根执行，退出码均为 0：
+
+| 命令 | 状态 |
+| --- | --- |
+| `gofmt -w` 仅本卡 4 个 Go 文件，然后 `gofmt -l <同 4 文件>` | 无输出 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./internal/capture` | 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go vet ./internal/capture` | 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -exec=/usr/bin/true -run '^$' ./internal/capture` | 0（仅编译） |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go test -exec=/usr/bin/true -run '^$' ./internal/capture` | 0（仅编译） |
+| `go build -p 2 ./...` | 0 |
+| `go vet -p 2 ./...` | 0 |
+| `go test -p 2 -exec=/usr/bin/true -run '^$' ./...` | 0（仅编译，含 doccheck 在内全部测试未执行） |
+| `CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -p 2 ./...` | 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...` | 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -p 2 ./...` | 0 |
+| `git diff --check`、暂存后 `git diff --cached --check` | 0 |
+| `git status -sb` 核对未跟踪文件 | 仅 `SPEC.md`、`result.txt`（均未提交） |
+
+**构建级通过，测试未跑。** `-exec=/usr/bin/true` 只是编译测试包，不能表述为测试通过；`go test ./internal/doccheck` 按用户要求未执行。三条 LESSONS 条目按模板静态核对为 4 条 bullet、日期/计数一致，但未运行 doccheck 验证。
+
+## 实现要点与假设
+
+- 仅实现 Windows 平台文件（build tag `windows`），`openPassiveSource` 签名与 SPEC §6 一致；不依赖 `ModePassive`、K 新类型或公共注册表，没有 `init()`。
+- 适配器选择：`net.InterfaceByIndex(index)` 校验正索引、up、非 loopback、非 point-to-point、有 IPv4；`GetAdaptersAddresses(AF_INET)` 按 `IfIndex` 取 `AdapterName`，只接受规范 `{GUID}`，统一大写后拼成唯一 `\Device\NPF_{GUID}`。伪造形式、rpcap、任意路径、NUL 均不进入 DLL。
+- 库加载：`GetSystemDirectory` + 固定 `Npcap\wpcap.dll` 绝对路径；`LoadLibraryExW` 仅允许 DLL 同目录与 System32 解析依赖；绑定 `pcap_lib_version/pcap_open_live/pcap_datalink/pcap_setnonblock/pcap_next_ex/pcap_close`；**调用** `pcap_lib_version()` 后按返回值校验官方 `Npcap version <major>.<minor>` 串，WinPcap/改名库/无法解析版本按 `ErrComponent` 拒绝。
+- 抓包参数：`snaplen=65553`、`promisc=0`、`to_ms=100`、必须 `DLT_EN10MB`，随后 `pcap_setnonblock(1)`；空闲以 10ms 可取消定时等待，不忙循环，持续流量逐帧检查上下文。
+- `pcap_pkthdr` 按 Windows LLP64 布局读取：偏移 0/4/8/12 为 int32 sec、int32 usec、uint32 caplen、uint32 len；`caplen > snaplen` 视为 ABI/驱动异常并终止；驱动指针只当次使用，header 与帧立即复制到 65553 字节复用缓冲。
+- 单帧要求 `14 <= caplen == len` 且数据切片长度一致、时间戳合法；双向帧原样交给上层，截断/异常帧逐帧丢弃。
+- 生命周期：`next`、`emit`、`close` 由同一互斥量串行；`Close` 幂等，关闭 handle 后卸载 DLL，返回后不再回调；`Serve` 退出时统一 `Close`，覆盖打开失败、取消、未开始即关闭与出错结束。`emit` 内不得回调 `Close`。
+- 错误归一为既有 `ErrPermission`、`ErrComponent`、`ErrDeviceUnavailable`、`ErrCleanup` 或上下文错误。errbuf 先按 CP_ACP 解码，再按中英文关键词映射权限；不返回/记录原文、设备路径、GUID 或包数据。
+- 不修改 Npcap 服务/注册表/路由/提权策略，不注入、不混杂、不下载第三方代码。
+
+## 未完成项与未验证内容
+
+- 按用户要求**未运行任何测试**（包括 `internal/doccheck`）、未运行 UI、未实机验收；新增回归源码只做了 Windows amd64/arm64 的编译检查。
+- 未在 Windows 实机验证 Npcap 加载、官方版本串实际输出、`pcap_lib_version` 回调路径、`pcap_setnonblock` 行为、驱动 ABI、最大帧（65553）捕获、授权/拒绝矩阵（含简繁中文）与反复启停回收；docs §9 所有实机项保持「待验」。
+- `windows/arm64` 是构建目标，但运行时依赖厂商提供 arm64 Npcap；缺失或架构不符按 `ErrComponent`，未实机确认。
+- 本卡只交付 `openPassiveSource` 端口，未接入 K 的 UI、`pcapDecodePacket`、方向/目标过滤或 `ModePassive`（按 SPEC 分工）。
+- 未发生除审查退回外的其他新错误；审查退回的三条教训已写入 `LESSONS.md`。

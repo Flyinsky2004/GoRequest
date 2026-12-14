@@ -1,0 +1,66 @@
+# GR61-M 交付结果
+
+提交：
+- `f04c735 feat(capture): add authorized read-only BPF passive source on macOS`（首轮实现）
+- `61514cc fix(capture): correct BPF ioctl argument widths and truncated frames`（审查退回返修，当前 HEAD）
+
+分支：`claude/gr61-m`，共同基线 `e5c526d`。仅本地提交，未 push、未合并、未清理。
+
+## 1. 改动文件
+
+源码（全部在 SPEC §5 白名单内）：
+
+- `cmd/gorequest-tun-mac/bpf.go`（新增）：GRB1 请求校验、界面资格判断、受限 `/dev/bpfN` 枚举与只读配置、BPF reply 构造、`transferBPFReq`。返修后所有 `_IOW/_IOWR` 参数改用类型正确的 `uint32` 指针（`bpfIoctlUint32`），`_IOR` 用 `bpfIoctlGetUint32`；`bpfApplyOptions` 拆分出来以便无特权回归；`bpfIoctl` 仅为同包测试提供 syscall seam，生产始终指向 `bpfIoctlPtr`。
+- `cmd/gorequest-tun-mac/daemon.go`：`daemonTunnelRequest` 对 24 字节帧先区分 `GRB1`；`daemonRequest` 在重新核验调用者后走 `transferBPFReq`，不经过 `transferTunnelReq`。
+- `cmd/gorequest-tun-mac/main.go`：`tunnelReq` 增加 `passive`/`ifindex` 字段（GRM1/GRM2 保持零值，一次性 sudo helper 仍按长度拒绝 GRB1）。
+- `cmd/gorequest-tun-mac/bpf_test.go`（新增）：GRB1 形状/版本/nonce/索引边界、旧 GRM1 不受影响、reply 布局、网卡资格与 IPv4 判断；返修新增 `TestBPFApplyOptionsIoctlArguments`（seam 断言请求序列与 4 字节参数宽度）和 `TestBPFIoctlUint32PassesPointer`（socketpair 上 FIONBIO 真实 ioctl，证明传指针而非值）。
+- `internal/capture/mac_helper.go`：`macAuthSpec` 增加 `passive`/`passiveIndex`；无 daemon endpoint 时 passive 直接 `ErrPermission`，不落入 sudo 路径。
+- `internal/capture/mac_daemon.go`：`macDaemonRequestFrame` 生成 GRB1；reply 缓冲由 8 扩到 10（最大合法 reply 为 9）；按请求模式选择 `macDecodeBPFReply`，utun 仍走未改动的 `macDecodeReply`。
+- `internal/capture/mac_bpf.go`（新增）：GRB1 帧构造、BPF reply 解码与描述符复核（字符设备、只读、非阻塞、BIOCGBLEN 一致性/边界、BIOCGDLT=DLT_EN10MB、BIOCGETIF 名称与 index/在线标志），任何失败关闭 FD；新增 `macBPFMaxIndex = 1<<31-1`。
+- `internal/capture/passive_darwin.go`（新增）：`openPassiveSource(ctx, index, emit)`、`passiveService`（有限 poll、非阻塞读、EINTR/EAGAIN、bpf_hdr/BPF_WORDALIGN/内核时间戳解析、同步逐帧 emit、幂等 Close）；返修后入口同时校验 index 上界，`caplen != datalen` 的记录一律不交付，其中 `caplen < datalen` 跳过并按 BPF_WORDALIGN 继续解析后继记录。
+- `internal/capture/passive_darwin_test.go`（新增）：记录对齐/两帧、畸形头、截断、caplen>datalen、非法时间戳、短帧跳过、Close 先于 Serve、Serve 中 Close、reject utun 解码器接受 BPF reply、错误关闭 FD；返修新增“截短帧 + 完整后继”夹具与 `openPassiveSource` 参数上界测试。
+- `LESSONS.md`：新增 ioctl 参数宽度、截短帧交付、int→uint32 上界三条教训，并更新一次既有夹具条目（Seen 4×→5×）。
+
+未改动：`SPEC.md`、`AGENTS.md`、任务账本、`go.mod`/`go.sum`、发布配置、其他平台文件、用户配置。`SPEC.md` 与 `result.txt` 未提交。
+
+## 2. 实际命令与结果（工作树根目录）
+
+均为构建级；`go test` 全部使用 `-exec=/usr/bin/true -run '^$'`，只编译测试二进制，不执行测试用例（含 doccheck）。以下命令在首轮和返修后各执行一次，两次结果相同，最终以 HEAD `61514cc` 为准。
+
+| 命令 | 结果 |
+| --- | --- |
+| 对 9 个改动 Go 文件逐个 `gofmt -w`，随后 `gofmt -l <同一列表>` | 无输出，exit 0 |
+| `git diff --check` | exit 0 |
+| `git diff --cached --check`（提交前白名单暂存后） | exit 0 |
+| `go build -p 2 ./...`（本机 darwin/arm64） | exit 0 |
+| `go vet -p 2 ./...` | exit 0 |
+| `go test -p 2 -exec=/usr/bin/true -run '^$' ./...`（仅编译，含 doccheck） | exit 0 |
+| `CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go test -exec=/usr/bin/true -run '^$' ./cmd/gorequest-tun-mac ./internal/capture` | exit 0 |
+| `CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -p 2 ./...` | exit 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...` | exit 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -p 2 ./...` | exit 0 |
+| `git status --porcelain` | 仅 `?? SPEC.md`、`?? result.txt`（未提交） |
+
+结论：构建级通过，测试未跑。
+
+## 3. 实现要点与假设
+
+- 协议：新增 24 字节 GRB1 = `"GRB1"` + 大端 uint32 interface index + 16 字节 daemon nonce。旧 GRM1(24)/GRM2(25) 与一次性 sudo helper 的 8/9 字节解析不变；旧 helper 对 GRB1 返回退出码 73（incompatible），桌面归一为 `ErrComponent`。reply 为 9 字节 `{2, BE uint32 index, BE uint32 buflen}` + 单个 `SCM_RIGHTS`，与 utun 的 7 字节 `{1,...}` 明确区分。
+- Helper 端：只按内核枚举接受在线（Up|Running）、非点对点、6 字节 MAC、名称为 `en<digits>` 且有任意非 0 IPv4 的网卡；只尝试 `/dev/bpf0..255`，以 `O_RDONLY|O_CLOEXEC|O_NONBLOCK` 打开，校验字符设备与只读标志；`BIOCSBLEN=0x80000`、`BIOCGBLEN` 限 32..0x80000、`BIOCIMMEDIATE=1`、`BIOCSETIF`、复验 `BIOCGDLT=1`、`BIOCSSEESENT=1`（保留双向可见）；从不调用 `BIOCPROMISC`，不接受路径、命令或任意 BPF 程序，发送前再次核验调用者，发送后关闭本侧 FD。所有 ioctl 数据参数按 SDK `net/bpf.h` 的 `u_int` 宽度使用 `uint32` 指针（`unix.IoctlSetInt` 传值不传指针，已弃用）。
+- 桌面端：收到 FD 后复核 `S_IFCHR`、`O_ACCMODE==O_RDONLY`、`O_NONBLOCK`、`BIOCGBLEN` 与 reply 一致且在界内、`BIOCGDLT`、`BIOCGETIF` 名称与 `net.InterfaceByIndex(index)` 及在线/非点对点状态一致；普通文件、可写 FD、utun socket 均被拒绝并关闭 FD。`macDecodeReply` 的 utun 校验未改动，回归断言其拒绝 9 字节 BPF reply。
+- Service：单 goroutine 同步 `emit`，只输出 `caplen == datalen` 且 `caplen >= 14` 的完整 Ethernet 帧（不泄漏 `bpf_hdr` 与 padding），`caplen < datalen` 视为快照截短跳过并继续，非法时间戳跳过，头长不足/越界/`caplen > datalen` 即停止；250ms 有限 poll + 非阻塞 read，EINTR/EAGAIN 重试，连续 8 次零读退出；解析用真实 `hdrlen`、`caplen`、`datalen`、`BPF_WORDALIGN` 与内核 `timeval32` 时间戳。Close 幂等，先置关闭标志并等待 Serve 退出后才关闭 FD；Serve 未启动时直接关闭；关闭开始后不再回调。
+- 假设：Darwin LP64 的 `BPF_TIMEVAL` 为 `timeval32`（已核对本机 SDK `net/bpf.h`），宿主为小端（amd64/arm64 均成立）；interface index 取 1..2^31-1，入口先校验上界再转 uint32。`openPassiveSource` 只经已授权 launchd daemon，无 daemon 时返回 `ErrPermission`，不回退 sudo；helper 的 conflict/超时在 passive 打开时归一为 `ErrDeviceUnavailable`。`bpfIoctl` 为 unexported 同包测试 seam，只能在编译进测试二进制时替换，生产路径（daemon/helper）不存在外部写入点。
+
+## 4. 审查退回与修复（`61514cc`）
+
+- 三处 `unix.IoctlSetInt`（BIOCSBLEN/BIOCIMMEDIATE/BIOCSSEESENT）：核对 `golang.org/x/sys/unix/ioctl_unsigned.go` 确认 `IoctlSetInt` 实现为 `ioctl(fd, req, uintptr(value))`，即把值当作用户地址；这三个请求是 `_IOW(_IOWR, u_int)`，内核会解引用 4 字节指针。改为 `bpfIoctlUint32` 传 `*uint32`，读取改为 `bpfIoctlGetUint32`，并加两个无特权回归源。
+- `macDrainBPFRecords` 曾把 `caplen < datalen` 的截短帧交付回调，违反“完整 Ethernet 帧”约定；改为跳过、按 `BPF_WORDALIGN` 前进并保留后继合法记录，补“截短帧 + 完整后继”夹具。
+- `openPassiveSource` 曾在 `int → uint32` 前只检查下界；补 `macBPFMaxIndex` 上界（与 Helper 拒绝范围一致）及边界测试。
+
+## 5. 未完成与未验证项
+
+- 按用户本轮要求未运行任何测试（含新增合成回归和 `internal/doccheck`），只编译测试二进制；测试通过与否未知。
+- 未在实机打开 `/dev/bpf*`，未安装/启动 Helper，未验证真实 BPF 配置（BIOCSBLEN 实际返回值、BIOCSETIF/BIOCGDLT 行为）、launchd 上的 9 字节 reply + SCM_RIGHTS 往返、权限拒绝与签名身份路径；这些均需后续实机验收。
+- 未验证真实网卡选择（en0 等）与实际局域网/网关双向流量；K 侧 `pcapDecodePacket(pcapLinkTypeEthernet, ...)` 与过滤接线不在本卡文件范围内，未改动。
+- darwin/amd64 与 windows 两个架构只做交叉编译，未运行；Windows 产物不包含本卡的 Darwin 文件。
+- 未执行 push、merge、rebase、清理或发布；按要求停留在当前分支。

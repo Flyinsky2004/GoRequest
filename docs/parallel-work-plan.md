@@ -38,7 +38,7 @@
 
 ## 3. Worktree 分组与完成清单
 
-- [ ] **GR61 网卡被动抓包与详情交互。** 见 §61。
+- [ ] **GR61 网卡被动抓包与详情交互。** 已合入 main，构建级通过，测试及实机待验。见 §61。
 - [ ] **GR60 Windows 导入、TUN 与抓包体验。** 已合入 main，构建级通过，测试及实机待验。见 §60。
 - [ ] **GR55 主界面与 Helper。** 请求和抓包切换、安装与授权状态、受信服务与发行包，见 §55。
 - [ ] **GR53 抓包与出口。** 本地代理与 TUN，直连或指定上游；实际平台验证分开记录。macOS 部分结果见 [GR54](task-results/gr54/README.md)。
@@ -135,10 +135,10 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR61-M | Claude Code | `../.worktrees/gr61-m` / `claude/gr61-m` | 待集成（构建级通过） | `f04c735`、`61514cc` | Herdr `t1p5`，macOS BPF 与授权，见 §61 |
-| GR61-W | Claude Code | `../.worktrees/gr61-w` / `claude/gr61-w` | 待集成（构建级通过） | `2982929`、`e5a7d4f` | Herdr `t1p7`，Windows Npcap，见 §61 |
-| GR61-K | Claude Code | `../.worktrees/gr61-k` / `claude/gr61-k` | 待集成（构建级通过） | `2e9df9f`、`bb2a67d`、`859efd8` | Herdr `t1p6`，共享会话及设置，组合依赖 M/W，见 §61 |
-| GR61-U | Claude Code | `../.worktrees/gr61-u` / `claude/gr61-u` | 待集成（构建级通过） | `cb31488`、`d808ac6` | Herdr `t1p8`，复制、对比度与共享动画，见 §61 |
+| GR61-M | Claude Code | `../.worktrees/gr61-m` / `claude/gr61-m`（已清理） | 待验收（已合入，构建级通过） | `59aa1d3`、`288bd81` | Herdr `t1p5`，macOS BPF 与授权，见 §61 |
+| GR61-W | Claude Code | `../.worktrees/gr61-w` / `claude/gr61-w`（已清理） | 待验收（已合入，构建级通过） | `383254f`、`077c4a2` | Herdr `t1p7`，Windows Npcap，见 §61 |
+| GR61-K | Claude Code | `../.worktrees/gr61-k` / `claude/gr61-k`（已清理） | 待验收（已合入，构建级通过） | `3bc2bfa`、`c5629b4`、`c257b96` | Herdr `t1p6`，共享会话及设置，组合依赖 M/W，见 §61 |
+| GR61-U | Claude Code | `../.worktrees/gr61-u` / `claude/gr61-u`（已清理） | 待验收（已合入，构建级通过） | `d5595c5`、`9a35d19` | Herdr `t1p8`，复制、对比度与共享动画，见 §61 |
 | GR60-C | Claude Code | `../.worktrees/gr60-c` / `claude/gr60-c`（已清理） | 待验收（已合入，构建级通过） | `bb32d38`、`b63251c`、`a57aead` | Chrome CMD cURL，见 §60 |
 | GR60-W | Claude Code | `../.worktrees/gr60-w` / `claude/gr60-w`（已清理） | 待验收（已合入，构建级通过） | `859bf28`、`e55a145` | Windows TUN，见 §60 |
 | GR60-G | Claude Code | `../.worktrees/gr60-g` / `claude/gr60-g`（已清理） | 待验收（已合入，构建级通过） | `51918dd`、`f4e4bf9`、`0208258` | 离线国家库和资源，见 §60 |
@@ -1838,4 +1838,12 @@ C 独占 core 的 cURL 词法，W 负责 Windows 后端、授权与说明，G �
 | CGO_ENABLED=0 go build -p 2 ./... | 指定 darwin/amd64、windows/amd64、windows/arm64 各退出 0 |
 | darwin/amd64 Helper、capture 测试包编译及 windows/amd64、windows/arm64 capture 的 vet、测试包编译 | 各退出 0，仅编译 |
 
-构建级通过，测试未跑。未安装或启动新版本，未实测网关收发、驱动授权、剪贴板、亮暗主题和动画。未合入 main，分支、工作树和 Herdr 会话待确认。
+构建级通过，测试未跑。未安装或启动新版本，未实测网关收发、驱动授权、剪贴板、亮暗主题和动画。分支验收时保留四个工作树和 Herdr 会话，后续合并见 §61.2。
+
+### 61.2 主线合并与清理
+
+2026-12-14 经用户确认，按 M、W、K、U 先后变基到本地 main 并逐路快进合入。§6 为合入后的提交，§61.1 和[四份原始交付记录](task-results/gr61/)保留变基前哈希。K 报告中的临时路径已用环境变量名替换，报告之后主会话补充的网卡错误提示对应 `c257b96`。
+
+每路变基均按路径、文件模式和对象 ID 对照原分支差异。LESSONS.md 保留主线和各路修订，按提交核对新增内容。其余文件逐项一致。每次合入后及最终主线均按 §61.1 复核，直接编译真实平台实现，未使用 overlay。四个目标构建、静态检查、测试包编译通过，测试未跑。实机项目仍待验收。
+
+Herdr 专用空间已关闭，§6 的四个任务终端及协调终端均已退出并移除。四个工作树已注销，四个已合入分支已用 git branch -d 删除。核实只剩主工作树和 main。未推送或安装。

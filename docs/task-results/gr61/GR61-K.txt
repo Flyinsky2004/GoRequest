@@ -1,0 +1,85 @@
+# GR61-K 交付结果（含首轮退回返修）
+
+## 提交
+
+- 分支：`claude/gr61-k`
+- 共同基线：`e5c526d`
+- 首轮提交：`2e9df9f24f77aeabf0b1496d0fd0373a54bc35e4`（feat(capture): add passive interface capture mode）
+- 返修提交：`bb2a67d1ac60fa55c85388aaa77ccba553ed89a3`（fix(capture): retire cleared passive flows and deconflict symbols）
+- 构建级通过，测试未跑（未运行、未做 UI/实机验收，未 push）。
+
+## 首轮退回与返修（`bb2a67d`）
+
+1. **组合编译符号冲突**：`internal/capture/passive.go` 的 `passiveOpenError`、`passiveService` 与 M 的平台实现同名，四路真实组合编译失败。已改为 `passiveSessionOpenError`、`passiveSessionService`，所有调用点与 `passive_test.go` 同步更新；K 独立 overlay 构建不再与平台文件共享通用符号名。
+2. **Clear 后同一长连接不可见**：`Session.Clear` 递增 generation 后，旧 flow 的 `captureIP` 被代次守卫丢弃，runner 继续复用旧条目。现每帧进入 flow 表前核对 `flow.generation` 与 `session.log.generation`；不一致时先 `Finish` 旧流（代次不符会 `forget` 旧 tuple 预留并归零旧条目），再以当前代次 `Begin` 新组并记录该帧，旧包组与尾包不进入新记录。新增回归：同元组 Clear 后续包（新 ID、仅新字节、旧 ID 无包、关闭后仅一条新记录）与 PCAP 写出重开（包数、记录目标与双向字节）。
+3. **UI 布局**：
+   - 网卡选择由横排 Segments 改为现有 `uikit.Select`，多个“名称 · IPv4”长标签不再被挤压；冻结时 `Disabled` 且 `Changed` 被忽略，`GR53CaptureSetPassiveInterface` 自身也拒绝冻结修改。
+   - 监听地址文字移除 `Grow(1)`，与复制 icon 间距 6 DIP；图标固定 `Shrink(0)`，不再被推到行最右。
+4. **长度校验与诊断**：`handleFrame` 在 `pcapDecodePacket` 前增加 `passiveFrameIP` 严格校验——Ethernet/VLAN 偏移、IPv4 版本/IHL、TotalLen（小于 IHL 或大于捕获长度拒绝）、TCP/UDP 最小长度、UDP 长度必须精确等于 IP 载荷长度；新增坏长度帧回归（不建流、不存包），离线导入保持原有宽松行为。`diagDraftRecord` 在被动模式显式不报告旧代理上游（`UpstreamConfigured=false`）。
+5. `LESSONS.md` 追加四条本轮教训（符号冲突、Clear 代次、离线宽松长度、长标签/图标布局）。
+
+## 改动文件
+
+源码（均在 SPEC 白名单内）：
+
+- `internal/capture/config.go`：`ModePassive`、`Config.InterfaceIndex`、`ErrInterface`、`PassiveTargetIP`；被动模式只接受 Direct 占位、无端口/TUN scope；代理/TUN 拒绝非零网卡参数；可选目标单播 IPv4 且允许私网。
+- `internal/capture/session.go`：独立 passive 打开分支、`StageOpenPassive`、失败归一化与 fallback。
+- `internal/capture/records.go`：被动 TCP/UDP 目标校验、可选目标过滤、允许私网/网关。
+- `internal/capture/dial.go`：被动流禁止主动 Dial。
+- `internal/capture/diagnostics.go`：`open_passive` 阶段、`interface` 错误码、`passive`/`passive_interface` 诊断 token。
+- `internal/capture/passive.go`：网卡枚举/过滤（Darwin 仅 `en<数字>`）、启动复查、`openPassiveSource` 调用、错误归一、`passiveSessionService`（Serve/幂等 Close）。
+- `internal/capture/passive_core.go`：严格帧校验、Ethernet/VLAN 解码复用、方向判定、双向 tuple 关联、复用 `Flow`/`bindTuple`/`captureIP`/`AddBytes`/嗅探、FIN/FIN 与 RST、重连、闲置回收、tombstone、表/活跃上限、Close 收尾、Clear 代次换组。
+- `internal/capture/passive_other.go`：`!darwin && !windows` 失败占位，避免与 M/W 平台文件冲突。
+- `internal/capture/passive_test.go`：配置、双向/过滤/深拷贝、FIN/RST/重连/闲置、Close/Serve、Clear 换组、PCAP 往返、坏长度拒绝。仅编译，未运行。
+- `internal/desktop/capture_controller.go`：第三模式草稿、被动 config/诊断/历史身份、冻结、`diagDraftRecord` 不报被动上游。
+- `internal/desktop/gr61_passive.go`：网卡刷新/选择、`uikit.Select` 选择器、被动配置区渲染。
+- `internal/desktop/capture_ui.go`：第三模式选项、被动字段、隐藏出口/端口/TUN 范围、被动 scope 说明、记录行稳定 ID hover/选中动画、监听地址值旁复制 icon。
+- `internal/desktop/capture_i18n.go`：中英文被动文案、历史标识与 `ErrInterface`。
+- `internal/desktop/capture_helper.go`：被动模式也刷新网卡并沿用现有 Helper 探测代次；离开取消 visit。
+- `internal/desktop/gr60_capture_session.go`：自动保存历史标为被动 scope。
+- `internal/desktop/gr60_capture_ui.go`：Darwin 设置页在 TUN 或被动模式显示 Helper 面板。
+- `internal/desktop/gr61_passive_test.go`：被动配置/历史/设置页字段与冻结。仅编译，未运行。
+
+文档与教训：
+
+- `docs/gr60-capture.md`：新增网卡（被动）模式准备、操作、关停与限制。
+- `LESSONS.md`：首轮 1 条 + 返修 4 条教训。
+
+未提交：`SPEC.md`、`result.txt` 及临时产物；未提交 overlay 占位、未加运行时开关/测试后门。
+
+## 实际运行命令与退出状态
+
+所有 Go 命令均在本工作树根、`export GOFLAGS="-overlay=$GR61_OVERLAY"` 下执行（overlay 仅本机编译用，不提交）。测试命令均以 `-exec=/usr/bin/true` 仅编译、不运行。
+
+| 命令 | 结果 |
+| --- | --- |
+| `gofmt -w <逐个改动的 Go 文件>`，随后 `gofmt -l <同一文件清单>` | 无输出（退出 0） |
+| `git diff --check` | 退出 0 |
+| `go build -p 2 ./...` | 退出 0（本机 darwin/arm64） |
+| `go vet -p 2 ./...` | 退出 0 |
+| `go test -p 2 -exec=/usr/bin/true -run '^$' ./...` | 退出 0（含 `internal/doccheck` 在内只编译，未执行任何测试） |
+| `CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -p 2 ./...` | 退出 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -p 2 ./...` | 退出 0 |
+| `CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -p 2 ./...` | 退出 0 |
+| 暂存后 `git diff --cached --check` | 退出 0 |
+| 返修后对 `./internal/capture ./internal/desktop` 的 build/vet/测试编译 | 退出 0 |
+
+## 实现与假设
+
+- 平台接缝严格按 SPEC §6：核心只调用 `openPassiveSource(ctx, index, emit)`；本分支无 M/W 实现，darwin/windows 由 overlay 同签名占位编译（`passive_other.go` 用 `!darwin && !windows` 排除，避免与 M/W 重复定义；其他系统保留失败占位）。组合验收需换成 M/W 实现。
+- 启动时重新解析所选 `net.Interface.Index` 与 IPv4（在线、非回环、非点对点；Darwin `en<数字>`），无效返回 `ErrDeviceUnavailable`，不回退其他网卡。打开错误仅保留 `ErrPermission`/`ErrComponent`/`ErrDeviceUnavailable`/`ErrConflict`/`ErrCleanup`/context。
+- 可选目标按单播 IPv4 校验（允许私网/网关，拒绝 0/8、240/4、组播、回环、链路本地）；为空观察所选网卡全部符合条件对端。被动流不 Dial、不路由、不改写。
+- 帧方向由本机端地址判定，响应首包也能建流；两向以 (协议, 本地, 远端) 关联。严格长度校验后再解码；FIN/FIN、RST 或闲置超时结束；新 SYN 视为重连；结束后保留 8s tombstone；表上限 `2*MaxFlows`、活跃上限 `MaxFlows`。
+- `Session.Clear` 后，下一帧检测代次失配：结束旧流（不产生记录）并从该帧新建组；不混入 Clear 前数据或旧组尾包。
+- 复用现有 sniff/HTTP 解析；PCAP 仍按 RAW 写出；历史/诊断单独标记被动，不显示为代理或 TUN。
+- 桌面端：被动模式隐藏出口/端口/TUN 范围且草稿互不覆盖；会话期间冻结；Darwin 被动模式与 TUN 一样显示并探测 Helper，开始按钮要求 Helper ready 且已选网卡；网卡选择用 `uikit.Select` 并在冻结时禁用。
+- 记录行用 `rec.ID`（拒绝记录用开始时间）作为稳定 Key，通过 `AnimateColor` + `AnimTabHover` 过渡 hover/选中；监听地址复制为值旁 icon + Tooltip + Label（间距 6，图标不收缩），诊断复制保持全局按钮。
+
+## 未验证内容与限制
+
+- **测试未跑**：新增与既有测试只编译（`-exec=/usr/bin/true`），包括 `internal/doccheck`；构建通过不代表测试或 UI 通过。新增 Clear/PCAP/坏长度回归仅有编译级保障。
+- **平台实现未验证**：本分支只有 overlay 失败占位，没有 Darwin BPF / Windows Npcap 源码；被动打开在此树必然返回 `ErrDeviceUnavailable`。四路组合符号冲突已按反馈改名，但未在含 M/W 的真实组合树中重新编译（用户/主会话负责组合验收）。
+- **ABI/build tag**：四个目标用占位编译，只证明调用签名与文件组织可组合；未核对真实 M/W 文件在 `darwin`/`windows` build tags 下的符号与 ABI。
+- **UI 未运行**：`uikit.Select` 选择器、冻结禁用、记录行动画与复制 icon 布局未跑 `ui.Tester` 或真实窗口。
+- **被动语义限制**：不做 TCP 重组保证，明文 HTTP 仅在按序可解析时展示；TCP 120s/UDP 30s 闲置会把超长空闲连接拆成多条记录；接口枚举只是候选，平台源仍可能拒绝具体 index；IPv6 与回环内部通信不在范围。
+- 未修改、未运行、未安装任何 Helper/驱动，未抓取真实流量，未联网、未提权、未改路由/代理/权限。
