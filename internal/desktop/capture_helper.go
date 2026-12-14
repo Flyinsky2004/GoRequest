@@ -74,11 +74,17 @@ func (a *App) capturePageChanged() {
 	if a.captureSelected() {
 		a.gr60EnsureGeoLoaded()
 		a.gr59CaptureReloadHistory()
-		if a.capture.selectedMode() == capture.ModeTUN {
+		mode := a.capture.selectedMode()
+		if mode == capture.ModePassive && !a.capture.isFrozen() {
+			// Entering the passive draft re-scans selectable interfaces; a
+			// frozen session keeps the interface it opened.
+			a.capture.refreshPassiveInterfaces()
+		}
+		if mode == capture.ModeTUN || mode == capture.ModePassive {
 			a.manageCaptureHelper(capture.HelperInspect)
 		} else {
-			// Leaving TUN ends the helper visit even when the settings sheet
-			// stays open. A late reply must not affect a later TUN visit.
+			// Leaving TUN/passive ends the helper visit even when the settings
+			// sheet stays open. A late reply must not affect a later visit.
 			a.capture.helper.leave()
 		}
 		return
@@ -97,7 +103,9 @@ func (a *App) manageCaptureHelper(action capture.HelperAction) {
 		return
 	}
 	ctrl := a.capture
-	if ctrl.destroyed || ctrl.selectedMode() != capture.ModeTUN || (ctrl.isFrozen() && action != capture.HelperInspect) {
+	mode := ctrl.selectedMode()
+	if ctrl.destroyed || (mode != capture.ModeTUN && mode != capture.ModePassive) ||
+		(ctrl.isFrozen() && action != capture.HelperInspect) {
 		return
 	}
 	ctx, req := ctrl.helper.begin(action)

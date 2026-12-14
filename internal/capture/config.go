@@ -18,6 +18,10 @@ type Exit string
 const (
 	ModeProxy Mode = "proxy"
 	ModeTUN   Mode = "tun"
+	// ModePassive observes one host interface's IPv4 TCP/UDP without routing,
+	// proxying or dialing: it includes LAN and gateway peers and never rewrites
+	// traffic.
+	ModePassive Mode = "passive"
 
 	// ScopeSingleIPv4 routes only Config.TargetIPv4 (default for ModeTUN when empty).
 	ScopeSingleIPv4 Scope = "single_ipv4"
@@ -35,18 +39,22 @@ type Config struct {
 	Mode       Mode
 	Scope      Scope
 	ListenPort int
-	TargetIPv4 string
-	Exit       Exit
-	Upstream   string
+	// InterfaceIndex is the Go net.Interface.Index observed by ModePassive.
+	// Every other mode requires it to be zero.
+	InterfaceIndex int
+	TargetIPv4     string
+	Exit           Exit
+	Upstream       string
 }
 
 var (
-	ErrMode     = errors.New("invalid capture mode")
-	ErrListen   = errors.New("invalid loopback listener")
-	ErrTarget   = errors.New("invalid capture target")
-	ErrExit     = errors.New("invalid capture exit")
-	ErrUpstream = errors.New("invalid upstream address")
-	ErrLoop     = errors.New("capture loop blocked")
+	ErrMode      = errors.New("invalid capture mode")
+	ErrListen    = errors.New("invalid loopback listener")
+	ErrTarget    = errors.New("invalid capture target")
+	ErrExit      = errors.New("invalid capture exit")
+	ErrUpstream  = errors.New("invalid upstream address")
+	ErrLoop      = errors.New("capture loop blocked")
+	ErrInterface = errors.New("invalid capture interface")
 )
 
 // EffectiveScope returns the resolved TUN scope (defaulting empty to
@@ -84,6 +92,19 @@ func (c Config) UpstreamIPv4() ([4]byte, bool) {
 	return ip.As4(), true
 }
 
+// PassiveTargetIP returns the optional passive-mode target filter. An empty
+// target means every remote peer of the selected interface is observed.
+func (c Config) PassiveTargetIP() (netip.Addr, bool) {
+	if c.Mode != ModePassive || c.TargetIPv4 == "" {
+		return netip.Addr{}, false
+	}
+	ip, err := netip.ParseAddr(c.TargetIPv4)
+	if err != nil || !ip.Is4() {
+		return netip.Addr{}, false
+	}
+	return netip.AddrFrom4(ip.As4()), true
+}
+
 func (c Config) ListenAddr() string {
 	if c.Mode != ModeProxy {
 		return ""
@@ -94,10 +115,16 @@ func (c Config) ListenAddr() string {
 func (c Config) Validate() error {
 	switch c.Mode {
 	case ModeProxy:
+		if c.InterfaceIndex != 0 {
+			return ErrInterface
+		}
 		if c.ListenPort < 1 || c.ListenPort > 65535 || c.TargetIPv4 != "" || c.Scope != "" {
 			return ErrListen
 		}
 	case ModeTUN:
+		if c.InterfaceIndex != 0 {
+			return ErrInterface
+		}
 		if c.ListenPort != 0 {
 			return ErrTarget
 		}
@@ -113,6 +140,23 @@ func (c Config) Validate() error {
 			}
 		default:
 			return ErrTarget
+		}
+	case ModePassive:
+		if c.InterfaceIndex < 1 {
+			return ErrInterface
+		}
+		// Passive observation never proxies, routes, listens or changes scope;
+		// Direct is only a compatibility placeholder for its egress field.
+		if c.ListenPort != 0 || c.Scope != "" || c.Exit != Direct {
+			return ErrMode
+		}
+		if c.TargetIPv4 != "" {
+			// An optional target filter may be any unicast IPv4 host, including
+			// private LAN peers and the gateway.
+			ip, err := netip.ParseAddr(c.TargetIPv4)
+			if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.As4()[0] == 0 || ip.As4()[0] >= 240 {
+				return ErrTarget
+			}
 		}
 	default:
 		return ErrMode

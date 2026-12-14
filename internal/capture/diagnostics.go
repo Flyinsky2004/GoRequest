@@ -19,6 +19,7 @@ const (
 	StageValidate      DiagStage = "validate"
 	StageOpenProxy     DiagStage = "open_proxy"
 	StageOpenDevice    DiagStage = "open_device"
+	StageOpenPassive   DiagStage = "open_passive"
 	StageOpenStack     DiagStage = "open_stack"
 	StageRunning       DiagStage = "running"
 	StageDeviceRead    DiagStage = "device_read"
@@ -197,6 +198,8 @@ func ErrorCode(err error) string {
 		return "upstream"
 	case errors.Is(err, ErrLoop):
 		return "loop"
+	case errors.Is(err, ErrInterface):
+		return "interface"
 	case errors.Is(err, ErrProxyUnavailable):
 		return "proxy_unavailable"
 	case errors.Is(err, ErrStackUnavailable):
@@ -243,6 +246,8 @@ func diagScope(cfg Config) string {
 			return string(ScopeAllPublicIPv4)
 		}
 		return string(ScopeSingleIPv4)
+	case ModePassive:
+		return "passive_interface"
 	default:
 		return "none"
 	}
@@ -254,6 +259,8 @@ func diagModeToken(m Mode) string {
 		return string(ModeProxy)
 	case ModeTUN:
 		return string(ModeTUN)
+	case ModePassive:
+		return string(ModePassive)
 	default:
 		return "none"
 	}
@@ -279,7 +286,7 @@ func diagStateToken(st State) string {
 
 func diagStageToken(st DiagStage) string {
 	switch st {
-	case StageIdle, StageValidate, StageOpenProxy, StageOpenDevice, StageOpenStack,
+	case StageIdle, StageValidate, StageOpenProxy, StageOpenDevice, StageOpenPassive, StageOpenStack,
 		StageRunning, StageDeviceRead, StageDeviceWrite, StageDeviceMonitor,
 		StageDeviceDial, StageStackRead, StageStackWrite, StageStackLink,
 		StageProxyServe, StageStopping, StageCleanup, StageFinished:

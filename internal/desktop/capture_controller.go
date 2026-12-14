@@ -58,12 +58,15 @@ type gr53CaptureController struct {
 	recordsScroll, pageScroll ui.ScrollState
 
 	// Editable draft inputs (frozen while session != nil).
-	modeIndex      int    // 0 = ModeProxy, 1 = ModeTUN
-	tunScopeIndex  int    // 0 = ScopeSingleIPv4, 1 = ScopeAllPublicIPv4
-	listenPortText string // used only in ModeProxy
-	targetIPv4Text string // used only in ModeTUN + ScopeSingleIPv4
-	exitIndex      int    // 0 = Direct, 1 = HTTPProxy, 2 = SOCKS5
-	upstreamText   string // used only in HTTPProxy / SOCKS5
+	modeIndex         int    // 0 = ModeProxy, 1 = ModeTUN, 2 = ModePassive
+	tunScopeIndex     int    // 0 = ScopeSingleIPv4, 1 = ScopeAllPublicIPv4
+	listenPortText    string // used only in ModeProxy
+	targetIPv4Text    string // used only in ModeTUN + ScopeSingleIPv4
+	exitIndex         int    // 0 = Direct, 1 = HTTPProxy, 2 = SOCKS5
+	upstreamText      string // used only in HTTPProxy / SOCKS5
+	passiveIfaceIndex int    // 0 = none; otherwise net.Interface.Index
+	passiveIfaces     []capture.PassiveInterface
+	passiveTargetText string // optional remote IPv4 filter in ModePassive
 
 	// Target filter applied to rendered results (always editable).
 	filterText string
@@ -214,8 +217,13 @@ func (c *gr53CaptureController) selectedMode() capture.Mode {
 	if c != nil && c.hasFrozenCfg && c.session != nil {
 		return c.frozenCfg.Mode
 	}
-	if c != nil && c.modeIndex == 1 {
-		return capture.ModeTUN
+	if c != nil {
+		switch c.modeIndex {
+		case 1:
+			return capture.ModeTUN
+		case 2:
+			return capture.ModePassive
+		}
 	}
 	return capture.ModeProxy
 }
@@ -224,7 +232,8 @@ func (c *gr53CaptureController) selectedExit() capture.Exit {
 	if c != nil && c.hasFrozenCfg && c.session != nil {
 		return c.frozenCfg.Exit
 	}
-	if c == nil {
+	if c == nil || c.modeIndex == 2 {
+		// Passive mode has no egress choice; Direct is a placeholder only.
 		return capture.Direct
 	}
 	switch c.exitIndex {
@@ -346,6 +355,15 @@ func (c *gr53CaptureController) buildConfig() (capture.Config, error) {
 			cfg.Scope = capture.ScopeSingleIPv4
 			cfg.TargetIPv4 = strings.TrimSpace(c.targetIPv4Text)
 		}
+	case 2:
+		cfg.Mode = capture.ModePassive
+		cfg.InterfaceIndex = c.passiveIfaceIndex
+		cfg.TargetIPv4 = strings.TrimSpace(c.passiveTargetText)
+		cfg.Exit = capture.Direct
+		if err := cfg.Validate(); err != nil {
+			return capture.Config{}, err
+		}
+		return cfg, nil
 	default:
 		return capture.Config{}, capture.ErrMode
 	}
@@ -415,13 +433,20 @@ func (a *App) GR53CaptureSetMode(mode capture.Mode) {
 		return
 	}
 	next := 0
-	if mode == capture.ModeTUN {
+	switch mode {
+	case capture.ModeTUN:
 		next = 1
-	} else if mode != capture.ModeProxy {
+	case capture.ModePassive:
+		next = 2
+	case capture.ModeProxy:
+	default:
 		return
 	}
 	if c.modeIndex != next {
 		c.modeIndex = next
+		if next == 2 {
+			c.refreshPassiveInterfaces()
+		}
 		a.capturePageChanged()
 		c.startErr = nil
 		if c.session == nil && !errors.Is(c.snapshot.Error, capture.ErrCleanup) {
@@ -739,15 +764,22 @@ func (c *gr53CaptureController) diagDraftConfig() capture.Config {
 	if c == nil {
 		return cfg
 	}
-	if c.modeIndex == 1 {
+	switch c.modeIndex {
+	case 1:
 		cfg.Mode = capture.ModeTUN
 		cfg.Scope = c.selectedScope()
+	case 2:
+		cfg.Mode = capture.ModePassive
+		cfg.InterfaceIndex = c.passiveIfaceIndex
 	}
 	switch c.exitIndex {
 	case 1:
 		cfg.Exit = capture.HTTPProxy
 	case 2:
 		cfg.Exit = capture.SOCKS5
+	}
+	if cfg.Mode == capture.ModePassive {
+		cfg.Exit = capture.Direct
 	}
 	return cfg
 }
@@ -758,9 +790,10 @@ func (c *gr53CaptureController) diagDraftConfig() capture.Config {
 func (c *gr53CaptureController) diagDraftRecord(state capture.State, stage capture.DiagStage, err error, detail string) capture.Diagnostics {
 	cfg := c.diagDraftConfig()
 	d := capture.NewDiagnostics(cfg, state, stage, err, detail)
-	d.TargetConfigured = cfg.Mode == capture.ModeTUN &&
+	d.TargetConfigured = (cfg.Mode == capture.ModeTUN &&
 		cfg.EffectiveScope() == capture.ScopeSingleIPv4 &&
-		strings.TrimSpace(c.displayTargetIPv4()) != ""
+		strings.TrimSpace(c.displayTargetIPv4()) != "") ||
+		(cfg.Mode == capture.ModePassive && strings.TrimSpace(c.displayPassiveTarget()) != "")
 	d.UpstreamConfigured = c.selectedExit() != capture.Direct &&
 		strings.TrimSpace(c.displayUpstream()) != ""
 	return d
@@ -1278,15 +1311,21 @@ func (c *gr53CaptureController) historyModeAndScope() (capture.Mode, string) {
 	if c != nil && c.session == nil && c.final != nil && c.final.hasCfg {
 		mode := c.final.cfg.Mode
 		scope := string(capture.ScopeSingleIPv4)
-		if mode == capture.ModeTUN {
+		switch mode {
+		case capture.ModeTUN:
 			scope = string(c.final.cfg.EffectiveScope())
+		case capture.ModePassive:
+			scope = gr61PassiveHistoryScope
 		}
 		return mode, scope
 	}
 	mode := c.selectedMode()
 	scope := string(capture.ScopeSingleIPv4)
-	if mode == capture.ModeTUN {
+	switch mode {
+	case capture.ModeTUN:
 		scope = string(c.selectedScope())
+	case capture.ModePassive:
+		scope = gr61PassiveHistoryScope
 	}
 	return mode, scope
 }

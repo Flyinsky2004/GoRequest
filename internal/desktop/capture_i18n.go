@@ -62,26 +62,35 @@ type gr53CaptureMessages struct {
 	StateFailed   string
 
 	// Configuration fields
-	ModeLabel              string
-	ModeProxy              string
-	ModeTUN                string
-	ListenPortLabel        string
-	ListenPortPlaceholder  string
-	ListenLoopbackPrefix   string
-	TargetIPv4Label        string
-	TargetIPv4Placeholder  string
-	ScopeLabel             string
-	ScopeSingleLabel       string
-	ScopeAllPublicLabel    string
-	TUNTargetAllPublicHint string
-	ExitLabel              string
-	ExitDirect             string
-	ExitHTTPProxy          string
-	ExitSOCKS5             string
-	UpstreamLabel          string
-	UpstreamProxyHolder    string
-	UpstreamTUNHolder      string
-	ConfigFrozenHint       string
+	ModeLabel                string
+	ModeProxy                string
+	ModeTUN                  string
+	ModePassive              string
+	ListenPortLabel          string
+	ListenPortPlaceholder    string
+	ListenLoopbackPrefix     string
+	TargetIPv4Label          string
+	TargetIPv4Placeholder    string
+	ScopeLabel               string
+	ScopeSingleLabel         string
+	ScopeAllPublicLabel      string
+	TUNTargetAllPublicHint   string
+	PassiveInterfaceLabel    string
+	PassiveInterfaceNone     string
+	PassiveRefresh           string
+	PassiveInterfaceHint     string
+	PassiveInterfaceIPv4Fmt  string
+	PassiveTargetLabel       string
+	PassiveTargetPlaceholder string
+	PassiveTargetHint        string
+	ExitLabel                string
+	ExitDirect               string
+	ExitHTTPProxy            string
+	ExitSOCKS5               string
+	UpstreamLabel            string
+	UpstreamProxyHolder      string
+	UpstreamTUNHolder        string
+	ConfigFrozenHint         string
 
 	// Active address / target summary
 	ListenAddrActiveFmt string
@@ -95,6 +104,8 @@ type gr53CaptureMessages struct {
 	ScopeProxyNotice             string
 	ScopeTUNNotice               string
 	ScopeTUNAllPublicNotice      string
+	ScopePassiveNotice           string
+	ScopePassivePlatformNotice   string
 	ScopeAllPublicUDPProxyNotice string
 	ScopeHTTPSNotice             string
 	ScopeUpstreamNotice          string
@@ -150,7 +161,9 @@ type gr53CaptureMessages struct {
 	HistoryRenameEmpty    string
 	HistoryModeProxy      string
 	HistoryModeTUN        string
+	HistoryModePassive    string
 	HistoryScopeLoopback  string
+	HistoryScopeInterface string
 	HistoryEntryMetaFmt   string
 	ExportPCAPSuccessFmt  string
 	ExportPCAPFailed      string
@@ -244,6 +257,7 @@ type gr53CaptureMessages struct {
 	ErrExit              string
 	ErrUpstream          string
 	ErrLoop              string
+	ErrInterface         string
 	ErrProxyUnavailable  string
 	ErrStackUnavailable  string
 	ErrDeviceUnavailable string
@@ -326,26 +340,35 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	StateStopped:  "Stopped",
 	StateFailed:   "Failed",
 
-	ModeLabel:              "Capture Mode",
-	ModeProxy:              "Local Proxy",
-	ModeTUN:                "TUN (IPv4)",
-	ListenPortLabel:        "Listen Port (1–65535)",
-	ListenPortPlaceholder:  "8080",
-	ListenLoopbackPrefix:   "127.0.0.1:",
-	TargetIPv4Label:        "Target IPv4 (single host)",
-	TargetIPv4Placeholder:  "192.0.2.10",
-	ScopeLabel:             "TUN Scope",
-	ScopeSingleLabel:       "Single IPv4",
-	ScopeAllPublicLabel:    "All Public IPv4",
-	TUNTargetAllPublicHint: "All public IPv4 destinations are captured; the single-target field is hidden in this scope.",
-	ExitLabel:              "Egress",
-	ExitDirect:             "Direct",
-	ExitHTTPProxy:          "HTTP Proxy",
-	ExitSOCKS5:             "SOCKS5",
-	UpstreamLabel:          "Upstream Proxy (host:port)",
-	UpstreamProxyHolder:    "127.0.0.1:3128",
-	UpstreamTUNHolder:      "192.0.2.2:1080",
-	ConfigFrozenHint:       "Configuration is locked while active. Stop the session to change mode or egress.",
+	ModeLabel:                "Capture Mode",
+	ModeProxy:                "Local Proxy",
+	ModeTUN:                  "TUN (IPv4)",
+	ModePassive:              "Interface (Passive)",
+	ListenPortLabel:          "Listen Port (1–65535)",
+	ListenPortPlaceholder:    "8080",
+	ListenLoopbackPrefix:     "127.0.0.1:",
+	TargetIPv4Label:          "Target IPv4 (single host)",
+	TargetIPv4Placeholder:    "192.0.2.10",
+	ScopeLabel:               "TUN Scope",
+	ScopeSingleLabel:         "Single IPv4",
+	ScopeAllPublicLabel:      "All Public IPv4",
+	TUNTargetAllPublicHint:   "All public IPv4 destinations are captured; the single-target field is hidden in this scope.",
+	PassiveInterfaceLabel:    "Capture Interface",
+	PassiveInterfaceNone:     "No interface with an IPv4 address is available. Connect Ethernet or Wi-Fi, then refresh.",
+	PassiveRefresh:           "Refresh Interfaces",
+	PassiveInterfaceHint:     "Select the interface whose local IPv4 traffic should be observed.",
+	PassiveInterfaceIPv4Fmt:  "Local IPv4: %s",
+	PassiveTargetLabel:       "Target IPv4 (optional)",
+	PassiveTargetPlaceholder: "192.168.1.20",
+	PassiveTargetHint:        "Leave empty to observe every remote peer of this interface, including LAN hosts and the gateway.",
+	ExitLabel:                "Egress",
+	ExitDirect:               "Direct",
+	ExitHTTPProxy:            "HTTP Proxy",
+	ExitSOCKS5:               "SOCKS5",
+	UpstreamLabel:            "Upstream Proxy (host:port)",
+	UpstreamProxyHolder:      "127.0.0.1:3128",
+	UpstreamTUNHolder:        "192.0.2.2:1080",
+	ConfigFrozenHint:         "Configuration is locked while active. Stop the session to change mode or egress.",
 
 	ListenAddrActiveFmt: "Listening on %s",
 	ListenAddrIdle:      "Not listening (binds 127.0.0.1:<port> only while Running).",
@@ -360,6 +383,8 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 		"TUN routes one IPv4 address. UDP requires Direct. On Windows, starting TUN requires signed components and may prompt for UAC approval.",
 	),
 	ScopeTUNAllPublicNotice:      "All-public IPv4 capture splits non-conflicting public prefixes for this host's public IPv4 traffic and keeps the original default route. Loopback, LAN, gateway, and upstream traffic stay outside the capture. IPv4 only; IPv6 is not captured.",
+	ScopePassiveNotice:           "Interface mode observes local IPv4 TCP/UDP on the selected interface only. It never changes routes, proxy, DNS or packet contents. Both directions and connections already in progress are visible; traffic is not reassembled and HTTPS/QUIC is never decrypted. The optional target may be a private address or the gateway.",
+	ScopePassivePlatformNotice:   "macOS opens the interface through the signed Helper; Windows requires the official Npcap driver installed separately. Driver-missing and permission failures are reported separately.",
 	ScopeAllPublicUDPProxyNotice: "With HTTP Proxy or SOCKS5 egress, system DNS resolvers bypass the TUN routes automatically; non-DNS UDP traffic is still explicitly blocked and logged.",
 	ScopeHTTPSNotice:             "HTTPS CONNECT tunnels record metadata only — no HTTPS decryption, no root certificate, and no request or response body.",
 	ScopeUpstreamNotice:          "When HTTP Proxy or SOCKS5 egress is selected, upstream failures return an error and never fall back to Direct.",
@@ -412,7 +437,9 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	HistoryRenameEmpty:    "Enter a name first.",
 	HistoryModeProxy:      "Local proxy",
 	HistoryModeTUN:        "TUN",
+	HistoryModePassive:    "Interface",
 	HistoryScopeLoopback:  "loopback",
+	HistoryScopeInterface: "passive",
 	HistoryEntryMetaFmt:   "%s · %s (%s) · %d flows · %d packets · %s",
 	ExportPCAPSuccessFmt:  "Exported %d packets to PCAP.",
 	ExportPCAPFailed:      "Could not export the PCAP file.",
@@ -503,6 +530,7 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	ErrExit:              "Invalid egress selection.",
 	ErrUpstream:          "Invalid upstream proxy address. Use host:port without URL scheme, userinfo, zone, or trailing dot (TUN requires an IPv4 literal).",
 	ErrLoop:              "Blocked capture loop: upstream cannot point back to the local proxy listener or the TUN target IPv4.",
+	ErrInterface:         "Select a valid network interface with an IPv4 address. Only interface mode may carry an interface selection.",
 	ErrProxyUnavailable:  "Local proxy capture backend is not available in this build or failed to bind.",
 	ErrStackUnavailable:  "TUN user-space network stack is not available in this build or failed to start.",
 	ErrHelperTimeout:     "The macOS TUN Helper did not respond. Check background permissions and refresh Helper status. If needed, reinstall the Helper from the latest app.",
@@ -582,26 +610,35 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	StateStopped:  "已停止",
 	StateFailed:   "失败",
 
-	ModeLabel:              "接入模式",
-	ModeProxy:              "本机代理",
-	ModeTUN:                "TUN (IPv4)",
-	ListenPortLabel:        "监听端口 (1–65535)",
-	ListenPortPlaceholder:  "8080",
-	ListenLoopbackPrefix:   "127.0.0.1:",
-	TargetIPv4Label:        "目标 IPv4（单个主机）",
-	TargetIPv4Placeholder:  "192.0.2.10",
-	ScopeLabel:             "TUN 范围",
-	ScopeSingleLabel:       "单个 IPv4",
-	ScopeAllPublicLabel:    "全部公网 IPv4",
-	TUNTargetAllPublicHint: "当前范围捕获全部公网 IPv4 目标，单目标输入已隐藏。",
-	ExitLabel:              "出口方式",
-	ExitDirect:             "直连",
-	ExitHTTPProxy:          "HTTP 代理",
-	ExitSOCKS5:             "SOCKS5",
-	UpstreamLabel:          "上游代理地址 (host:port)",
-	UpstreamProxyHolder:    "127.0.0.1:3128",
-	UpstreamTUNHolder:      "192.0.2.2:1080",
-	ConfigFrozenHint:       "会话活动期间已冻结配置，请先显式停止后再切换模式或出口。",
+	ModeLabel:                "接入模式",
+	ModeProxy:                "本机代理",
+	ModeTUN:                  "TUN (IPv4)",
+	ModePassive:              "网卡（被动）",
+	ListenPortLabel:          "监听端口 (1–65535)",
+	ListenPortPlaceholder:    "8080",
+	ListenLoopbackPrefix:     "127.0.0.1:",
+	TargetIPv4Label:          "目标 IPv4（单个主机）",
+	TargetIPv4Placeholder:    "192.0.2.10",
+	ScopeLabel:               "TUN 范围",
+	ScopeSingleLabel:         "单个 IPv4",
+	ScopeAllPublicLabel:      "全部公网 IPv4",
+	TUNTargetAllPublicHint:   "当前范围捕获全部公网 IPv4 目标，单目标输入已隐藏。",
+	PassiveInterfaceLabel:    "抓包网卡",
+	PassiveInterfaceNone:     "没有可用的 IPv4 网卡。请连接以太网或 Wi-Fi 后刷新。",
+	PassiveRefresh:           "刷新网卡",
+	PassiveInterfaceHint:     "选择要观察其本机 IPv4 流量的网卡。",
+	PassiveInterfaceIPv4Fmt:  "本机 IPv4：%s",
+	PassiveTargetLabel:       "目标 IPv4（可选）",
+	PassiveTargetPlaceholder: "192.168.1.20",
+	PassiveTargetHint:        "留空时观察该网卡上的全部对端，包括局域网主机和网关。",
+	ExitLabel:                "出口方式",
+	ExitDirect:               "直连",
+	ExitHTTPProxy:            "HTTP 代理",
+	ExitSOCKS5:               "SOCKS5",
+	UpstreamLabel:            "上游代理地址 (host:port)",
+	UpstreamProxyHolder:      "127.0.0.1:3128",
+	UpstreamTUNHolder:        "192.0.2.2:1080",
+	ConfigFrozenHint:         "会话活动期间已冻结配置，请先显式停止后再切换模式或出口。",
 
 	ListenAddrActiveFmt: "实际监听地址：%s",
 	ListenAddrIdle:      "未监听（仅运行中绑定 127.0.0.1:<端口>）。",
@@ -616,6 +653,8 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 		"TUN 仅接管一个 IPv4 地址，UDP 仅支持直连。Windows 需要签名组件，启动时可能弹出 UAC 授权提示。",
 	),
 	ScopeTUNAllPublicNotice:      "全部公网 IPv4 范围通过无冲突公网前缀分流捕获本机全部公网 IPv4 流量，保留原默认路由；回环、局域网、网关与上游地址不进入抓包。仅覆盖 IPv4，不含 IPv6。",
+	ScopePassiveNotice:           "网卡模式仅旁路观察所选网卡上的本机 IPv4 TCP/UDP，不修改路由、系统代理、DNS，也不改写数据包。双向流量与连接中途打开都能看到；不做重组保证，HTTPS 与 QUIC 不解密。目标过滤为可选，允许私网地址或网关。",
+	ScopePassivePlatformNotice:   "macOS 通过签名 Helper 打开网卡；Windows 需另行安装官方 Npcap 驱动。驱动缺失与权限不足会分别报错。",
 	ScopeAllPublicUDPProxyNotice: "选择 HTTP 代理或 SOCKS5 出口时，本机系统 DNS 自动绕过 TUN 路由；非 DNS 的 UDP 流量仍会被显式阻断并记录。",
 	ScopeHTTPSNotice:             "HTTPS 隧道（CONNECT）仅记录连接元数据，不解密 HTTPS，不包含请求或响应正文。",
 	ScopeUpstreamNotice:          "选择 HTTP 代理或 SOCKS5 出口时，指定上游不可用将直接失败，禁止静默降级为直连。",
@@ -668,7 +707,9 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	HistoryRenameEmpty:    "请先输入名称。",
 	HistoryModeProxy:      "本机代理",
 	HistoryModeTUN:        "TUN",
+	HistoryModePassive:    "网卡",
 	HistoryScopeLoopback:  "回环",
+	HistoryScopeInterface: "被动网卡",
 	HistoryEntryMetaFmt:   "%s · %s（%s） · %d 个流 · %d 个包 · %s",
 	ExportPCAPSuccessFmt:  "已将 %d 个包导出为 PCAP。",
 	ExportPCAPFailed:      "导出 PCAP 文件失败。",
@@ -759,6 +800,7 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	ErrExit:              "无效的出口配置。",
 	ErrUpstream:          "无效的上游代理地址：请使用无认证的 host:port，不含协议前缀、用户信息、区域标识或尾点（TUN 模式仅接受 IPv4 字面量）。",
 	ErrLoop:              "已阻断抓包回环：上游地址不能指向本机代理监听端口或 TUN 目标 IPv4。",
+	ErrInterface:         "请选择带 IPv4 地址的有效网卡；只有网卡模式允许携带网卡选择。",
 	ErrProxyUnavailable:  "本机代理后端当前构建不可用或监听启动失败。",
 	ErrStackUnavailable:  "TUN 用户态协议栈当前构建不可用或启动失败。",
 	ErrHelperTimeout:     "macOS TUN Helper 响应超时。请检查后台运行权限并刷新状态，必要时用最新版应用重新安装 Helper。",
@@ -944,6 +986,8 @@ func gr53CaptureErrorText(m *gr53CaptureMessages, err error) string {
 		return m.ErrUpstream
 	case errors.Is(err, capture.ErrLoop):
 		return m.ErrLoop
+	case errors.Is(err, capture.ErrInterface):
+		return m.ErrInterface
 	case errors.Is(err, capture.ErrProxyUnavailable):
 		return m.ErrProxyUnavailable
 	case errors.Is(err, capture.ErrStackUnavailable):

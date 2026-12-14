@@ -56,8 +56,13 @@ func (a *App) captureWorkspace(c *ui.Context, p uikit.Palette) {
 
 func (a *App) gr53RenderCaptureHeader(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, compact bool) {
 	canStart := !ctrl.isFrozen()
-	if runtime.GOOS == "darwin" && ctrl.selectedMode() == capture.ModeTUN {
+	if runtime.GOOS == "darwin" &&
+		(ctrl.selectedMode() == capture.ModeTUN || ctrl.selectedMode() == capture.ModePassive) {
 		canStart = canStart && ctrl.helper.ready()
+	}
+	if ctrl.selectedMode() == capture.ModePassive {
+		// Passive needs a concrete interface; the target filter stays optional.
+		canStart = canStart && ctrl.passiveReady()
 	}
 	canStop := ctrl.session != nil && !ctrl.stopping
 	canClear := len(ctrl.snapshot.Records) > 0 || (ctrl.session != nil && ctrl.snapshot.Active > 0)
@@ -132,14 +137,17 @@ func (a *App) gr53RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr5
 		field(m.ModeLabel, func() {
 			idx := ctrl.modeIndex
 			seg, changed := uikit.Segments(c, p, &idx, []uikit.TabEntry{
-				{Label: m.ModeProxy, Disabled: frozen}, {Label: m.ModeTUN, Disabled: frozen},
+				{Label: m.ModeProxy, Disabled: frozen},
+				{Label: m.ModeTUN, Disabled: frozen},
+				{Label: m.ModePassive, Disabled: frozen},
 			})
 			seg.FillWidth()
 			if changed && !frozen {
-				a.GR53CaptureSetMode([]capture.Mode{capture.ModeProxy, capture.ModeTUN}[idx])
+				a.GR53CaptureSetMode([]capture.Mode{capture.ModeProxy, capture.ModeTUN, capture.ModePassive}[idx])
 			}
 		})
-		if mode == capture.ModeProxy {
+		switch mode {
+		case capture.ModeProxy:
 			field(m.ListenPortLabel, func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
 					ui.Text(c, m.ListenLoopbackPrefix).Font("monospace").FontSize(12).TextColor(p.Muted).SingleLine().Shrink(0)
@@ -152,14 +160,12 @@ func (a *App) gr53RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr5
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, fmt.Sprintf(m.ListenAddrActiveFmt, ctrl.snapshot.ListenAddr)).
 						FontSize(12).FontWeight(600).TextColor(p.Success).Grow(1).MinWidth(0)
-					if uikit.ActionCursor(ui.Button(c, m.CopyAddr)).Clicked() {
-						a.copyToClipboard(c, ctrl.snapshot.ListenAddr)
-					}
+					a.copyAddrIconButton(c, p, m, ctrl.snapshot.ListenAddr)
 				})
 			} else {
 				ui.Text(c, m.ListenAddrIdle).FontSize(12).TextColor(p.Muted)
 			}
-		} else {
+		case capture.ModeTUN:
 			field(m.ScopeLabel, func() {
 				idx := ctrl.selectedScopeIndex()
 				seg, changed := uikit.Segments(c, p, &idx, []uikit.TabEntry{
@@ -185,32 +191,63 @@ func (a *App) gr53RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr5
 					ui.Text(c, m.TUNTargetUnset).FontSize(12).TextColor(p.Muted)
 				}
 			}
+		case capture.ModePassive:
+			a.gr61RenderPassiveConfig(c, p, m, ctrl)
 		}
-		field(m.ExitLabel, func() {
-			idx := ctrl.exitIndex
-			seg, changed := uikit.Segments(c, p, &idx, []uikit.TabEntry{
-				{Label: m.ExitDirect, Disabled: frozen}, {Label: m.ExitHTTPProxy, Disabled: frozen},
-				{Label: m.ExitSOCKS5, Disabled: frozen},
+		if mode != capture.ModePassive {
+			field(m.ExitLabel, func() {
+				idx := ctrl.exitIndex
+				seg, changed := uikit.Segments(c, p, &idx, []uikit.TabEntry{
+					{Label: m.ExitDirect, Disabled: frozen}, {Label: m.ExitHTTPProxy, Disabled: frozen},
+					{Label: m.ExitSOCKS5, Disabled: frozen},
+				})
+				seg.FillWidth()
+				if changed && !frozen {
+					a.GR53CaptureSetExit([]capture.Exit{capture.Direct, capture.HTTPProxy, capture.SOCKS5}[idx])
+				}
 			})
-			seg.FillWidth()
-			if changed && !frozen {
-				a.GR53CaptureSetExit([]capture.Exit{capture.Direct, capture.HTTPProxy, capture.SOCKS5}[idx])
+			if exit != capture.Direct {
+				placeholder := m.UpstreamProxyHolder
+				if mode == capture.ModeTUN {
+					placeholder = m.UpstreamTUNHolder
+				}
+				field(m.UpstreamLabel, func() {
+					input(&ctrl.upstreamText, ctrl.displayUpstream(), placeholder, m.UpstreamLabel)
+				})
+				ui.Text(c, m.ScopeUpstreamNotice).FontSize(11).TextColor(p.Muted)
 			}
-		})
-		if exit != capture.Direct {
-			placeholder := m.UpstreamProxyHolder
-			if mode == capture.ModeTUN {
-				placeholder = m.UpstreamTUNHolder
-			}
-			field(m.UpstreamLabel, func() {
-				input(&ctrl.upstreamText, ctrl.displayUpstream(), placeholder, m.UpstreamLabel)
-			})
-			ui.Text(c, m.ScopeUpstreamNotice).FontSize(11).TextColor(p.Muted)
 		}
 		if frozen {
 			uikit.HintText(c, p, uikit.NoticeInfo, m.ConfigFrozenHint)
 		}
 	})
+}
+
+// copyAddrIconButton is the value-side copy action for the active listen
+// address: an icon with an accessible Label and a Tooltip. Diagnostics copying
+// stays the global action in the header.
+func (a *App) copyAddrIconButton(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, addr string) {
+	e := uikit.ActionCursor(ui.Box(c).Size(24, 24).Radius(6).Center().Shrink(0)).Label(m.CopyAddr)
+	hovered := e.Hovered()
+	bg := ui.Transparent
+	switch {
+	case e.Pressed():
+		bg = p.Press
+	case hovered:
+		bg = p.Hover
+	}
+	e.Background(e.AnimateColor("capture-copy-addr-bg", bg, uikit.AnimTabHover))
+	e.Tooltip(m.CopyAddr)
+	e.Children(func() {
+		col := p.Muted
+		if hovered {
+			col = p.Text
+		}
+		ui.Icon(c, uikit.IconCopy).FontSize(14).TextColor(col)
+	})
+	if e.Clicked() {
+		a.copyToClipboard(c, addr)
+	}
 }
 
 func (a *App) gr53RenderCaptureBanners(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController) {
@@ -242,6 +279,9 @@ func (a *App) gr53RenderCaptureScopeCard(c *ui.Context, p uikit.Palette, m *gr53
 		switch {
 		case mode == capture.ModeProxy:
 			ui.Text(c, m.ScopeProxyNotice).FontSize(11).TextColor(p.Muted)
+		case mode == capture.ModePassive:
+			ui.Text(c, m.ScopePassiveNotice).FontSize(11).TextColor(p.Muted)
+			ui.Text(c, m.ScopePassivePlatformNotice).FontSize(11).TextColor(p.Muted)
 		case allPublic:
 			ui.Text(c, m.ScopeTUNAllPublicNotice).FontSize(11).TextColor(p.Muted)
 		default:
@@ -455,12 +495,16 @@ func (a *App) gr59RenderCaptureHistoryRow(c *ui.Context, p uikit.Palette, m *gr5
 
 func gr59CaptureHistoryMeta(m *gr53CaptureMessages, entry capture.HistoryEntry) string {
 	mode, scope := m.HistoryModeProxy, m.HistoryScopeLoopback
-	if entry.Mode == capture.ModeTUN {
+	switch entry.Mode {
+	case capture.ModeTUN:
 		mode = m.HistoryModeTUN
 		scope = m.ScopeSingleLabel
 		if capture.Scope(entry.Scope) == capture.ScopeAllPublicIPv4 {
 			scope = m.ScopeAllPublicLabel
 		}
+	case capture.ModePassive:
+		mode = m.HistoryModePassive
+		scope = m.HistoryScopeInterface
 	}
 	ts := entry.CreatedAt.Local().Format("2006-01-02 15:04")
 	return fmt.Sprintf(m.HistoryEntryMetaFmt, ts, mode, scope, entry.FlowCount, entry.PacketCount, formatByteSize(entry.FileSize))
@@ -497,12 +541,26 @@ func (a *App) gr59RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53
 	}
 	selected := ctrl != nil && ctrl.hasSelFlow && gr59SameFlow(ctrl.selFlow, rec)
 
-	row := ui.Column(c).Key(fmt.Sprintf("gr53-rec-%d", idx)).FillWidth().Gap(3).Padding(8, 10).
-		Background(p.BG).Radius(6).BorderWidth(1).BorderColor(p.Hairline)
-	if selected {
-		row.BorderColor(p.Accent).Background(p.Hover)
+	// The row keeps its identity across frames (flow ID, or the start time for
+	// rejected records) so the hover and selected washes animate instead of
+	// snapping when the list reorders.
+	key := fmt.Sprintf("gr53-rec-%d", rec.ID)
+	if rec.ID == 0 {
+		key = fmt.Sprintf("gr53-rec-t%d-%d", rec.Started.UnixNano(), idx)
 	}
-	if uikit.ActionCursor(row).Clicked() {
+	row := ui.Column(c).Key(key).FillWidth().Gap(3).Padding(8, 10).Radius(6).BorderWidth(1)
+	rowEl := uikit.ActionCursor(row)
+	hovered := rowEl.Hovered()
+	bg, border := p.BG, p.Hairline
+	switch {
+	case selected:
+		bg, border = p.Hover, p.Accent
+	case hovered:
+		bg = p.Hover
+	}
+	row.Background(row.AnimateColor("gr53-rec-bg", bg, uikit.AnimTabHover)).
+		BorderColor(row.AnimateColor("gr53-rec-border", border, uikit.AnimTabHover))
+	if rowEl.Clicked() {
 		a.GR59CaptureSelectFlow(rec)
 	}
 	row.Children(func() {

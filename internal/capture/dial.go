@@ -56,6 +56,10 @@ type upstreamDialer interface {
 
 func (f *Flow) connect(ctx context.Context) (net.Conn, error) {
 	s := f.session
+	// Passive flows are observations only: never dial, rewrite or inject.
+	if s.cfg.Mode == ModePassive {
+		return nil, ErrTarget
+	}
 	var dialer net.Dialer
 	switch s.cfg.Exit {
 	case Direct:

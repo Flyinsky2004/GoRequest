@@ -251,6 +251,25 @@ func (s *Session) open(b backends) (Service, DiagStage, string, error) {
 		}
 		return svc, StageOpenProxy, "", nil
 	}
+	if s.cfg.Mode == ModePassive {
+		s.setStage(StageOpenPassive)
+		svc, err := openPassiveSession(s.ctx, s)
+		if err != nil || svc == nil {
+			detail := "passive_open_err"
+			switch {
+			case errors.Is(err, ErrPermission):
+				detail = "passive_open_permission"
+			case errors.Is(err, ErrComponent):
+				detail = "passive_open_component"
+			case errors.Is(err, ErrInterface):
+				detail = "passive_open_interface"
+			case err == nil:
+				detail = "passive_nil_service"
+			}
+			return nil, StageOpenPassive, detail, err
+		}
+		return svc, StageOpenPassive, "", nil
+	}
 	s.setStage(StageOpenDevice)
 	sink := newDiagSink(s.recordPrimary)
 	dev, err := b.device(withDiagSink(s.ctx, sink), s.cfg)
@@ -291,8 +310,11 @@ func (s *Session) run(b backends) {
 	if s.ctx.Err() == nil {
 		if err != nil || svc == nil {
 			fallback := ErrProxyUnavailable
-			if s.cfg.Mode == ModeTUN {
+			switch s.cfg.Mode {
+			case ModeTUN:
 				fallback = ErrStackUnavailable
+			case ModePassive:
+				fallback = ErrDeviceUnavailable
 			}
 			failure = backendFailure(err, fallback)
 			s.recordPrimary(openStage, failure, openDetail)

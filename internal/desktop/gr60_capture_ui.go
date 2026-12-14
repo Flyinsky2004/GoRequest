@@ -155,7 +155,8 @@ func (a *App) gr60CaptureSettingsModal(c *ui.Context, t *ui.Theme, ctrl *gr53Cap
 				ui.Column(c).FillWidth().Gap(12).Children(func() {
 					a.gr53RenderCaptureBanners(c, p, m, ctrl)
 					a.gr53RenderCaptureConfigCard(c, p, m, ctrl)
-					if runtime.GOOS == "darwin" && ctrl.selectedMode() == capture.ModeTUN {
+					if runtime.GOOS == "darwin" &&
+						(ctrl.selectedMode() == capture.ModeTUN || ctrl.selectedMode() == capture.ModePassive) {
 						a.captureHelperPanel(c, p, m, ctrl)
 					}
 					if runtime.GOOS == "windows" {

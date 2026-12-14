@@ -196,7 +196,7 @@ func (s *Session) checkTarget(proto Protocol, address string, r *Record) error {
 			return ErrTarget
 		}
 	case TCP, UDP:
-		if s.cfg.Mode != ModeTUN {
+		if s.cfg.Mode != ModeTUN && s.cfg.Mode != ModePassive {
 			return ErrTarget
 		}
 	default:
@@ -206,6 +206,18 @@ func (s *Session) checkTarget(proto Protocol, address string, r *Record) error {
 	host, port, ok := endpoint(address)
 	if !ok {
 		return ErrTarget
+	}
+	if s.cfg.Mode == ModePassive {
+		// Passive flows name a remote peer observed on the selected interface.
+		// Any unicast IPv4 peer qualifies, including LAN hosts and the gateway;
+		// an optional target filter narrows it. Passive never dials.
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is4() || ip.As4()[0] == 0 || ip.As4()[0] >= 240 {
+			return ErrTarget
+		}
+		if s.cfg.TargetIPv4 != "" && host != s.cfg.TargetIPv4 {
+			return ErrTarget
+		}
 	}
 	if s.cfg.Mode == ModeTUN {
 		ip, err := netip.ParseAddr(host)

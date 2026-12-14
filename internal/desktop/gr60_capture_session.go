@@ -104,8 +104,11 @@ func (a *App) gr60SaveFinalAsync(ctrl *gr53CaptureController, final *gr60FinalCa
 	scope := string(capture.ScopeSingleIPv4)
 	if final.hasCfg {
 		mode = final.cfg.Mode
-		if mode == capture.ModeTUN {
+		switch mode {
+		case capture.ModeTUN:
 			scope = string(final.cfg.EffectiveScope())
+		case capture.ModePassive:
+			scope = gr61PassiveHistoryScope
 		}
 	}
 	records := append([]capture.Record(nil), final.records...)
