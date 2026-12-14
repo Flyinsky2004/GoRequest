@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -81,6 +82,14 @@ func TestGR62QEditReplacesOnlyTheTargetFragment(t *testing.T) {
 	if !strings.Contains(got, "&flag=1&") {
 		t.Fatalf("no-equals item was not upgraded: %q", got)
 	}
+	// A template value edited to the same text must remain byte-identical.
+	if same, err := gr62qEditItem(raw, 8, "tpl", "{{user.name}}"); err != nil || same != raw {
+		t.Fatalf("unchanged template item was rewritten: %q err=%v", same, err)
+	}
+	// An empty value keeps its trailing '=' when only its key is edited.
+	if got, err := gr62qEditItem(raw, 5, "blank", ""); err != nil || !strings.Contains(got, "&blank=&enc=") {
+		t.Fatalf("empty value form lost: %q err=%v", got, err)
+	}
 	// An out-of-range edit must not touch the URL.
 	if same, err := gr62qEditItem(raw, 99, "x", "y"); err == nil || same != raw {
 		t.Fatalf("bad index: same=%q err=%v", same, err)
@@ -159,6 +168,93 @@ func TestGR62QRebuildKeepsRowIdentityAcrossDelete(t *testing.T) {
 	}
 	if p2.rows[0].ID == idB {
 		t.Fatal("deleted row ID was reused")
+	}
+}
+
+func TestGR62QDuplicateFrontInsertKeepsRowIdentity(t *testing.T) {
+	tab := &Tab{URL: "https://example.com/p?a=1&a=1&b=2"}
+	p1 := gr62qProjectionFor(tab)
+	if len(p1.rows) != 3 {
+		t.Fatalf("rows = %d, want 3", len(p1.rows))
+	}
+	idA, idB, idC := p1.rows[0].ID, p1.rows[1].ID, p1.rows[2].ID
+	if idA == idB || idB == idC || idA == idC {
+		t.Fatalf("duplicate rows share an ID: %q %q %q", idA, idB, idC)
+	}
+	// Insert a new first row. The two duplicate rows shift right; each must
+	// keep its own ID instead of swapping with its same-index neighbour.
+	tab.URL = "https://example.com/p?z=0&a=1&a=1&b=2"
+	p2 := gr62qProjectionFor(tab)
+	if len(p2.rows) != 4 {
+		t.Fatalf("rows after insert = %d, want 4", len(p2.rows))
+	}
+	if p2.rows[0].ID == idA || p2.rows[0].ID == idB || p2.rows[0].ID == idC {
+		t.Fatalf("inserted row reused an existing ID: %q", p2.rows[0].ID)
+	}
+	if p2.rows[1].ID != idA || p2.rows[2].ID != idB || p2.rows[3].ID != idC {
+		t.Fatalf("duplicate row IDs moved: got %q/%q/%q, want %q/%q/%q",
+			p2.rows[1].ID, p2.rows[2].ID, p2.rows[3].ID, idA, idB, idC)
+	}
+}
+
+func TestGR62QDeleteFirstDuplicateKeepsSurvivorIDs(t *testing.T) {
+	tab := &Tab{URL: "https://example.com/p?a=1&a=1&b=2"}
+	p1 := gr62qProjectionFor(tab)
+	idA, idB, idC := p1.rows[0].ID, p1.rows[1].ID, p1.rows[2].ID
+	gr62qDeleteInlineRow(tab, p1, p1.rows[0])
+	if tab.URL != "https://example.com/p?a=1&b=2" {
+		t.Fatalf("URL after delete = %q", tab.URL)
+	}
+	p2 := gr62qProjectionFor(tab)
+	if len(p2.rows) != 2 {
+		t.Fatalf("rows after delete = %d, want 2", len(p2.rows))
+	}
+	if p2.rows[0].ID != idB || p2.rows[1].ID != idC {
+		t.Fatalf("survivor IDs = %q/%q; deleted %q must not be reused", p2.rows[0].ID, p2.rows[1].ID, idA)
+	}
+	if p2.rows[0].Index != 0 || p2.rows[1].Index != 1 {
+		t.Fatalf("survivor indexes = %d/%d, want 0/1", p2.rows[0].Index, p2.rows[1].Index)
+	}
+}
+
+func TestGR62QLongListCountUsesCachedProjection(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("https://example.com/p?")
+	for i := 0; i < 300; i++ {
+		if i > 0 {
+			b.WriteByte('&')
+		}
+		fmt.Fprintf(&b, "k%d=v%d", i, i)
+	}
+	tab := &Tab{URL: b.String()}
+	if n := gr62qCount(tab); n != 300 {
+		t.Fatalf("count = %d, want 300", n)
+	}
+	cached := tab.gr62qInline
+	if cached == nil || len(cached.rows) != 300 || cached.url != tab.URL {
+		t.Fatalf("cold count did not build the projection cache")
+	}
+	// A steady frame counts the cache instead of reparsing or rebuilding it.
+	if n := gr62qCount(tab); n != 300 || tab.gr62qInline != cached {
+		t.Fatalf("cached count rebuilt the projection or lost the count")
+	}
+	ids := make([]string, len(cached.rows))
+	for i, r := range cached.rows {
+		ids[i] = r.ID
+	}
+	// Inserting one item after the first row shifts the rest; every unchanged
+	// row keeps its own ID in linear rematching.
+	tab.URL = strings.Replace(tab.URL, "k0=v0", "k0=v0&extra=1", 1)
+	p := gr62qProjectionFor(tab)
+	if len(p.rows) != 301 {
+		t.Fatalf("rows after insert = %d, want 301", len(p.rows))
+	}
+	if p.rows[0].ID != ids[0] || p.rows[2].ID != ids[1] || p.rows[300].ID != ids[299] {
+		t.Fatalf("long-list rematch moved IDs: %q/%q/%q, want %q/%q/%q",
+			p.rows[0].ID, p.rows[2].ID, p.rows[300].ID, ids[0], ids[1], ids[299])
+	}
+	if p.rows[1].Name != "extra" {
+		t.Fatalf("inserted row = %+v, want extra=1", p.rows[1])
 	}
 }
 

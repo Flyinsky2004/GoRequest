@@ -167,18 +167,13 @@ func gr62qDeleteItem(raw string, index int) (string, error) {
 }
 
 // gr62qCount is the Params badge count: non-blank extra rows plus the URL's
-// non-empty inline parameters.
+// non-empty inline parameters. It counts the tab's projection cache when it is
+// current, so a steady frame never reparses the URL.
 func gr62qCount(tab *Tab) int {
 	if tab == nil {
 		return 0
 	}
-	n := kvCount(tab.QueryRows)
-	for _, it := range gr62qParts(tab.URL).Items {
-		if it.Raw != "" {
-			n++
-		}
-	}
-	return n
+	return kvCount(tab.QueryRows) + len(gr62qProjectionFor(tab).rows)
 }
 
 // gr62qRow is one editable projection of an inline URL parameter. ID is the
@@ -213,43 +208,57 @@ func gr62qProjectionFor(tab *Tab) *gr62qProjection {
 	return gr62qRebuildProjection(tab)
 }
 
-// gr62qRebuildProjection reparses tab.URL. Row IDs are carried over from the
-// previous projection for every item that kept the same raw bytes (at the
-// same index first, then anywhere), so adding, editing or deleting one item
-// does not disturb the identity of the others.
+// gr62qRebuildProjection reparses tab.URL and carries row IDs over in linear
+// time. First a row whose position and bytes are unchanged keeps its ID when
+// its old row is the earliest unused row with those bytes; then each remaining
+// row takes the earliest unused old row with the same bytes, or a fresh ID.
+// The head check matters for duplicates: after a new first row is inserted,
+// the shifted duplicate must not steal the ID of the old row that still sits
+// at the same position. Per-raw queues keep the whole pass O(rows) instead of
+// scanning all old rows for every new row.
 func gr62qRebuildProjection(tab *Tab) *gr62qProjection {
 	old := tab.gr62qInline
 	p := &gr62qProjection{url: tab.URL, parts: gr62qParts(tab.URL)}
 	var oldRows []*gr62qRow
+	queues := make(map[string][]*gr62qRow)
 	if old != nil {
 		oldRows = old.rows
+		for _, r := range oldRows {
+			queues[r.Raw] = append(queues[r.Raw], r)
+		}
 	}
-	used := make([]bool, len(oldRows))
+	heads := make(map[string]int, len(queues))
+	takeHead := func(raw string) *gr62qRow {
+		q, h := queues[raw], heads[raw]
+		if h >= len(q) {
+			return nil
+		}
+		heads[raw] = h + 1
+		return q[h]
+	}
+	p.rows = make([]*gr62qRow, 0, len(p.parts.Items))
 	for i, it := range p.parts.Items {
 		if it.Raw == "" {
 			continue
 		}
 		row := &gr62qRow{Index: i, Raw: it.Raw, Name: it.Key, Value: it.Value}
-		for j, prev := range oldRows {
-			if !used[j] && prev.Index == i && prev.Raw == it.Raw {
-				used[j] = true
-				row.ID = prev.ID
-				break
+		if i < len(oldRows) && oldRows[i].Raw == it.Raw {
+			if q, h := queues[it.Raw], heads[it.Raw]; h < len(q) && q[h] == oldRows[i] {
+				row.ID = oldRows[i].ID
+				heads[it.Raw] = h + 1
 			}
-		}
-		if row.ID == "" {
-			for j, prev := range oldRows {
-				if !used[j] && prev.Raw == it.Raw {
-					used[j] = true
-					row.ID = prev.ID
-					break
-				}
-			}
-		}
-		if row.ID == "" {
-			row.ID = gr62qNextID()
 		}
 		p.rows = append(p.rows, row)
+	}
+	for _, row := range p.rows {
+		if row.ID != "" {
+			continue
+		}
+		if prev := takeHead(row.Raw); prev != nil {
+			row.ID = prev.ID
+			continue
+		}
+		row.ID = gr62qNextID()
 	}
 	tab.gr62qInline = p
 	return p
@@ -284,8 +293,10 @@ func gr62qApplyInlineEdit(tab *Tab, p *gr62qProjection, row *gr62qRow) {
 	}
 }
 
-// gr62qDeleteInlineRow removes one URL-inline parameter from tab.URL and
-// rebuilds the projection so the remaining rows keep their IDs.
+// gr62qDeleteInlineRow removes one URL-inline parameter from tab.URL. The
+// surviving rows keep their IDs by shifting in place in URL order; a generic
+// content re-match would let the deleted row's ID be handed to a duplicate
+// survivor.
 func gr62qDeleteInlineRow(tab *Tab, p *gr62qProjection, row *gr62qRow) {
 	if tab == nil || p == nil || row == nil {
 		return
@@ -296,5 +307,36 @@ func gr62qDeleteInlineRow(tab *Tab, p *gr62qProjection, row *gr62qRow) {
 	}
 	tab.URL = next
 	tab.Dirty = true
-	gr62qRebuildProjection(tab)
+	parts := gr62qParts(next)
+	kept := make([]*gr62qRow, 0, len(p.rows))
+	for _, r := range p.rows {
+		if r != row {
+			kept = append(kept, r)
+		}
+	}
+	ri := 0
+	aligned := true
+	for i, it := range parts.Items {
+		if it.Raw == "" {
+			continue
+		}
+		if ri >= len(kept) || kept[ri].Raw != it.Raw {
+			aligned = false
+			break
+		}
+		kept[ri].Index = i
+		ri++
+	}
+	if !aligned || ri != len(kept) {
+		// Defensive: rebuild from the new URL with the deleted row already
+		// absent, so its ID cannot be handed to a survivor.
+		p.rows = kept
+		p.parts = parts
+		p.url = next
+		gr62qRebuildProjection(tab)
+		return
+	}
+	p.url = next
+	p.parts = parts
+	p.rows = kept
 }
