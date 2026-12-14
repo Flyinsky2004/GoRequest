@@ -38,6 +38,8 @@
 
 ## 3. Worktree 分组与完成清单
 
+- [ ] **GR62 桌面端易用性。** [16 项实机走查](design/desktop-ux-review-2026-12-15.md) 分六路实施，构建级通过，待集成和实机复测，见 §62。
+
 - [ ] **GR61 网卡被动抓包与详情交互。** 已合入 main，macOS BPF 空列表已修复，部分自动化通过，实机待验。见 §61。
 - [ ] **GR60 Windows 导入、TUN 与抓包体验。** 已合入 main，构建级通过，测试及实机待验。见 §60。
 - [ ] **GR55 主界面与 Helper。** 请求和抓包切换、安装与授权状态、受信服务与发行包，见 §55。
@@ -135,6 +137,12 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
+| GR62-Q | Claude Code | `../.worktrees/gr62-q` / `claude/gr62-q` | 待集成 | `cf66910`、`9435093`、`b68fa5f` | Herdr `t1pn`，UX01，见 §62 |
+| GR62-R | Claude Code | `../.worktrees/gr62-r` / `claude/gr62-r` | 待集成 | `e1ed08a`、`7ee52fa`、`94a398b` | Herdr `t1pp`，UX02、03、09、16，见 §62 |
+| GR62-H | Claude Code | `../.worktrees/gr62-h` / `claude/gr62-h` | 待集成 | `fe62e3b`、`2e708d3`、`9cded0e` | Herdr `t1pq`，UX04、07、08，见 §62 |
+| GR62-N | Claude Code | `../.worktrees/gr62-n` / `claude/gr62-n` | 待集成 | `d557a1a`、`48d9c2c`、`93568ac` | Herdr `t1pr`，UX05、06、13，见 §62 |
+| GR62-C | Claude Code | `../.worktrees/gr62-c` / `claude/gr62-c` | 待集成 | `b6da98b` | Herdr `t1ps`，UX10、11、12，见 §62 |
+| GR62-I | Claude Code | `../.worktrees/gr62-i` / `claude/gr62-i` | 待集成 | `b5598d6`、`c341366` | Herdr `t1pt`，UX14、15，见 §62 |
 | GR61-M | Claude Code | `../.worktrees/gr61-m` / `claude/gr61-m`（已清理） | 待验收（已合入，构建级通过） | `59aa1d3`、`288bd81` | Herdr `t1p5`，macOS BPF 与授权，见 §61 |
 | GR61-W | Claude Code | `../.worktrees/gr61-w` / `claude/gr61-w`（已清理） | 待验收（已合入，构建级通过） | `383254f`、`077c4a2` | Herdr `t1p7`，Windows Npcap，见 §61 |
 | GR61-K | Claude Code | `../.worktrees/gr61-k` / `claude/gr61-k`（已清理） | 待验收（已合入，构建级通过） | `3bc2bfa`、`c5629b4`、`c257b96` | Herdr `t1p6`，共享会话及设置，组合依赖 M/W，见 §61 |
@@ -1853,3 +1861,38 @@ Herdr 专用空间已关闭，§6 的四个任务终端及协调终端均已退�
 `69e24f5` 修复 GR61-M 对 18 字节 BPF 头的误拒绝。依据 [XNU 头定义](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/net/bpf.h) 和 [链路层对齐计算](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/net/bpf.c)，以太网的 14 字节头加上 18 字节字段后已经对齐。本机 SDK 确认结构体大小为 20，字段结束偏移为 18。新增 TestMacBPFEthernetBatchReachesSession 在旧实现交付零帧，修复后两帧进入同一双向 UDP 流。首次执行 TestBPFInterfacePolicy 也发现索引零会查询所有接口，已在 Helper 查地址前拒绝。
 
 macOS arm64 执行 capture 和 gorequest-tun-mac 全包测试及 vet 通过。两个包和 desktop 的 `-race -run 'BPF|Passive'` 通过。全仓构建、darwin/amd64 桌面和 Helper 交叉构建、arm64 本地 DMG 签名及镜像校验通过。未替换已安装应用或系统服务，新版经安装器授权后的真实网卡收发待验。Windows 和详情交互验收状态不变。
+
+## 62. GR62 桌面端易用性（2026-12-15）
+
+共同基线 `b663812`，开工时 main 干净。本轮 Herdr 空间 `GoRequest · UX`（`spff0fbb696fd764ea1e193eb2cd4577ff`），协调终端 `t1pm`。§6 列出每个独立标签、工作树和分支，任务书和交付记录分别为工作树根目录的 SPEC.md 和 result.txt。全部使用 Claude Code 2.1.346，沿用 §53 同版本写入校准，本轮 YOLO 为默认模型、会话级跳过权限、构建级验收，测试未跑。未显式配置 Bash 沙箱和 autoAllowBashIfSandboxed。原生落点在仓库内，改用 git worktree add。六路注册与 HEAD 一致，Herdr 登录环境确认 Git、Go 1.27.4、gofmt、Node、npm、Python 和 Claude，go build -p 2 ./... 及用 true 替代执行的测试包编译通过。
+
+Q 负责参数编辑，R 负责响应状态、阅读空间和耗时文案，H 负责失败计时及历史，N 负责草稿、快捷键和菜单，C 负责抓包工作区，I 负责导入预览与标签。六路独立以基线构建。Q、R、H、N 在独立 overlay 中拟定各自公共入口的最小补丁，由主会话统一审核接线。各卡新增文件独立命名，分别维护本卡 LESSONS.md。未验收、未合入的条目不勾选。
+
+### 62.1 分支验收与组合构建
+
+主会话在 §6 各任务分支的最终代码上独立执行以下检查。公共文件补丁已在各自分支落地并提交，分支可独立构建。result.txt 和 integration.patch 保留派工时的交付记录，接线后的最终状态以 §6、§62 和 Git 提交为准，不要重复应用补丁。
+
+```sh
+git diff --check b663812
+git diff --name-only b663812 -- '*.go' | xargs gofmt -l
+go build -p 2 ./...
+go vet -p 2 ./...
+go test -p 2 -exec=/usr/bin/true -run '^$' ./...
+```
+
+| 分支末次提交 | 差异与格式 | build | vet | 测试包仅编译 | 复核结果 |
+| --- | --- | --- | --- | --- | --- |
+| Q `b68fa5f` | 0，无输出 | 0 | 0 | 0 | URL 内联行与附加行分开保存。返修后复用行标识的算法为线性，删除重复项保留其余行身份。 |
+| R `94a398b` | 0，无输出 | 0 | 0 | 0 | 首轮等待 30 分钟超时，已有提交与报告，按失败退回一次。返修限制错误详情、端口文本并共享单帧摘要。接线时补充 IPv6 和含标点凭据的脱敏边界。 |
+| H `9cded0e` | 0，无输出 | 0 | 0 | 0 | 历史按项目和记录 ID 识别。状态栏与历史共用耗时，流式取消以终止阶段为准，覆盖执行错误竞态并移除临时跳过。 |
+| N `93568ac` | 0，无输出 | 0 | 0 | 0 | 放弃时不触发命名。允许新增 internal/core/gr62n_draft.go 与对应测试，首次保存用一次 SaveChecked 创建完整请求。接线后快捷键断言区分 HTTP 与 GraphQL、WebSocket，移除临时跳过。 |
+| C `b6da98b` | 0，无输出 | 0 | 0 | 0 | 运行地址取自代理快照。筛选仅读记录摘要，详情入口只创建草稿。 |
+| I `c341366` | 0，无输出 | 0 | 0 | 0 | 自动名称结合导入 ID 与标题判断。单条 cURL 默认收起文件和 ID 明细，遮蔽未知请求头值，开始新导入后清除旧跳转。 |
+
+逐路从共同基线核对改动范围、依赖和调用方，未发现超出授权范围的文件、硬编码密钥、测试后门或新增依赖。六路共有 55 个不同的 Go 文件。主会话用 Go overlay 指向各自分支文件，把 app.go、workspace.go、tab.go 的非重叠改动按基线位置叠加到临时文件。上述三条 Go 命令在子命令后加 `-overlay=<临时映射>` 再执行一次，输出 BUILD_OK、VET_OK、TEST_COMPILE_ONLY_OK，均退出 0。主线源码未变更。
+
+**构建级通过，测试未跑。** true 替代测试二进制执行，未运行 doccheck 或 UI 用例。实机待复核首次进入和保存、输入法候选与快捷键、历史焦点和取消耗时、抓包默认五行、响应展开二十行及滚动保持。混合附加参数仍沿用原发送端排序和重编码规则，鉴权注入项不在编辑预览内。响应归属按环境 ID 区分，同一环境内仅变量值变化可能无法识别。
+
+### 62.2 待确认操作
+
+六分支均保留，尚未合入 main。等待用户分别确认逐个合入和合入后的清理。合入时核对 R 与 H 的发送失败分支、Q 与 R 与 N 的工作区入口，保留并去重各分支 LESSONS.md 改动。每次合入及最终主线都要复核构建。清理范围仅限 §6 中六个已合入分支及其工作树、相应任务文件、六个 Herdr 任务终端及协调终端和本轮专用空间。未推送、未打包、未替换已安装应用。
