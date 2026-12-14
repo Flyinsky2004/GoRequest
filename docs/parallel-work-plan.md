@@ -38,7 +38,7 @@
 
 ## 3. Worktree 分组与完成清单
 
-- [ ] **GR61 网卡被动抓包与详情交互。** 已合入 main，构建级通过，测试及实机待验。见 §61。
+- [ ] **GR61 网卡被动抓包与详情交互。** 已合入 main，macOS BPF 空列表已修复，部分自动化通过，实机待验。见 §61。
 - [ ] **GR60 Windows 导入、TUN 与抓包体验。** 已合入 main，构建级通过，测试及实机待验。见 §60。
 - [ ] **GR55 主界面与 Helper。** 请求和抓包切换、安装与授权状态、受信服务与发行包，见 §55。
 - [ ] **GR53 抓包与出口。** 本地代理与 TUN，直连或指定上游；实际平台验证分开记录。macOS 部分结果见 [GR54](task-results/gr54/README.md)。
@@ -1847,3 +1847,9 @@ C 独占 core 的 cURL 词法，W 负责 Windows 后端、授权与说明，G �
 每路变基均按路径、文件模式和对象 ID 对照原分支差异。LESSONS.md 保留主线和各路修订，按提交核对新增内容。其余文件逐项一致。每次合入后及最终主线均按 §61.1 复核，直接编译真实平台实现，未使用 overlay。四个目标构建、静态检查、测试包编译通过，测试未跑。实机项目仍待验收。
 
 Herdr 专用空间已关闭，§6 的四个任务终端及协调终端均已退出并移除。四个工作树已注销，四个已合入分支已用 git branch -d 删除。核实只剩主工作树和 main。未推送或安装。
+
+### 61.3 macOS 被动抓包空列表（2026-12-15）
+
+`69e24f5` 修复 GR61-M 对 18 字节 BPF 头的误拒绝。依据 [XNU 头定义](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/net/bpf.h) 和 [链路层对齐计算](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/net/bpf.c)，以太网的 14 字节头加上 18 字节字段后已经对齐。本机 SDK 确认结构体大小为 20，字段结束偏移为 18。新增 TestMacBPFEthernetBatchReachesSession 在旧实现交付零帧，修复后两帧进入同一双向 UDP 流。首次执行 TestBPFInterfacePolicy 也发现索引零会查询所有接口，已在 Helper 查地址前拒绝。
+
+macOS arm64 执行 capture 和 gorequest-tun-mac 全包测试及 vet 通过。两个包和 desktop 的 `-race -run 'BPF|Passive'` 通过。全仓构建、darwin/amd64 桌面和 Helper 交叉构建、arm64 本地 DMG 签名及镜像校验通过。未替换已安装应用或系统服务，新版经安装器授权后的真实网卡收发待验。Windows 和详情交互验收状态不变。

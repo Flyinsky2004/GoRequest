@@ -705,3 +705,15 @@
 - 修复 commit：本轮 GR61-U 返修提交（哈希见 result.txt）。
 - Done right: 接入共享组件后逐处搜索调用确认（`gr59RenderPacketHex` 内也包 TabContent），复制图标所在行的文字去掉 Grow 并以 4–8 DIP 间距回归断言（目标行、请求/响应标题），Draw 内按 content box（padding/border）计算胶囊与分隔线，并用 `tt.Find` 返回的父元素矩形（commit 先父后子）验证胶囊与标签 cell 对齐。
 - Seen 1× (2026-12-14).
+
+**macOS BPF 记录头的最小长度要按字段末尾计算，帧起点要读 bh_hdrlen。**
+- 用户反馈 macOS 网卡被动抓包列表为空。`59aa1d3` 把含尾部填充的 sizeof(struct bpf_hdr) 20 字节当作最小长度，读到以太网上的 18 字节头便中止整批。原测试只构造 20 字节头，遗漏了这个布局。
+- 修复 commit：`69e24f5`。
+- Done right: 对照 XNU 的 SIZEOF_BPF_HDR 和 bif_hdrlen 对齐公式，用 SDK 核对 bh_hdrlen 偏移 16、宽度 2。TestMacBPFEthernetBatchReachesSession 用独立的 18 字节夹具覆盖批内填充和末帧无填充，检查双向流计数及原始 IP 字节。旧实现返回 frames=0 skipped=1，修复后两帧均入同一会话。
+- Seen 1× (2026-12-14).
+
+**在 Darwin 上调用 Interface.Addrs 前先验证网卡索引为正。**
+- `59aa1d3` 的 bpfEligibleInterface 对索引为零的模拟网卡查询地址。Go 的 net/interface_bsd.go 在此情况下返回所有接口的地址，有 IPv4 的主机上 TestBPFInterfacePolicy 误判模拟网卡可用。生产请求入口已有索引校验，未发现该问题导致用户漏抓。
+- 修复 commit：`69e24f5`。
+- Done right: 在读取地址的函数内也拒绝非正索引。用 TestBPFInterfacePolicy 独立验证链路属性、零索引拒绝和 IPv4 地址筛选，并在有 IPv4 的 macOS 主机执行。
+- Seen 1× (2026-12-14).
