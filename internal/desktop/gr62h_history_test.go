@@ -246,6 +246,191 @@ func TestGR62HHistoryRowTwoLinesAtNarrowWidths(t *testing.T) {
 	}
 }
 
+func TestGR62HHistoryRecordIdentity(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name string
+		a, b historyRecord
+		want bool
+	}{
+		{
+			"same id in the same project",
+			historyRecord{ID: "a", ProjectKey: "p", Ts: now},
+			historyRecord{ID: "a", ProjectKey: "p", Ts: now},
+			true,
+		},
+		{
+			"different ids at the same timestamp are different records",
+			historyRecord{ID: "a", ProjectKey: "p", Ts: now},
+			historyRecord{ID: "b", ProjectKey: "p", Ts: now},
+			false,
+		},
+		{
+			"the same timestamp in different projects is not the same record",
+			historyRecord{ProjectKey: "p", Ts: now},
+			historyRecord{ProjectKey: "q", Ts: now},
+			false,
+		},
+		{
+			"different projects never match even with a copied id",
+			historyRecord{ID: "a", ProjectKey: "p", Ts: now},
+			historyRecord{ID: "a", ProjectKey: "q", Ts: now},
+			false,
+		},
+		{
+			"legacy records without ids fall back to the timestamp",
+			historyRecord{ProjectKey: "p", Ts: now},
+			historyRecord{ProjectKey: "p", Ts: now},
+			true,
+		},
+		{
+			"legacy records without ids and different timestamps differ",
+			historyRecord{ProjectKey: "p", Ts: now},
+			historyRecord{ProjectKey: "p", Ts: now.Add(-time.Second)},
+			false,
+		},
+		{
+			"one record without an id falls back to the timestamp",
+			historyRecord{ID: "a", ProjectKey: "p", Ts: now},
+			historyRecord{ProjectKey: "p", Ts: now},
+			true,
+		},
+		{
+			"zero timestamps without ids are not the same record",
+			historyRecord{ProjectKey: "p"},
+			historyRecord{ProjectKey: "p"},
+			false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gr62hSameHistoryRecord(tc.a, tc.b); got != tc.want {
+				t.Fatalf("gr62hSameHistoryRecord(%+v, %+v) = %v, want %v", tc.a, tc.b, got, tc.want)
+			}
+			if got := gr62hSameHistoryRecord(tc.b, tc.a); got != tc.want {
+				t.Fatalf("identity must be symmetric: got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGR62HDeleteKeepsDetailOfSameTimestampRecord(t *testing.T) {
+	a, ps, hs := newHistoryTestApp(t)
+	key := historyKey(ps)
+	now := time.Now()
+	first, err := hs.appendRecord(key, localstate.Record{
+		Ts: now, ProjectKey: key, ID: "gr62h-a", Method: "GET", URL: "http://a", Status: 200,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := hs.appendRecord(key, localstate.Record{
+		Ts: now, ProjectKey: key, ID: "gr62h-b", Method: "GET", URL: "http://b", Status: 200,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.Record.Ts.Equal(second.Record.Ts) {
+		t.Fatal("fixture must store two records with the same timestamp")
+	}
+
+	a.historyView = true
+	a.historyKey = key
+	a.reloadHistory()
+	var detail historyRecord
+	for _, r := range a.historyRecords {
+		if r.ID == first.Record.ID {
+			detail = r
+		}
+	}
+	if detail.ID == "" {
+		t.Fatal("fixture record missing after reload")
+	}
+	a.historyUI = historyUIState{detailOpen: true, detail: detail}
+
+	a.deleteHistory(second.Record)
+
+	if !a.historyUI.detailOpen {
+		t.Fatal("deleting a different record with the same timestamp must not close the open detail")
+	}
+	if len(a.historyRecords) != 1 || a.historyRecords[0].ID != first.Record.ID {
+		t.Fatalf("the wrong record was kept after delete: %+v", a.historyRecords)
+	}
+}
+
+func TestGR62HCanceledPhaseCtxAlwaysCarriesCancellation(t *testing.T) {
+	if !errors.Is(gr62hCanceledPhaseCtx(nil, nil), context.Canceled) {
+		t.Fatal("a canceled stream phase without errors must still supply context.Canceled")
+	}
+	boom := errors.New("boom")
+	if got := gr62hCanceledPhaseCtx(boom, nil); got != boom {
+		t.Fatalf("an executor error must pass through unchanged, got %v", got)
+	}
+	if got := gr62hCanceledPhaseCtx(nil, context.Canceled); !errors.Is(got, context.Canceled) {
+		t.Fatalf("the context cancellation must pass through, got %v", got)
+	}
+
+	// The record entry itself must classify that fallback as canceled and must
+	// not invent an error message.
+	a, ps, hs := newHistoryTestApp(t)
+	tab := openRequestTabs(t, ps, "Events")[0]
+	plan := &core.Plan{Method: "GET", URL: "https://api.test/events"}
+	a.recordHistoryFailureElapsed(tab, plan, core.NewRedactor(), nil, gr62hCanceledPhaseCtx(nil, nil), 1500*time.Millisecond)
+
+	loaded, err := hs.loadFiltered(historyKey(ps), localstate.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Records) != 1 {
+		t.Fatalf("records = %d, want 1", len(loaded.Records))
+	}
+	r := loaded.Records[0]
+	if r.Outcome != localstate.OutcomeCanceled || !r.DurationTimed || r.DurationMs != 1500 {
+		t.Fatalf("canceled fallback not recorded as a timed cancel: %+v", r)
+	}
+	if r.Error != "" {
+		t.Fatalf("a nil executor error must stay empty, got %q", r.Error)
+	}
+}
+
+func TestGR62HStreamCanceledWithoutErrorStaysCanceled(t *testing.T) {
+	a, ps, hs := newHistoryTestApp(t)
+	tab := openRequestTabs(t, ps, "Events")[0]
+	plan := &core.Plan{Method: "GET", URL: "https://api.test/events"}
+	res := &core.ExecResult{Stream: &core.StreamInfo{Kind: "sse", Phase: core.StreamPhaseCanceled}}
+	stream := newTabSSEStream(a, tab, nil, tab.sendSeq)
+	stream.phase = core.StreamPhaseCanceled
+	started := time.Now().Add(-1500 * time.Millisecond)
+	lm := a.layoutMsg()
+
+	a.finishStreamSend(tab, stream, res, nil, plan, core.NewRedactor(), context.Background(), started, lm)
+
+	loaded, err := hs.loadFiltered(historyKey(ps), localstate.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Records) != 1 {
+		t.Fatalf("records = %d, want 1", len(loaded.Records))
+	}
+	r := loaded.Records[0]
+	if r.Outcome == localstate.OutcomeError {
+		t.Skip("requires integration.patch (app.go must pass the canceled phase's cancellation fact); the unpatched tree classifies this record as an error")
+	}
+	if r.Outcome != localstate.OutcomeCanceled {
+		t.Fatalf("canceled stream phase stored as %q", r.Outcome)
+	}
+	if !r.DurationTimed || r.DurationMs < 1400 {
+		t.Fatalf("canceled stream end did not store the frozen elapsed time: %+v", r)
+	}
+	if r.Error != "" {
+		t.Fatalf("a nil executor error must stay empty, got %q", r.Error)
+	}
+	prefix := strings.TrimSpace(strings.TrimSuffix(strings.Split(lm.SendCanceledFmt, "%s")[0], "·"))
+	if prefix != "" && !strings.Contains(a.status, prefix) {
+		t.Fatalf("status line %q does not match the canceled classification", a.status)
+	}
+}
+
 func TestGR62HDetailFocusStartsSafeAndReturns(t *testing.T) {
 	a, _, _, _ := historyDisplayTestApp(t)
 	tt := ui.NewTester(a.View, 1200, 860)

@@ -1,6 +1,9 @@
 package desktop
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // GR62H keeps the history timing model and its display in one place: a failed
 // send records the same frozen elapsed time the status bar shows, and both the
@@ -35,13 +38,32 @@ func gr62hActionOpacity(visible bool) float32 {
 	return 0
 }
 
-// gr62hSameHistoryRecord reports whether two rows identify the same stored
-// record: the id when both have one, otherwise the timestamp.
-func gr62hSameHistoryRecord(a, b historyRecord) bool {
-	if a.ID != "" && a.ID == b.ID {
-		return true
+// gr62hCanceledPhaseCtx returns the cancellation fact for a stream that ended
+// in its canceled phase. The phase itself proves the send was canceled, so
+// when the executor returned no error and the context reports no cancellation
+// either, context.Canceled keeps the stored outcome aligned with the status
+// line instead of recording a plain error. Otherwise ctxErr passes through
+// unchanged.
+func gr62hCanceledPhaseCtx(err, ctxErr error) error {
+	if err == nil && ctxErr == nil {
+		return context.Canceled
 	}
-	return a.Ts.Equal(b.Ts)
+	return ctxErr
+}
+
+// gr62hSameHistoryRecord reports whether two rows identify the same stored
+// record. Records from different projects are never the same row. When both
+// rows carry an id, the id alone decides: two different ids are two different
+// sends even when they ended in the same millisecond. Only legacy records
+// written before ids were stored fall back to the (nonzero) timestamp.
+func gr62hSameHistoryRecord(a, b historyRecord) bool {
+	if a.ProjectKey != "" && b.ProjectKey != "" && a.ProjectKey != b.ProjectKey {
+		return false
+	}
+	if a.ID != "" && b.ID != "" {
+		return a.ID == b.ID
+	}
+	return !a.Ts.IsZero() && a.Ts.Equal(b.Ts)
 }
 
 // gr62hPruneHistoryDetail closes an open detail whose record left the current
