@@ -77,6 +77,10 @@ type macAuthSpec struct {
 	target          [4]byte
 	upstream        [4]byte
 	bypassSystemDNS bool
+	// Passive requests the read-only BPF tap for the given interface index.
+	// It is only served by the launchd daemon, never the sudo entry point.
+	passive      bool
+	passiveIndex uint32
 }
 
 const macFlagBypassDNS byte = 1 << 0
@@ -129,6 +133,12 @@ func macAuthorizeSpec(ctx context.Context, spec macAuthSpec, sink *diagSink) (in
 			return -1, macExit{}, ctx.Err()
 		}
 		return fd, route, err
+	}
+	// Passive taps require the authorized launchd daemon. The one-shot sudo
+	// helper has no BPF branch and must not be used as a fallback.
+	if spec.passive {
+		sink.recordOpenDetail("mac_passive_no_daemon")
+		return -1, macExit{}, ErrPermission
 	}
 	// Only a missing endpoint permits the pre-provisioned sudo path.
 	if socket == maclocal.Socket {

@@ -237,7 +237,7 @@ func macAuthorizeDaemonSpec(ctx context.Context, spec macAuthSpec, endpoint *uni
 		sink.recordOpenDetail("mac_daemon_req_write")
 		return -1, macExit{}, ErrDeviceUnavailable
 	}
-	var reply [8]byte // one byte beyond the largest valid reply, require EOF
+	var reply [10]byte // one byte beyond the largest valid reply (BPF, 9), require EOF
 	n, right, err = macReadFrame(raw, reply[:])
 	if err != nil {
 		if err == ErrHelperTimeout {
@@ -247,7 +247,13 @@ func macAuthorizeDaemonSpec(ctx context.Context, spec macAuthSpec, endpoint *uni
 		}
 		return -1, macExit{}, err
 	}
-	fd, exitInfo, err := macDecodeReply(reply[:n], right)
+	var fd int
+	var exitInfo macExit
+	if spec.passive {
+		fd, err = macDecodeBPFReply(reply[:n], right, int(spec.passiveIndex))
+	} else {
+		fd, exitInfo, err = macDecodeReply(reply[:n], right)
+	}
 	if err != nil {
 		if right < 0 && n == 1 && reply[0] >= 70 && reply[0] <= 73 {
 			sink.recordOpenDetail(macHelperExitDetail("mac_daemon_reply", int(reply[0])))
@@ -282,6 +288,10 @@ func macSudoRequest(spec macAuthSpec) []byte {
 }
 
 func macDaemonRequestFrame(spec macAuthSpec, nonce [16]byte) []byte {
+	if spec.passive {
+		frame := macBPFRequest(spec.passiveIndex, nonce)
+		return frame[:]
+	}
 	if !spec.allPublic {
 		frame := macDaemonRequest(spec.target, nonce)
 		return frame[:]

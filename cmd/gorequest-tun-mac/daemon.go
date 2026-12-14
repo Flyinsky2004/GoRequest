@@ -218,6 +218,9 @@ func daemonRequest(ctx context.Context, fd int) int {
 	if !live() || !caller.signed(ctx) || !live() {
 		return denied
 	}
+	if treq.passive {
+		return transferBPFReq(fd, treq.ifindex, live)
+	}
 	return transferTunnelReq(fd, treq, live)
 }
 
@@ -237,6 +240,15 @@ func daemonTunnelRequest(frame []byte, nonce [16]byte) (tunnelReq, int) {
 	case 24:
 		var req [24]byte
 		copy(req[:], frame)
+		// GRB1 is a separate passive-tap request. It is never interpreted
+		// as GRM1, and old helpers reject it as incompatible.
+		if string(req[:4]) == "GRB1" {
+			index, code := daemonBPFRequest(req, nonce)
+			if code != 0 {
+				return tunnelReq{}, code
+			}
+			return tunnelReq{passive: true, ifindex: index}, 0
+		}
 		target, code := daemonTarget(req, nonce)
 		if code != 0 {
 			return tunnelReq{}, code

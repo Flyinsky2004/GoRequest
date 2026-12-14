@@ -84,6 +84,10 @@ type tunnelReq struct {
 	target          [4]byte
 	upstream        [4]byte
 	bypassSystemDNS bool
+	// Passive selects the read-only BPF tap instead of a tunnel. It is only
+	// reachable through the launchd daemon, never the one-shot sudo entry.
+	passive bool
+	ifindex uint32
 }
 
 const flagBypassSystemDNS byte = 1 << 0
