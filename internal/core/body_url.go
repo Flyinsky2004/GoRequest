@@ -129,17 +129,8 @@ func PreviewRequestURL(rawURL string, query []KV, vars map[string]string, secret
 		Variables: PreviewTemplateVars(vars, secrets, inputs...),
 	}
 
-	masked := maskingSecretProvider{inner: secrets}
 	safeResolve := func(s string) string {
-		return templatePattern.ReplaceAllStringFunc(s, func(m string) string {
-			name := strings.TrimSpace(templatePattern.FindStringSubmatch(m)[1])
-			r := NewResolver(vars, masked)
-			val, err := r.Resolve("{{" + name + "}}")
-			if err != nil {
-				return m
-			}
-			return val
-		})
+		return gr62qSafeResolve(s, vars, secrets)
 	}
 
 	for _, v := range preview.Variables {

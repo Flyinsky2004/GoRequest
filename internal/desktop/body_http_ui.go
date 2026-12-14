@@ -182,9 +182,13 @@ func (a *App) b03URLPreview(c *ui.Context, t *ui.Theme, tab *Tab) {
 
 // renderQueryURLPreview shows the full context-encoded & secret-masked URL at
 // the bottom of the Params (Query) editor, but only when the Params query
-// changes the final URL relative to the URL-only preview above. With no
-// Params (or only disabled/blank rows) it renders nothing, so the same URL is
-// never printed twice.
+// changes the final URL relative to the URL-only preview above. GR62-Q: the
+// line mirrors the URL the sender will actually target — with explicit rows it
+// goes through the same url.Values merge/Encode step Execute uses, so the
+// preview and the wire agree even when the URL already carries inline
+// parameters (which that step re-encodes and sorts). With no Params (or only
+// disabled/blank rows) it renders nothing, so the same URL is never printed
+// twice.
 func (a *App) renderQueryURLPreview(c *ui.Context, t *ui.Theme, tab *Tab) {
 	if tab == nil {
 		return
@@ -195,19 +199,20 @@ func (a *App) renderQueryURLPreview(c *ui.Context, t *ui.Theme, tab *Tab) {
 	}
 	vars := a.resolveTabVars(tab)
 	secrets := a.mgrSecrets()
-	full := core.PreviewRequestURL(tab.URL, query, vars, secrets)
-	if full.ResolvedURL == "" {
+	wire := core.GR62QWireURLPreview(tab.URL, query, vars, secrets)
+	if wire == "" {
 		return
 	}
 	base := core.PreviewRequestURL(tab.URL, nil, vars, secrets)
-	if full.ResolvedURL == base.ResolvedURL {
+	if wire == base.ResolvedURL {
 		return
 	}
 	p := uikit.PaletteFor(t)
 	bm := a.bodyMsg()
+	tip := a.gr62qMsg().WirePreviewTip
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(2, 8).FillWidth().Children(func() {
 		ui.Text(c, bm.ResolvedURLWithParamsLabel+":").FontSize(11).FontWeight(600).TextColor(p.Muted)
-		ui.Text(c, full.ResolvedURL).Font("monospace").FontSize(11).TextColor(p.Muted).SingleLine().Grow(1)
+		ui.Text(c, wire).Font("monospace").FontSize(11).TextColor(p.Muted).SingleLine().Grow(1).Tooltip(tip)
 	})
 }
 

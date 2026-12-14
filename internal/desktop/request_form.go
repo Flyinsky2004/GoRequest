@@ -482,6 +482,13 @@ func (a *App) kvForm(c *ui.Context, t *ui.Theme, tab *Tab, kind kvKind) {
 	rows := keepSingleTrailingBlank(tab.rows(kind), isBlankKVRow, newBlankRow)
 	*tab.rowsPtr(kind) = rows
 	curMode := tab.kvViewMode(kind)
+	// GR62-Q: the URL's own query parameters are projected from tab.URL on
+	// demand. Building the projection only parses the URL and never marks the
+	// tab dirty, so switching tabs or modes does not dirty the request.
+	var qproj *gr62qProjection
+	if kind == kvQuery {
+		qproj = gr62qProjectionFor(tab)
+	}
 
 	// Keep the view switch separate from the table headings.
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 8).Children(func() {
@@ -538,6 +545,13 @@ func (a *App) kvForm(c *ui.Context, t *ui.Theme, tab *Tab, kind kvKind) {
 		ui.Box(c).Width(28)
 	})
 
+	// A URL-inline parameter that cannot be percent-decoded stays visible in
+	// the table and is reported here in every view mode; editing the row (or
+	// the URL) repairs it without dropping the item.
+	if kind == kvQuery {
+		a.gr62qIssueHints(c, t, qproj)
+	}
+
 	if kind == kvHeader {
 		for _, h := range autoHeadersFor(tab) {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 8).Height(30).Children(func() {
@@ -552,6 +566,11 @@ func (a *App) kvForm(c *ui.Context, t *ui.Theme, tab *Tab, kind kvKind) {
 
 	curMode = tab.kvViewMode(kind)
 	if curMode != 0 {
+		// Text and Raw Encoded buffers only hold the extra rows; the URL's own
+		// inline parameters are not part of them, so say so before the editor.
+		if kind == kvQuery {
+			a.gr62qScopeHint(c, t, qproj)
+		}
 		ui.Box(c).Grow(1).FillWidth().Radius(10).BorderWidth(1).BorderColor(p.Hairline).Clip().Children(func() {
 			ta := ui.TextArea(c, tab.rawPtr(kind)).Grow(1).FillWidth().Font("monospace")
 			if ta.Changed() {
@@ -585,11 +604,31 @@ func (a *App) kvForm(c *ui.Context, t *ui.Theme, tab *Tab, kind kvKind) {
 	// The table: rounded, hairline-edged, scrolling, hover-washed rows, and a
 	// trailing ghost row to type into. Its height follows the row count (§6)
 	// rather than filling the pane, so no bordered blank is left behind; past
-	// the ceiling the Scroll inside scrolls.
-	ui.Box(c).Height(kvPanelHeight(len(rows))).FillWidth().Radius(10).BorderWidth(1).BorderColor(p.Hairline).Clip().Children(func() {
+	// the ceiling the Scroll inside scrolls. URL-inline parameters are the
+	// first rows, under their own source caption.
+	inlineRows := 0
+	if kind == kvQuery && qproj != nil {
+		inlineRows = len(qproj.rows)
+	}
+	ui.Box(c).Height(gr62qKVPanelHeight(len(rows), inlineRows)).FillWidth().Radius(10).BorderWidth(1).BorderColor(p.Hairline).Clip().Children(func() {
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Children(func() {
+				if kind == kvQuery {
+					firstExtra := ""
+					if len(rows) > 0 {
+						firstExtra = rows[0].ID
+					}
+					a.gr62qInlineSection(c, t, tab, qproj, firstExtra)
+					if inlineRows > 0 {
+						gr62qSectionCaption(c, p, a.gr62qMsg().ExtraSection, false)
+					}
+				}
 				prev := ""
+				if kind == kvQuery && inlineRows > 0 {
+					// Shift+Tab on the first extra Key walks back into the last
+					// inline Value, so the two groups form one focus chain.
+					prev = qproj.rows[inlineRows-1].ID
+				}
 				for i, row := range rows {
 					next := ""
 					if i+1 < len(rows) {
