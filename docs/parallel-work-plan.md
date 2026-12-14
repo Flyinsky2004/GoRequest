@@ -38,6 +38,7 @@
 
 ## 3. Worktree 分组与完成清单
 
+- [ ] **GR61 网卡被动抓包与详情交互。** 见 §61。
 - [ ] **GR60 Windows 导入、TUN 与抓包体验。** 已合入 main，构建级通过，测试及实机待验。见 §60。
 - [ ] **GR55 主界面与 Helper。** 请求和抓包切换、安装与授权状态、受信服务与发行包，见 §55。
 - [ ] **GR53 抓包与出口。** 本地代理与 TUN，直连或指定上游；实际平台验证分开记录。macOS 部分结果见 [GR54](task-results/gr54/README.md)。
@@ -134,6 +135,10 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
+| GR61-M | Claude Code | `../.worktrees/gr61-m` / `claude/gr61-m` | 待集成（构建级通过） | `f04c735`、`61514cc` | Herdr `t1p5`，macOS BPF 与授权，见 §61 |
+| GR61-W | Claude Code | `../.worktrees/gr61-w` / `claude/gr61-w` | 待集成（构建级通过） | `2982929`、`e5a7d4f` | Herdr `t1p7`，Windows Npcap，见 §61 |
+| GR61-K | Claude Code | `../.worktrees/gr61-k` / `claude/gr61-k` | 待集成（构建级通过） | `2e9df9f`、`bb2a67d`、`859efd8` | Herdr `t1p6`，共享会话及设置，组合依赖 M/W，见 §61 |
+| GR61-U | Claude Code | `../.worktrees/gr61-u` / `claude/gr61-u` | 待集成（构建级通过） | `cb31488`、`d808ac6` | Herdr `t1p8`，复制、对比度与共享动画，见 §61 |
 | GR60-C | Claude Code | `../.worktrees/gr60-c` / `claude/gr60-c`（已清理） | 待验收（已合入，构建级通过） | `bb32d38`、`b63251c`、`a57aead` | Chrome CMD cURL，见 §60 |
 | GR60-W | Claude Code | `../.worktrees/gr60-w` / `claude/gr60-w`（已清理） | 待验收（已合入，构建级通过） | `859bf28`、`e55a145` | Windows TUN，见 §60 |
 | GR60-G | Claude Code | `../.worktrees/gr60-g` / `claude/gr60-g`（已清理） | 待验收（已合入，构建级通过） | `51918dd`、`f4e4bf9`、`0208258` | 离线国家库和资源，见 §60 |
@@ -1807,3 +1812,30 @@ C 独占 core 的 cURL 词法，W 负责 Windows 后端、授权与说明，G �
 每次合入和最终主线 `e55a145` 均通过 §60.1 的构建级检查，测试未跑。两个本地 DB-IP 文件 SHA-256 与发布版本一致。未做 Windows 配对打包、实机 TUN 和桌面交互验证，整卡暂不打勾。
 
 四份交付记录保存在 [docs/task-results/gr60](task-results/gr60/)，已将本机绝对工作目录改为相对路径。关闭本轮 Herdr 专用空间（返回 ok，协调终端 `t1nv` 和四个任务终端均已退出）。四个工作树核实干净后以 `git worktree remove` 注销，已合分支以 `git branch -d` 删除。复核只剩本地主工作树和 main 分支。未推送 main，保留 GitHub 的 `dbip-2026-11` 资源分支供应用下载。
+
+## 61. GR61 网卡被动抓包与详情交互（2026-12-14）
+
+基线 `e5c526d`，主工作区干净。Herdr 专用空间 `sp4585766e1ab9e115ca7b7c24439266c6`，协调终端 `t1p3`，各任务的终端及分支见 §6。四路均用 Claude Code 2.1.346 默认模型、仅本轮跳过权限请求、构建级，测试未跑。沿用 §53 同版本写入校准，未显式配置 Bash 沙箱及 autoAllowBashIfSandboxed。原生 worktree 落点在仓库内，改用 git worktree add，核实注册与基线。各树根目录 SPEC.md、result.txt 分别为任务书与交付记录。
+
+四个 Herdr 登录 shell 均已核实 git、Go 1.27.4、gofmt、Node、npm、Python 和 Claude，构建、测试包仅编译通过。按 §60.1 验收并加 darwin/amd64 交叉构建。M/W 各自提供同签名的 openPassiveSource，K 独占会话、记录和网卡配置，独立编译用树外 Go overlay 提供不可用占位，组合验收须换成真实两端实现。U 独占详情与共享组件，K 另负责记录行反馈及监听地址。主会话维护账本，各路独立记录教训。此轮不改变 TUN 网关保护。
+
+### 61.1 分支验收和组合构建
+
+主会话按 M、W、K、U 分别核对结果文件、基线以来的 Git 差异、未跟踪内容和生产调用。未增加模块依赖，未发现白名单外改动、硬编码凭据或测试后门。各路的 SPEC.md 和 result.txt 留在工作树，未提交。
+
+- M 的 `61514cc` 修正三个 BPF 配置 ioctl 的参数指针和截短帧处理。网卡抓包使用已授权的匹配 launchd Helper，不使用一次性 sudo 分支。
+- W 的 `e5a7d4f` 修正 Npcap 版本函数调用、含 VLAN 帧的长度上限和中文权限错误分类。运行需要单独安装适配架构的官方 Npcap。
+- K 的 `bb2a67d` 修正首次组合构建的 passiveService、passiveOpenError 重名、清空后同一长连接后续帧不可见、网卡下拉选择和实时帧长度校验。主会话在 `859efd8` 补齐网卡模式中英文错误提示，避免把网卡设备问题归为 TUN，监听地址复制按钮保留键盘交互。
+- U 的 `d808ac6` 调整目标和区块标题后复制图标间距、选中底色内边距、Hex 子标签切换。请求树和包列表共用 RowTransition，详情复用 TabContent。
+
+四个分支的最终版本均完成 §60.1 所列构建、vet、仅编译测试及额外 darwin/amd64 构建。K 独立验收使用平台接口占位。组合验收使用 K 实际工作树，通过 Go overlay 加入 M、W、U 的 21 个 Go 文件，未使用占位。主会话复跑结果如下。
+
+| 检查 | 结果 |
+| --- | --- |
+| 分支 gofmt -l、git diff --check | 无输出 |
+| go build -p 2 ./...、go vet -p 2 ./... | macOS arm64 退出 0 |
+| go test -p 2 -exec=/usr/bin/true -run '^$' ./... | 退出 0，仅编译 |
+| CGO_ENABLED=0 go build -p 2 ./... | 指定 darwin/amd64、windows/amd64、windows/arm64 各退出 0 |
+| darwin/amd64 Helper、capture 测试包编译及 windows/amd64、windows/arm64 capture 的 vet、测试包编译 | 各退出 0，仅编译 |
+
+构建级通过，测试未跑。未安装或启动新版本，未实测网关收发、驱动授权、剪贴板、亮暗主题和动画。未合入 main，分支、工作树和 Herdr 会话待确认。

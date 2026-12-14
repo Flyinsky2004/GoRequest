@@ -239,10 +239,10 @@
 - Seen 1× (2026-11-11).
 
 **通过 Herdr 的登录 shell 包裹启动代理后，必须核实初始任务实际送达。**
-- GR52（共同基线 `ffa0437`）以 `/bin/zsh -lc` 包裹 `agy` 和 `claude` 传给 `space.new` / `tab.new`，窗口返回终端 ID，但本轮三个已就绪终端的 `hc get` 显示 `launch_task`、`first_message` 均为空，首屏仍在空提示符，任务尚未启动。 GR60 同一调用形式再次出现空回执，t1nw、t1nx、t1ny、t1nz 的 turn 为 0，首个终端仍显示空提示符。
+- GR52（共同基线 `ffa0437`）以 `/bin/zsh -lc` 包裹 `agy` 和 `claude` 传给 `space.new` / `tab.new`，窗口返回终端 ID，但本轮三个已就绪终端的 `hc get` 显示 `launch_task`、`first_message` 均为空，首屏仍在空提示符，任务尚未启动。 GR60 同一调用形式再次出现空回执，t1nw、t1nx、t1ny、t1nz 的 turn 为 0，首个终端仍显示空提示符。GR61 四个终端也在启动后保持 idle、turn 0 且无首条投递记录，补发后均报告正在读取 SPEC.md。
 - 修复 commit：无产品改动。核对精确终端的状态和首屏后，用 `hc send` 补发一次，并确认进入 working。AGY 遇到已授权的新 worktree 信任提示，先确认路径和提示，再提交确认键。 本轮经 `hc send --if idle --wait` 补发并等待回执。首轮完成后的状态为 done，首次带 --if idle 返修报 status_mismatch 且没有投递，核对完成信号后改用 hc send --wait。
-- Done right: 开 tab 后检查初始消息送达和工作状态；遇到没有投递记录的空提示符，等待终端就绪再发送，保留失败与后续确认记录。直接 argv 与登录 shell 包裹的投递表现都以实际终端证据为准。 用 `--if idle` 避免向已工作终端重复发送。
-- Seen 2× (2026-12-12, 2026-12-14).
+- Done right: 开 tab 后检查初始消息送达和工作状态；遇到没有投递记录的空提示符，等待终端就绪再发送，保留失败与后续确认记录。直接 argv 与登录 shell 包裹的投递表现都以实际终端证据为准。 用 `--if idle` 避免向已工作终端重复发送。GR61 另发现 Herdr 的 zsh -lc 未加载交互式 nvm，npm 不可见；先取本机 nvm 工具目录，在预检与正式启动中使用相同 PATH。
+- Seen 3× (2026-12-12, 2026-12-14, 2026-12-14).
 
 **统计修复候选时，用单行标题明确区分标题匹配和整份提交消息匹配。**
 - GR52（`ffa0437`）在首报将 `git log --grep` 的 107 条整消息匹配描述成标题匹配。固定 HEAD 并只取 `%s` 后，标题匹配为 91 条。两次搜索结果都只能作为候选，无法对应独立缺陷数。
