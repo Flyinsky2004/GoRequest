@@ -101,9 +101,11 @@ func (a *App) importModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 					sourceLabels := []string{im.SourceCURL, im.SourcePostman, im.SourcePortableBundle}
 					if _, changed := uikit.SimpleSegmented(c, p, &st.ImportSourceKind, sourceLabels); changed {
 						st.ConflictPolicyIdx = defaultConflictPolicyIdx(st.ImportSourceKind)
+						st.ImportDetailsOpen = st.ImportSourceKind != ImportSourceCURL
 						st.StagedPlan = nil
 						st.ImportErr = ""
 						st.PreviewStale = false
+						st.LastImportedIDs = nil
 					}
 				})
 				ui.Column(c).Grow(1).Gap(4).Children(func() {

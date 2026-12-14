@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -121,18 +123,21 @@ func TestGR62ICURLSummaryRendersAndConflictStaysVisible(t *testing.T) {
 		}
 	}
 	assertNoText(t, tt, "苹果")
-	if !tt.HasText("待写入文件变更") {
-		t.Fatalf("detailed changes should stay visible by default; texts=%v", tt.Texts())
+	if st.ImportDetailsOpen {
+		t.Fatal("a single cURL preview must default to collapsed file/ID details")
 	}
-	if err := tt.Click("收起文件与 ID 明细"); err != nil {
-		t.Fatalf("collapse details: %v", err)
-	}
-	tt.Frame()
 	if tt.HasText("待写入文件变更") {
-		t.Fatal("collapsed details still render file changes")
+		t.Fatal("collapsed cURL details still render file changes")
 	}
 	if !tt.HasText("（已收起）") {
 		t.Fatalf("collapsed summary line missing; texts=%v", tt.Texts())
+	}
+	if err := tt.Click("展开文件与 ID 明细"); err != nil {
+		t.Fatalf("expand details: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("待写入文件变更") {
+		t.Fatalf("expanded details must show file changes; texts=%v", tt.Texts())
 	}
 
 	if err := tt.Click("确认并应用导入"); err != nil {
@@ -178,6 +183,105 @@ func TestGR62IRollbackClearsViewTarget(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("View request") {
 		t.Fatal("View request must disappear after rollback")
+	}
+}
+
+// GR62-I UX15: only the single cURL preview starts collapsed; collection and
+// bundle imports keep their previous expanded diagnostics.
+func TestGR62IDetailsDefaultCollapsedOnlyForCURL(t *testing.T) {
+	a, _ := openTestProject(t, "GR62I Details Default")
+	a.OpenImportCURLModal()
+	st := a.Interop()
+	if st.ImportDetailsOpen {
+		t.Fatal("cURL modal must start with file/ID details collapsed")
+	}
+	st.CURLInput = `curl 'https://api.example.com/orders?source=ios'`
+	a.StageImportPreview()
+	if st.ImportDetailsOpen {
+		t.Fatal("a staged cURL preview must stay collapsed by default")
+	}
+	tt := ui.NewTester(a.InteropView, 1280, 860)
+	tt.Frame()
+	if !tt.HasText("Import Summary") {
+		t.Fatalf("summary heading missing; texts=%v", tt.Texts())
+	}
+	if tt.HasText("Staged File Changes") {
+		t.Fatal("collapsed cURL preview still renders file changes")
+	}
+	if !tt.HasText("Show file changes & ID mappings") {
+		t.Fatalf("expand entry missing; texts=%v", tt.Texts())
+	}
+
+	tmp := t.TempDir()
+	pmFile := filepath.Join(tmp, "orders.postman_collection.json")
+	pm := `{
+  "info": {"name": "Orders", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+  "item": [{"name": "List Orders", "request": {"method": "GET", "url": "https://api.example.com/orders"}}]
+}`
+	if err := os.WriteFile(pmFile, []byte(pm), 0o644); err != nil {
+		t.Fatalf("write postman file: %v", err)
+	}
+	pmApp, _ := openTestProject(t, "GR62I Postman Details")
+	pmApp.OpenImportFileModal(pmFile)
+	if !pmApp.Interop().ImportDetailsOpen {
+		t.Fatal("collection imports must keep their expanded details")
+	}
+	pmTT := ui.NewTester(pmApp.InteropView, 1280, 860)
+	pmTT.Frame()
+	if !pmTT.HasText("Staged File Changes") {
+		t.Fatalf("collection preview lost its file changes; texts=%v", pmTT.Texts())
+	}
+}
+
+// GR62-I: a new input or a new (even failed) preview invalidates the previous
+// success shortcut, while Undo keeps its own receipt.
+func TestGR62INewAttemptInvalidatesViewTarget(t *testing.T) {
+	a, _ := openTestProject(t, "GR62I Jump Invalidation")
+	a.OpenImportCURLModal()
+	st := a.Interop()
+	st.CURLInput = `curl 'https://api.example.com/orders'`
+	a.StageImportPreview()
+	a.ConfirmAndApplyImport()
+	if st.ImportErr != "" || len(st.LastImportedIDs) == 0 || st.LastReceipt == nil {
+		t.Fatalf("apply: err=%q ids=%v receipt=%v", st.ImportErr, st.LastImportedIDs, st.LastReceipt)
+	}
+
+	// Editing the command invalidates the previous jump target but not Undo.
+	st.CURLInput = `curl 'https://api.example.com/other'`
+	a.gr62iInvalidateStagedPreview()
+	if len(st.LastImportedIDs) != 0 {
+		t.Fatalf("input edit left the old jump target: %v", st.LastImportedIDs)
+	}
+	if st.LastReceipt == nil {
+		t.Fatal("input edit must not remove the undo receipt")
+	}
+	tt := ui.NewTester(a.InteropView, 1280, 860)
+	tt.Frame()
+	if tt.HasText("View request") {
+		t.Fatal("stale View request still rendered after an input edit")
+	}
+	if !tt.HasText("Undo Last Import") {
+		t.Fatalf("Undo Last Import disappeared; texts=%v", tt.Texts())
+	}
+
+	// A new preview that fails also clears the jump target.
+	st.CURLInput = "   "
+	a.StageImportPreview()
+	if st.ImportErr == "" {
+		t.Fatal("expected the empty-input preview error")
+	}
+	if len(st.LastImportedIDs) != 0 {
+		t.Fatalf("failed preview left the old jump target: %v", st.LastImportedIDs)
+	}
+	if st.LastReceipt == nil {
+		t.Fatal("failed preview must not remove the undo receipt")
+	}
+	tt.Frame()
+	if tt.HasText("View request") {
+		t.Fatal("View request rendered after a failed preview")
+	}
+	if !tt.HasText("Undo Last Import") {
+		t.Fatalf("Undo Last Import disappeared after a failed preview; texts=%v", tt.Texts())
 	}
 }
 

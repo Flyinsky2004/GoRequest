@@ -57,9 +57,12 @@ func gr62iTabAutoDisplay(tab *Tab) (label, host string, auto bool) {
 		return "", "", false
 	}
 
-	// cURL imports derive "METHOD <path without leading slash>", or the host
-	// when the URL has no endpoint.
-	if req.HTTP != nil {
+	// cURL/collection imports derive "METHOD <path without leading slash>", or
+	// the host when the URL has no endpoint. The stored ID must still follow
+	// the importer's generated name (including the conflict "-copy" suffix):
+	// handwritten requests use NewRequest's slug-only ID, and a renamed import
+	// no longer matches its old ID, so both keep their title verbatim.
+	if req.HTTP != nil && core.GR62IImportedRequestID(req.ID, req.Name) {
 		if u, err := url.Parse(strings.TrimSpace(req.HTTP.URL)); err == nil && u.Host != "" {
 			endpoint := strings.Trim(u.Path, "/")
 			switch {

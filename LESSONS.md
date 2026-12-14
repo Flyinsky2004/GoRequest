@@ -729,3 +729,21 @@
 - 修复 commit：未修复，见 `docs/design/desktop-ux-review-2026-12-15.md` UX04。
 - Done right: 同一结束事件记录一次耗时，提供给状态栏和历史。用受控慢请求覆盖取消和超时，核对状态栏、历史行、详情及重新加载后的记录，区分未采集和真实的零值。
 - Seen 1× (2026-12-15).
+
+**默认态与次级动作必须按任务书和最近一次尝试建模，不能用旧断言或旧回执兜底。**
+- 2026-12-15 GR62-I 首轮 `b5598d6` 被独立验收退回：`OpenImportModal` 对所有来源默认展开文件与 ID 明细，单条 cURL 仍未做到摘要优先；同轮“查看请求”只凭 `LastReceipt` 显示，新输入或新预览失败后仍指向上次成功导入。保留旧默认的理由是兼容既有 `import_export_zh_test.go`/`u21_u25_integration_test.go` 的展开态断言，属于把测试现状当成需求。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 默认态按来源分别实现并加回归（cURL 折叠、非 cURL 保持原流程）；行为变更导致白名单外旧断言失效时在 result.txt 列出待集成更新项。成功后跳转绑定最近一次成功尝试，新输入/切换来源/新预览（含失败）/撤销都使跳转失效，撤销凭据独立保留。
+- Seen 1× (2026-12-15).
+
+**自动命名识别必须结合创建来源的 ID 规则与冲突后缀，不能只匹配显示文本。**
+- 2026-12-15 GR62-I 首轮 `b5598d6` 的 `gr62iTabAutoDisplay` 只比较 `METHOD + endpoint`，手写 `POST orders`（`NewRequest` 生成 `post-orders`，无 `req-` 前缀）也被当作自动名去掉方法；冲突副本 `req-…-copy[-N]` 又未参与来源判断。被独立验收退回。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 复用 core 的 `sanitizeSlug` 提供 `GR62IImportedRequestID(id,name)`，只接受 `req-<slug>` 及 `-copy`/`-copy-N` 冲突后缀；手写或重命名后 slug 不匹配时保持原样，并用真实 ID 夹具覆盖两种后缀。
+- Seen 1× (2026-12-15).
+
+**宣称安全/已脱敏的值必须整段匹配安全模式；未知字段默认遮蔽，不能因子串包含而整段放行。**
+- 2026-12-15 GR62-I 首轮 `b5598d6` 的 `gr62iSummaryMaskedValue` 只要值里出现 `{{secret.` 就整段返回，`prefix{{secret.x}}suffix` 的混合原文会绕过遮蔽；`gr62iSummaryHeaderItem` 对未知请求头直接保留原值。独立验收退回。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 安全引用用整段正则 `^\{\{secret\.[A-Za-z0-9_.-]+\}\}$` 判定，混合值一律 `***`；请求头区分内置凭据头（sanitizer）、少量已知安全头（显示脱敏值）与未知头（只显示名称并遮蔽值），并用未知头与混合引用夹具回归。
+- Seen 1× (2026-12-15).

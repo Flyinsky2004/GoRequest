@@ -13,10 +13,11 @@ func TestGR62ICURLSummaryShowsSafeFacts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProject: %v", err)
 	}
-	raw := `curl -X POST 'https://alice:pa55w0rd_gr62@api.example.com/v1/orders?source=ios&tag=a&tag=b&token=raw_token_gr62' ` +
+	raw := `curl -X POST 'https://alice:pa55w0rd_gr62@api.example.com/v1/orders?source=ios&tag=a&tag=b&token=prefix{{secret.token}}suffix&api_key={{secret.api_key}}' ` +
 		`-H 'Authorization: Bearer tok_gr62_secret' ` +
 		`-H 'Content-Type: application/json' ` +
 		`-H 'Cookie: sid=abc' ` +
+		`-H 'X-Trace: trace_gr62_value' ` +
 		`-d '{"名称":"中文订单","数量":2,"备注":"敏感内容值"}'`
 
 	plan, err := StageCURLImport(p, raw, ImportOptions{})
@@ -42,7 +43,15 @@ func TestGR62ICURLSummaryShowsSafeFacts(t *testing.T) {
 		t.Fatalf("safe query must stay readable, got %q", joinedQuery)
 	}
 	if !strings.Contains(joinedQuery, "token=***") {
-		t.Fatalf("sensitive query value must be masked, got %q", joinedQuery)
+		t.Fatalf("mixed secret reference must be masked as a whole, got %q", joinedQuery)
+	}
+	if !strings.Contains(joinedQuery, "api_key={{secret.api_key}}") {
+		t.Fatalf("a complete secret reference should stay readable, got %q", joinedQuery)
+	}
+	for _, leaked := range []string{"prefix{{secret", "suffix", "token}}"} {
+		if strings.Contains(joinedQuery, leaked) {
+			t.Fatalf("mixed query value leaked %q: %q", leaked, joinedQuery)
+		}
 	}
 	if len(sum.Headers) == 0 {
 		t.Fatal("expected header summary")
@@ -57,6 +66,9 @@ func TestGR62ICURLSummaryShowsSafeFacts(t *testing.T) {
 	}
 	if !strings.Contains(joinedHeaders, "sid=***") {
 		t.Fatalf("cookie value must be masked, got %q", joinedHeaders)
+	}
+	if !strings.Contains(joinedHeaders, "X-Trace: ***") {
+		t.Fatalf("unknown header value must be masked, got %q", joinedHeaders)
 	}
 	if sum.Body.Kind != BodyJSON {
 		t.Fatalf("body kind = %q, want json", sum.Body.Kind)
@@ -73,8 +85,8 @@ func TestGR62ICURLSummaryShowsSafeFacts(t *testing.T) {
 
 	all := fmt.Sprintf("%+v", sum)
 	for _, secret := range []string{
-		"pa55w0rd_gr62", "raw_token_gr62", "tok_gr62_secret", "sid=abc",
-		"中文订单", "敏感内容值",
+		"pa55w0rd_gr62", "prefix", "suffix", "tok_gr62_secret", "sid=abc",
+		"trace_gr62_value", "中文订单", "敏感内容值",
 	} {
 		if strings.Contains(all, secret) {
 			t.Fatalf("summary leaked %q: %+v", secret, sum)
@@ -92,7 +104,7 @@ func TestGR62ICURLSummaryBoundsLongInput(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		fmt.Fprintf(&query, "&q%d=%s", i, strings.Repeat("x", 120))
 	}
-	raw := "curl 'https://api.example.com/long?" + strings.TrimPrefix(query.String(), "&") + "' -H 'X-Long: " + strings.Repeat("y", 300) + "'"
+	raw := "curl 'https://api.example.com/long?" + strings.TrimPrefix(query.String(), "&") + "' -H 'User-Agent: " + strings.Repeat("y", 300) + "'"
 	plan, err := StageCURLImport(p, raw, ImportOptions{})
 	if err != nil {
 		t.Fatalf("StageCURLImport: %v", err)

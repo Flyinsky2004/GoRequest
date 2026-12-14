@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -157,9 +158,28 @@ func gr62iSummaryQueryItem(name, value string, red *Redactor) CURLSummaryItem {
 	return item
 }
 
-// gr62iSummaryHeaderItem redacts one header value. Header names stay visible so
-// the user can confirm which headers exist; values follow the Redactor's
-// Authorization/Cookie/sensitive-header rules.
+// gr62iSummarySafeHeaderValues is the small allowlist whose values may be
+// shown (after redaction). Every other unrecognized header keeps its name but
+// masks its value, so an unknown or custom credential header cannot leak.
+var gr62iSummarySafeHeaderValues = map[string]bool{
+	"content-type":    true,
+	"accept":          true,
+	"accept-encoding": true,
+	"accept-language": true,
+	"user-agent":      true,
+	"cache-control":   true,
+	"content-length":  true,
+}
+
+// gr62iSummarySecretRefRE matches a value that is entirely one complete secret
+// reference. Partial matches (text around a reference) are never treated as
+// safe: a mixed value is masked as a whole.
+var gr62iSummarySecretRefRE = regexp.MustCompile(`^\{\{secret\.[A-Za-z0-9_.-]+\}\}$`)
+
+// gr62iSummaryHeaderItem redacts one header value. Names stay visible so the
+// user can confirm which headers exist. Built-in credential headers use the
+// Redactor's masking rules, a small allowlist may show a redacted value, and
+// every unknown header is masked rather than echoed.
 func gr62iSummaryHeaderItem(name, value string, red *Redactor) CURLSummaryItem {
 	if red == nil {
 		red = NewRedactor()
@@ -168,20 +188,34 @@ func gr62iSummaryHeaderItem(name, value string, red *Redactor) CURLSummaryItem {
 	if value == "" {
 		return item
 	}
-	redacted := red.sanitizeHeaderValue(name, value)
-	item.Masked = redacted != value || strings.Contains(redacted, redactedMask)
-	item.Value = gr62iSummaryClamp(redacted)
+	lower := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case lower == "authorization", lower == "proxy-authorization", lower == "cookie", lower == "set-cookie":
+		redacted := red.sanitizeHeaderValue(name, value)
+		item.Masked = redacted != value || strings.Contains(redacted, redactedMask)
+		item.Value = gr62iSummaryClamp(redacted)
+	case gr62iSummarySafeHeaderValues[lower]:
+		redacted := red.sanitizeHeaderValue(name, value)
+		item.Masked = redacted != value
+		item.Value = gr62iSummaryClamp(redacted)
+	default:
+		item.Value = redactedMask
+		item.Masked = true
+	}
 	return item
 }
 
 // gr62iSummaryMaskedValue keeps an already-scrubbed secret reference (itself
-// safe and useful) and otherwise collapses the value to the standard mask.
+// safe and useful) and otherwise collapses the value to the standard mask. Only
+// a value that is entirely one complete reference is returned; mixed content
+// around a reference is masked as a whole.
 func gr62iSummaryMaskedValue(value string, red *Redactor) string {
 	redacted := value
 	if red != nil {
 		redacted = red.RedactString(value)
 	}
-	if strings.Contains(redacted, "{{secret.") {
+	redacted = strings.TrimSpace(redacted)
+	if gr62iSummarySecretRefRE.MatchString(redacted) {
 		return gr62iSummaryClamp(redacted)
 	}
 	return redactedMask

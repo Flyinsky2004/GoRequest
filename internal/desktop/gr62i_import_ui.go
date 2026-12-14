@@ -21,7 +21,8 @@ import (
 
 // gr62iInvalidateStagedPreview drops a staged plan after the command, target or
 // conflict strategy changed, so the confirm button can never apply a plan whose
-// summary no longer matches the inputs.
+// summary no longer matches the inputs. It also invalidates the previous
+// success shortcut; the undo receipt is kept independently.
 func (a *App) gr62iInvalidateStagedPreview() {
 	if a == nil {
 		return
@@ -33,6 +34,10 @@ func (a *App) gr62iInvalidateStagedPreview() {
 	hadPlan := st.StagedPlan != nil
 	st.StagedPlan = nil
 	st.ImportErr = ""
+	// Editing the command or a target starts a new attempt: the previous
+	// import's "View request" shortcut no longer describes what the user is
+	// doing. Undo keeps LastReceipt and stays available.
+	st.LastImportedIDs = nil
 	if hadPlan {
 		st.PreviewStale = true
 	}

@@ -157,7 +157,13 @@ func (a *App) OpenImportModal(sourceKind int) {
 	st.ImportErr = ""
 	st.ImportNotice = ""
 	st.PreviewStale = false
-	st.ImportDetailsOpen = true
+	// A new import attempt starts with the summary-first layout: file/ID
+	// details stay collapsed for single cURL imports and keep their previous
+	// expanded flow for collection/bundle imports.
+	st.ImportDetailsOpen = sourceKind != ImportSourceCURL
+	// The success shortcut belongs to one confirmed import; a new attempt
+	// invalidates it while Undo keeps its own independent receipt.
+	st.LastImportedIDs = nil
 	st.StagedPlan = nil
 	st.ImportOpen = true
 }
@@ -196,6 +202,9 @@ func (a *App) StageImportPreview() {
 	st.ImportErr = ""
 	st.ImportNotice = ""
 	st.PreviewStale = false
+	// Any new preview (including one that fails below) replaces the last
+	// confirmed import as the thing "View request" would target.
+	st.LastImportedIDs = nil
 	st.StagedPlan = nil
 
 	opts := core.ImportOptions{

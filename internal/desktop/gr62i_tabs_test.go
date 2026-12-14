@@ -50,9 +50,18 @@ func TestGR62ITabLabelsDeriveAutoNames(t *testing.T) {
 		t.Fatalf("hint must keep the full address, got %q", hint)
 	}
 
-	rootTab := gr62iTabsTestTab(ps, "req-get-host", "GET root.example.com", "GET", "https://root.example.com", "GET root.example.com")
+	rootTab := gr62iTabsTestTab(ps, "req-get-root-example-com", "GET root.example.com", "GET", "https://root.example.com", "GET root.example.com")
 	if got := tabDisplayLabel(rootTab); got != "GET root.example.com" {
 		t.Fatalf("root-path auto title = %q, want the host", got)
+	}
+
+	// Repeated cURL imports keep the generated name and add the conflict
+	// suffix to the ID; they must still derive the endpoint.
+	for _, id := range []string{"req-post-orders-copy", "req-post-orders-copy-2"} {
+		copied := gr62iTabsTestTab(ps, id, "POST orders", "POST", "https://api.example.com/orders", "POST orders")
+		if got := tabDisplayLabel(copied); got != "POST /orders" {
+			t.Fatalf("conflict copy %q label = %q, want POST /orders", id, got)
+		}
 	}
 
 	// Capture titles are capped at 80 bytes; the truncated stock name must
@@ -83,6 +92,32 @@ func TestGR62ITabLabelsKeepHandwrittenNames(t *testing.T) {
 	renamedCapture.Title = "Orders check"
 	if got := tabDisplayLabel(renamedCapture); got != "GET Orders check" {
 		t.Fatalf("renamed capture draft = %q, want the handwritten title", got)
+	}
+}
+
+// GR62-I: auto detection must follow the importer's ID allocation, not the
+// visible text alone. A hand-written request named exactly "POST orders" keeps
+// its title because NewRequest IDs never carry the import "req-" prefix.
+func TestGR62IAutoNamesRequireImportID(t *testing.T) {
+	_, ps := openTestProject(t, "GR62I ID Source")
+
+	handwritten := gr62iTabsTestTab(ps, "post-orders", "POST orders", "POST", "https://api.example.com/orders", "POST orders")
+	if got := tabDisplayLabel(handwritten); got != "POST POST orders" {
+		t.Fatalf("hand-written auto-looking name = %q, want verbatim", got)
+	}
+
+	// Renaming an import to another auto-looking name leaves the old import ID
+	// in place; the slug no longer matches, so the title is kept.
+	renamedImport := gr62iTabsTestTab(ps, "req-post-items", "POST orders", "POST", "https://api.example.com/orders", "POST orders")
+	if got := tabDisplayLabel(renamedImport); got != "POST POST orders" {
+		t.Fatalf("renamed import = %q, want verbatim", got)
+	}
+
+	// A hand-written request whose ID happens to carry a copy suffix is still
+	// not an import ID.
+	handwrittenCopy := gr62iTabsTestTab(ps, "post-orders-copy", "POST orders", "POST", "https://api.example.com/orders", "POST orders")
+	if got := tabDisplayLabel(handwrittenCopy); got != "POST POST orders" {
+		t.Fatalf("hand-written copy-suffixed name = %q, want verbatim", got)
 	}
 }
 
