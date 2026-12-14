@@ -417,13 +417,16 @@ func (a *App) send(tab *Tab) {
 			if err != nil {
 				tab.Resp = nil
 				tab.RespErr = red.RedactError(err).Error()
-				a.recordHistoryFailure(tab, plan, red, err, ctx.Err())
+				// Freeze the end-event elapsed time once: the status bar and the
+				// stored record must describe the same send.
+				elapsed := time.Since(started)
+				a.recordHistoryFailureElapsed(tab, plan, red, err, ctx.Err(), elapsed)
 				// The status bar must leave its "sending…" state even when the
 				// request failed or was canceled.
 				if errors.Is(ctx.Err(), context.Canceled) || isCanceledErr(tab.RespErr) {
-					a.status = translate(lm.SendCanceledFmt, formatDuration(time.Since(started)))
+					a.status = translate(lm.SendCanceledFmt, formatDuration(elapsed))
 				} else {
-					a.status = translate(lm.SendFailedFmt, formatDuration(time.Since(started)), tab.RespErr)
+					a.status = translate(lm.SendFailedFmt, formatDuration(elapsed), tab.RespErr)
 				}
 			} else {
 				tab.Resp = res
@@ -497,15 +500,28 @@ func (a *App) finishStreamSend(
 		a.status = translate(lm.SendDoneFmt, res.Status, formatDuration(res.Duration))
 		a.recordHistory(tab, plan, red, res)
 	case core.StreamPhaseCanceled:
-		a.status = translate(lm.SendCanceledFmt, formatDuration(time.Since(started)))
-		a.recordHistoryFailure(tab, plan, red, err, ctx.Err())
+		// Freeze one elapsed time for both the status line and the record.
+		// The phase is itself the cancellation fact: keep the stored outcome
+		// canceled even when the executor error and the context are both nil,
+		// so it always matches the canceled status line.
+		elapsed := time.Since(started)
+		a.status = translate(lm.SendCanceledFmt, formatDuration(elapsed))
+		a.recordHistoryFailureElapsed(tab, plan, red, err, context.Canceled, elapsed)
 	default:
+		// The stream failed or timed out. err may be nil when the phase already
+		// carries the failure; then the phase's end reason (already redacted by
+		// core) becomes the recorded error, so the outcome is not lost.
+		elapsed := time.Since(started)
 		reason := res.Stream.EndReason
 		if reason == "" && err != nil {
 			reason = red.RedactError(err).Error()
 		}
-		a.status = translate(lm.SendFailedFmt, formatDuration(time.Since(started)), reason)
-		a.recordHistoryFailure(tab, plan, red, err, ctx.Err())
+		failErr := err
+		if failErr == nil && reason != "" {
+			failErr = errors.New(reason)
+		}
+		a.status = translate(lm.SendFailedFmt, formatDuration(elapsed), reason)
+		a.recordHistoryFailureElapsed(tab, plan, red, failErr, ctx.Err(), elapsed)
 	}
 }
 

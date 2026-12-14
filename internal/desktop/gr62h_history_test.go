@@ -358,24 +358,13 @@ func TestGR62HDeleteKeepsDetailOfSameTimestampRecord(t *testing.T) {
 	}
 }
 
-func TestGR62HCanceledPhaseCtxAlwaysCarriesCancellation(t *testing.T) {
-	if !errors.Is(gr62hCanceledPhaseCtx(nil, nil), context.Canceled) {
-		t.Fatal("a canceled stream phase without errors must still supply context.Canceled")
-	}
-	boom := errors.New("boom")
-	if got := gr62hCanceledPhaseCtx(boom, nil); got != boom {
-		t.Fatalf("an executor error must pass through unchanged, got %v", got)
-	}
-	if got := gr62hCanceledPhaseCtx(nil, context.Canceled); !errors.Is(got, context.Canceled) {
-		t.Fatalf("the context cancellation must pass through, got %v", got)
-	}
-
+func TestGR62HRecordCancellationWithoutExecutorError(t *testing.T) {
 	// The record entry itself must classify that fallback as canceled and must
 	// not invent an error message.
 	a, ps, hs := newHistoryTestApp(t)
 	tab := openRequestTabs(t, ps, "Events")[0]
 	plan := &core.Plan{Method: "GET", URL: "https://api.test/events"}
-	a.recordHistoryFailureElapsed(tab, plan, core.NewRedactor(), nil, gr62hCanceledPhaseCtx(nil, nil), 1500*time.Millisecond)
+	a.recordHistoryFailureElapsed(tab, plan, core.NewRedactor(), nil, context.Canceled, 1500*time.Millisecond)
 
 	loaded, err := hs.loadFiltered(historyKey(ps), localstate.Filter{})
 	if err != nil {
@@ -393,7 +382,19 @@ func TestGR62HCanceledPhaseCtxAlwaysCarriesCancellation(t *testing.T) {
 	}
 }
 
-func TestGR62HStreamCanceledWithoutErrorStaysCanceled(t *testing.T) {
+func TestGR62HStreamCanceledStaysCanceled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"no error", nil}, {"transport error", errors.New("connection closed")}, {"deadline raced with cancel", context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkCanceledStream(t, tc.err) })
+	}
+}
+
+func checkCanceledStream(t *testing.T, sendErr error) {
+	t.Helper()
 	a, ps, hs := newHistoryTestApp(t)
 	tab := openRequestTabs(t, ps, "Events")[0]
 	plan := &core.Plan{Method: "GET", URL: "https://api.test/events"}
@@ -403,7 +404,7 @@ func TestGR62HStreamCanceledWithoutErrorStaysCanceled(t *testing.T) {
 	started := time.Now().Add(-1500 * time.Millisecond)
 	lm := a.layoutMsg()
 
-	a.finishStreamSend(tab, stream, res, nil, plan, core.NewRedactor(), context.Background(), started, lm)
+	a.finishStreamSend(tab, stream, res, sendErr, plan, core.NewRedactor(), context.Background(), started, lm)
 
 	loaded, err := hs.loadFiltered(historyKey(ps), localstate.Filter{})
 	if err != nil {
@@ -413,16 +414,13 @@ func TestGR62HStreamCanceledWithoutErrorStaysCanceled(t *testing.T) {
 		t.Fatalf("records = %d, want 1", len(loaded.Records))
 	}
 	r := loaded.Records[0]
-	if r.Outcome == localstate.OutcomeError {
-		t.Skip("requires integration.patch (app.go must pass the canceled phase's cancellation fact); the unpatched tree classifies this record as an error")
-	}
 	if r.Outcome != localstate.OutcomeCanceled {
 		t.Fatalf("canceled stream phase stored as %q", r.Outcome)
 	}
 	if !r.DurationTimed || r.DurationMs < 1400 {
 		t.Fatalf("canceled stream end did not store the frozen elapsed time: %+v", r)
 	}
-	if r.Error != "" {
+	if sendErr == nil && r.Error != "" {
 		t.Fatalf("a nil executor error must stay empty, got %q", r.Error)
 	}
 	prefix := strings.TrimSpace(strings.TrimSuffix(strings.Split(lm.SendCanceledFmt, "%s")[0], "·"))

@@ -773,7 +773,7 @@
 - Seen 1× (2026-12-15).
 
 **流式取消相位的存储分类不能依赖 err/ctx 恰好非空，必须与状态行同源。**
-- GR62-H 首轮 `fe62e3b` 的 `integration.patch` 在 `StreamPhaseCanceled` 分支只透传 err 与 ctx.Err()；二者都为 nil 时 `recordHistoryFailureElapsed` 记为 OutcomeError，而状态行固定显示取消。首轮静态验收指出后修正。
-- 修复 commit：GR62-H 第二轮本地提交（哈希见 result.txt）：新增 `gr62hCanceledPhaseCtx`，相位为 canceled 且两者皆空时补 `context.Canceled`，补丁改为传入该值，记录不伪造错误文本。
-- Done right: 对“相位即事实”的结束路径单独给出分类来源，状态行与历史共用同一判定；用例覆盖 helper、记录入口与 finishStreamSend 真实取消相位，接线未应用时按约定 skip 并注明 integration.patch。
+- GR62-H 首轮 `fe62e3b` 的 `integration.patch` 在 `StreamPhaseCanceled` 分支只透传 err 与 ctx.Err()；二者都为 nil 时 `recordHistoryFailureElapsed` 记为 OutcomeError，而状态行固定显示取消。首轮静态验收指出后修正。第二轮 2e708d3 仍会在执行器同时返回其他错误时误分类，测试还把错误分类视作跳过条件。
+- 修复 commit：GR62-H 第二轮本地提交（哈希见 result.txt）：新增 `gr62hCanceledPhaseCtx`，相位为 canceled 且两者皆空时补 `context.Canceled`，补丁改为传入该值，记录不伪造错误文本。接线时移除该辅助函数，直接按已确定的取消相位传 context.Canceled，保留原执行错误。
+- Done right: 对“相位即事实”的结束路径单独给出分类来源，状态行与历史共用同一判定；覆盖记录入口与 finishStreamSend 的空错误、连接错误、超时竞态，错误分类必须使断言失败。
 - Seen 1× (2026-12-15).

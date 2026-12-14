@@ -1,9 +1,6 @@
 package desktop
 
-import (
-	"context"
-	"time"
-)
+import "time"
 
 // GR62H keeps the history timing model and its display in one place: a failed
 // send records the same frozen elapsed time the status bar shows, and both the
@@ -36,19 +33,6 @@ func gr62hActionOpacity(visible bool) float32 {
 		return 1
 	}
 	return 0
-}
-
-// gr62hCanceledPhaseCtx returns the cancellation fact for a stream that ended
-// in its canceled phase. The phase itself proves the send was canceled, so
-// when the executor returned no error and the context reports no cancellation
-// either, context.Canceled keeps the stored outcome aligned with the status
-// line instead of recording a plain error. Otherwise ctxErr passes through
-// unchanged.
-func gr62hCanceledPhaseCtx(err, ctxErr error) error {
-	if err == nil && ctxErr == nil {
-		return context.Canceled
-	}
-	return ctxErr
 }
 
 // gr62hSameHistoryRecord reports whether two rows identify the same stored
