@@ -813,3 +813,15 @@
 - 修复 commit：本卡返修提交（哈希见 result.txt）。URL 问题只保留固定的解析分类与过滤、限长后的端口 token；其他错误的详情先 RedactError，再把嵌入式 URL 收敛为 scheme://host 并限长，不再保留原始错误全文。
 - Done right: 任何进入 UI 或 Tab 状态的错误文本都要按数据来源消毒，不能假设 Redactor 认识所有敏感值；URL 只保留固定分类/有限 token，其他文本剥离 URL 的 userinfo、路径、query、fragment 并设置长度上限。回归覆盖未注册 userinfo + token 查询 + 坏端口（真实 buildTrackedTabPlan 失败路径）、非 URL 错误里的地址清洗、超长端口以及实际渲染文本。接线时把合法的 URL 标点纳入清洗范围，增加 IPv6 与参数含标点的用例。
 - Seen 1× (2026-12-15).
+
+**归档交付记录时不要提交临时 `.patch` 文件：`git diff --cached --check` 会把补丁内容当作新增行报空白错误。**
+- 2026-12-15 GR62 收尾把六份 `result.txt` 与四份 `integration.patch` 复制到 `docs/task-results/gr62/` 并暂存，`git diff --cached --check` 对补丁上下文中的 `+ \t`、行尾空白和 EOF 空行报错，提交被阻断；这些补丁在变基合入后已不能反向应用，保留还会误导再次应用。
+- 修复 commit：无独立修复提交（提交前删除四份补丁，只归档 result.txt，随 `04f8ee1` 交付）。
+- Done right: 交付记录只归档 `result.txt`（GR59/GR60/GR61 同惯例）；`integration.patch` 仅在派工时用于临时接线，确认接线已进入提交后删除；暂存后先跑 `git diff --cached --check`，报错时按文件类型核对来源而不是直接提交。
+- Seen 1× (2026-12-15).
+
+**核对 Herdr 清理结果时只看 `spaces` 与活动终端，`recent` 会保留已关闭空间名，按名称 grep 会误报未清理。**
+- 2026-12-15 GR62 关闭专用空间后，`herdr-app ls | grep -c "GoRequest · UX"` 仍返回 1；检查 JSON 发现该名称只出现在 `recent` 历史列表，`spaces` 内已无该空间，六个任务终端与协调终端也不在活动终端列表。
+- 修复 commit：无产品代码改动（按 `spaces` 和活动终端集合复核，未重复关闭空间）。
+- Done right: 清理后用 JSON 解析 `spaces` 并比对具体终端 ID 集合，或对活动终端列表逐项核对；空间名出现在 `recent` 不代表仍在运行，不据此重复关闭或删除其他资源。
+- Seen 1× (2026-12-15).
