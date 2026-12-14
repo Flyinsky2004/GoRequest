@@ -444,7 +444,7 @@ func (a *App) GR53CaptureSetMode(mode capture.Mode) {
 	}
 	if c.modeIndex != next {
 		c.modeIndex = next
-		if next == 2 {
+		if next == 2 && !a.captureSelected() {
 			c.refreshPassiveInterfaces()
 		}
 		a.capturePageChanged()

@@ -228,7 +228,7 @@ func (a *App) gr53RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr5
 // address: an icon with an accessible Label and a Tooltip. Diagnostics copying
 // stays the global action in the header.
 func (a *App) copyAddrIconButton(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, addr string) {
-	e := uikit.ActionCursor(ui.Box(c).Size(24, 24).Radius(6).Center().Shrink(0)).Label(m.CopyAddr)
+	e := uikit.ActionCursor(ui.ButtonBase(c).Size(24, 24).Radius(6).Center().Shrink(0)).Label(m.CopyAddr)
 	hovered := e.Hovered()
 	bg := ui.Transparent
 	switch {
@@ -256,10 +256,15 @@ func (a *App) gr53RenderCaptureBanners(c *ui.Context, p uikit.Palette, m *gr53Ca
 		uikit.NoticeBanner(c, p, uikit.NoticeWarning, m.StopTimeoutNotice)
 	}
 	if ctrl.cleanupFailed {
-		uikit.NoticeBanner(c, p, uikit.NoticeDanger, m.CleanupFailedNotice)
+		notice := m.CleanupFailedNotice
+		// Cleanup belongs to the stopped session even after a draft mode switch.
+		if ctrl.hasFrozenCfg && ctrl.frozenCfg.Mode == capture.ModePassive {
+			notice = m.PassiveCleanup
+		}
+		uikit.NoticeBanner(c, p, uikit.NoticeDanger, notice)
 	}
 	if err := ctrl.displayError(); err != nil && !errors.Is(err, capture.ErrCleanup) {
-		uikit.NoticeBanner(c, p, uikit.NoticeDanger, gr53CaptureErrorText(m, err))
+		uikit.NoticeBanner(c, p, uikit.NoticeDanger, captureModeErrorText(m, ctrl.selectedMode(), err))
 	}
 	if ctrl.diagFeedback != "" {
 		tone := uikit.NoticeSuccess

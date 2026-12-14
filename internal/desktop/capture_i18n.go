@@ -257,6 +257,10 @@ type gr53CaptureMessages struct {
 	ErrExit              string
 	ErrUpstream          string
 	ErrLoop              string
+	PassivePermission    string
+	PassiveComponent     string
+	PassiveDevice        string
+	PassiveCleanup       string
 	ErrInterface         string
 	ErrProxyUnavailable  string
 	ErrStackUnavailable  string
@@ -524,12 +528,22 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	InspectCopyText:     "Copy Text",
 	CopyFailed:          "Nothing was copied. Check clipboard access and try again.",
 
-	ErrMode:              "Invalid capture mode.",
-	ErrListen:            "Invalid local proxy port. Enter an integer from 1 to 65535 without leading zeros.",
-	ErrTarget:            "Invalid target IPv4. Enter a single global or private unicast IPv4 address (loopback, link-local, 0/8, and 240/4 are rejected).",
-	ErrExit:              "Invalid egress selection.",
-	ErrUpstream:          "Invalid upstream proxy address. Use host:port without URL scheme, userinfo, zone, or trailing dot (TUN requires an IPv4 literal).",
-	ErrLoop:              "Blocked capture loop: upstream cannot point back to the local proxy listener or the TUN target IPv4.",
+	ErrMode:     "Invalid capture mode.",
+	ErrListen:   "Invalid local proxy port. Enter an integer from 1 to 65535 without leading zeros.",
+	ErrTarget:   "Invalid target IPv4. Enter a single global or private unicast IPv4 address (loopback, link-local, 0/8, and 240/4 are rejected).",
+	ErrExit:     "Invalid egress selection.",
+	ErrUpstream: "Invalid upstream proxy address. Use host:port without URL scheme, userinfo, zone, or trailing dot (TUN requires an IPv4 literal).",
+	ErrLoop:     "Blocked capture loop: upstream cannot point back to the local proxy listener or the TUN target IPv4.",
+	PassivePermission: gr53TUNText(
+		"Interface capture requires permission. Check Helper approval in System Settings.",
+		"Access to the interface was denied. Check Npcap capture permissions.",
+	),
+	PassiveComponent: gr53TUNText(
+		"Interface capture requires a compatible Helper. Install the Helper from this version of GoRequest.",
+		"Npcap is missing or incompatible. Install the official Npcap driver for your system.",
+	),
+	PassiveDevice:        "Cannot open this interface. Check the connection and refresh the interface list.",
+	PassiveCleanup:       "GoRequest could not confirm that the capture device was released. Restart GoRequest before trying again.",
 	ErrInterface:         "Select a valid network interface with an IPv4 address. Only interface mode may carry an interface selection.",
 	ErrProxyUnavailable:  "Local proxy capture backend is not available in this build or failed to bind.",
 	ErrStackUnavailable:  "TUN user-space network stack is not available in this build or failed to start.",
@@ -794,12 +808,22 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	InspectCopyText:     "复制文本",
 	CopyFailed:          "未复制任何内容，请检查剪贴板权限后重试。",
 
-	ErrMode:              "无效的抓包模式。",
-	ErrListen:            "无效的本机监听端口：请填写 1–65535 的十进制整数（不含前导零）。",
-	ErrTarget:            "无效的目标 IPv4：仅接受单个公网或私网单播 IPv4 地址（拒绝回环、链路本地、0/8 与 240/4 等）。",
-	ErrExit:              "无效的出口配置。",
-	ErrUpstream:          "无效的上游代理地址：请使用无认证的 host:port，不含协议前缀、用户信息、区域标识或尾点（TUN 模式仅接受 IPv4 字面量）。",
-	ErrLoop:              "已阻断抓包回环：上游地址不能指向本机代理监听端口或 TUN 目标 IPv4。",
+	ErrMode:     "无效的抓包模式。",
+	ErrListen:   "无效的本机监听端口：请填写 1–65535 的十进制整数（不含前导零）。",
+	ErrTarget:   "无效的目标 IPv4：仅接受单个公网或私网单播 IPv4 地址（拒绝回环、链路本地、0/8 与 240/4 等）。",
+	ErrExit:     "无效的出口配置。",
+	ErrUpstream: "无效的上游代理地址：请使用无认证的 host:port，不含协议前缀、用户信息、区域标识或尾点（TUN 模式仅接受 IPv4 字面量）。",
+	ErrLoop:     "已阻断抓包回环：上游地址不能指向本机代理监听端口或 TUN 目标 IPv4。",
+	PassivePermission: gr53TUNText(
+		"网卡抓包权限不足。请在系统设置中检查 Helper 授权。",
+		"无法访问网卡。请检查 Npcap 的抓包权限。",
+	),
+	PassiveComponent: gr53TUNText(
+		"网卡抓包需要匹配的 Helper。请安装当前版本 GoRequest 提供的 Helper。",
+		"未找到兼容的 Npcap。请安装适用于当前系统的官方 Npcap 驱动。",
+	),
+	PassiveDevice:        "无法打开所选网卡。请检查网络连接并刷新网卡列表。",
+	PassiveCleanup:       "无法确认抓包设备已释放。请重启 GoRequest 后重试。",
 	ErrInterface:         "请选择带 IPv4 地址的有效网卡；只有网卡模式允许携带网卡选择。",
 	ErrProxyUnavailable:  "本机代理后端当前构建不可用或监听启动失败。",
 	ErrStackUnavailable:  "TUN 用户态协议栈当前构建不可用或启动失败。",
@@ -964,6 +988,22 @@ func gr59SniffSummary(rec capture.Record) string {
 // gr59CaptureAppFilterLabels returns the ordered labels of the protocol filter.
 func gr59CaptureAppFilterLabels(m *gr53CaptureMessages) []string {
 	return []string{m.AppAll, m.AppHTTP, m.AppHTTPS, m.AppQUIC, m.AppDNS, m.AppTCP, m.AppUDP}
+}
+
+func captureModeErrorText(m *gr53CaptureMessages, mode capture.Mode, err error) string {
+	if mode == capture.ModePassive {
+		switch {
+		case errors.Is(err, capture.ErrPermission):
+			return m.PassivePermission
+		case errors.Is(err, capture.ErrComponent):
+			return m.PassiveComponent
+		case errors.Is(err, capture.ErrDeviceUnavailable), errors.Is(err, capture.ErrConflict):
+			return m.PassiveDevice
+		case errors.Is(err, capture.ErrCleanup):
+			return m.PassiveCleanup
+		}
+	}
+	return gr53CaptureErrorText(m, err)
 }
 
 // gr53CaptureErrorText maps fixed capture/context sentinel errors to localized

@@ -143,3 +143,22 @@ func TestGR61PassiveSettingsVisibilityAndFreeze(t *testing.T) {
 		return ctrl.session == nil && ctrl.displayState() == capture.Stopped
 	})
 }
+
+func TestGR61PassiveErrorsUseInterfaceGuidance(t *testing.T) {
+	for _, m := range []*gr53CaptureMessages{&gr53CaptureMessagesEn, &gr53CaptureMessagesZh} {
+		for err, want := range map[error]string{
+			capture.ErrPermission:        m.PassivePermission,
+			capture.ErrComponent:         m.PassiveComponent,
+			capture.ErrDeviceUnavailable: m.PassiveDevice,
+			capture.ErrCleanup:           m.PassiveCleanup,
+		} {
+			wrapped := errors.Join(err, errors.New("private device info"))
+			if got := captureModeErrorText(m, capture.ModePassive, wrapped); got != want || strings.Contains(got, "TUN") || got == "" {
+				t.Errorf("passive %v = %q, want %q", err, got, want)
+			}
+			if got := captureModeErrorText(m, capture.ModeTUN, wrapped); got != gr53CaptureErrorText(m, err) {
+				t.Errorf("changed TUN error for %v", err)
+			}
+		}
+	}
+}

@@ -687,3 +687,9 @@
 - 修复 commit：本轮返修提交（哈希见 result.txt），网卡改用 `uikit.Select`（冻结时 `Disabled` 且忽略 Changed），地址文字去除 `Grow(1)`、间距 6、图标固定 `Shrink(0)`。
 - Done right: 候选多且标签长时使用下拉或有界可滚选项，并在冻结态禁用控件与回调；值旁 icon 用自然宽度文字 + 小间距 + 固定尺寸按钮，避免布局把关联控件分离。
 - Seen 1× (2026-12-14).
+
+**不同抓包模式共用错误码时，按出错会话选择恢复提示。**
+- GR61-K 的 `bb2a67d` 仍把网卡授权和设备错误映射成 TUN 启动失败，网卡清理失败还会提示检查路由。组合审查通过 capture_ui.go 的 gr53RenderCaptureBanners 定位。
+- 修复 commit：本轮主会话在 K 分支补充双语网卡提示，提交见账本 §61。清理失败按已冻结配置选择提示，避免后续切换草稿误报。
+- Done right: 核对各模式的权限、缺件、打开和关闭路径，用 TestGR61PassiveErrorsUseInterfaceGuidance 检查脱敏提示及原有 TUN 文案。本轮只编译。
+- Seen 1× (2026-12-14).
