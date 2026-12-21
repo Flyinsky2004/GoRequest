@@ -89,6 +89,11 @@
 - [ ] **GR52-B** 历史修复审计和首批属性测试
 - [ ] **GR52-I** 事件流与协议状态的证明及反例
 
+### GR63 抓包筛选与控件间距（详见 §63）
+
+- [ ] **GR63-UI** 抓包记录密度和控件间距、导入选项及设置侧栏
+- [ ] **GR63-Search** 抓包协议字段选择、匹配与重置
+
 ## 4. 推荐派工顺序与公共文件规则
 
 **先设共同基线 G0**：处理现有 UI 工作的交付归属；让其负责人提交或明确暂不纳入，再选择所有 worktree 共用的干净提交。当前脏文件含 `app.go`、`collection_tree.go`、`i18n.go`、`nav.go`、`project_state.go`、`uikit/icons.go`、`uikit/tab.go` 及示例环境；另有未跟踪调试二进制。不得替它们提交、丢弃或把二进制纳入版本。实际清单开工前重新 `git status --short`。
@@ -137,6 +142,8 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
+| GR63-UI | Claude Code | `../.worktrees/gr63-ui` / `claude/gr63-ui` | 待集成 | `b9d1201`、`23b75e2` | Herdr `t1rj`，见 §63 |
+| GR63-Search | agy | `../.worktrees/gr63-search` / `agy/gr63-search` | 待集成 | `6f33c9a`、`22d6c24`、`f0bd3d3` | Herdr `t1rh`，见 §63 |
 | GR62-Q | Claude Code | `../.worktrees/gr62-q` / `claude/gr62-q`（已清理） | 待验收（已合入，构建级通过） | `cf66910`、`9435093`、`b68fa5f` / `98df5ef`、`8d1e028`、`a394200` | Herdr `t1pn` 已关闭；UX01，见 §62 |
 | GR62-R | Claude Code | `../.worktrees/gr62-r` / `claude/gr62-r`（已清理） | 待验收（已合入，构建级通过） | `e1ed08a`、`7ee52fa`、`94a398b` / `813db6c`、`04e91f0`、`4a2b9bf` | Herdr `t1pp` 已关闭；UX02、03、09、16，见 §62 |
 | GR62-H | Claude Code | `../.worktrees/gr62-h` / `claude/gr62-h`（已清理） | 待验收（已合入，构建级通过） | `fe62e3b`、`2e708d3`、`9cded0e` / `bb93e99`、`cf2e8ab`、`16289fa` | Herdr `t1pq` 已关闭；UX04、07、08，见 §62 |
@@ -1898,3 +1905,50 @@ go test -p 2 -exec=/usr/bin/true -run '^$' ./...
 2026-12-15 经用户确认「全部合并并清理」后，Codex 按 C、I、Q、H、N、R 先后把六个分支变基到本地 main 并逐路快进合入；合入到 R 后因用量上限中止，未完成最终复核与清理。主会话续做：核对六路均已是 main 祖先（`git branch --merged main` 无未合入分支），按 §62.1 在最终 main 重跑 `git diff --check b663812`、Go 格式检查、`go build -p 2 ./...`、`go vet -p 2 ./...`、`go test -p 2 -exec=/usr/bin/true -run '^$' ./...` 与 `go test ./internal/doccheck`，均退出 0；测试仍只编译，未执行用例。
 
 变基后哈希见 §6，六份 result.txt 归档于 [docs/task-results/gr62/](task-results/gr62/)；integration.patch 为派工时临时补丁，接线已进入提交，不随归档保留。LESSONS.md 保留并合并六路修订，主线无冲突；Q 与 I 对同一条复盘的改动已同时保留。清理范围按原约定限于六个已合入分支、工作树、SPEC.md/result.txt/integration.patch、六个 Herdr 任务终端（`t1pn`、`t1pp`、`t1pq`、`t1pr`、`t1ps`、`t1pt`）、协调终端 `t1pm` 和专用空间 `spff0fbb696fd764ea1e193eb2cd4577ff`；工作树与分支已移除，空间关闭返回 `ok:true`，复查只剩主工作树、`main` 和其余无关终端。未推送、未打包、未替换已安装应用。
+
+## 63. GR63 抓包筛选与控件间距（2026-12-21）
+
+共同基线 `b311a39`，开工时 main 干净。主会话用临时 Go overlay 在 MyGo 原生渲染器中载入合成记录与临时项目。此次采集不涉及真实流量、请求发送、实机键鼠或测试套件。
+
+| 入口与复现条件 | 基线现象 | 归属 |
+| --- | --- | --- |
+| 抓包，紧凑，有记录 | capture_ui.go:607、609 重复创建同键行。严格渲染报告 gr53-rec-12 重复，普通运行时共享交互状态 | UI |
+| 抓包，舒适，中文 1150 宽、英文 840 和 460 宽 | 密度两项中文紧贴，英文 Comfortable 省略。导出、打开、保存间隔 6 DIP | UI |
+| 请求，1024×660，导入 cURL、应用设置 | 默认“分配新 ID 副本”截断，设置分类间隔 2 DIP。另查看了参数、正文与请求设置 | UI |
+| 抓包，HTTPS | 普通搜索同时扫描目标、SNI 与摘要，无法排除目标同名且未取得 SNI 的流 | Search |
+
+Herdr 专用空间 `GoRequest · GR63`（`sp390e9d8f577805f7fafa650547217f7a`），协调终端 `t1rg`。§6 记录工作树、分支和任务终端。任务书为各树 SPEC.md，交付为 result.txt。UI 独占 capture_ui.go 的记录、密度与动作间距，Search 负责 capture_controller.go 及新筛选文件，搜索入口由主会话串行接入。各树独立维护 LESSONS.md。
+
+两路均为 YOLO，默认模型、会话级 --dangerously-skip-permissions、构建级，测试未跑。2026-12-21 核对 CLI 帮助与 Herdr 入口，Claude Code 2.1.353 原生工作树落点在仓库内，不符合要求，未显式配置 Bash 沙箱或 autoAllowBashIfSandboxed。agy 1.6.0 无原生工作树，未启用 --sandbox。以 git worktree add 在同级建树并核对注册。在同一 Herdr 登录环境核对 Git、Go 1.27.5、gofmt、Node、npm、Python 和各 CLI，构建及 true 代执行的测试包编译均通过。两个版本均已校准，分别写入 hello 和带实际目录的 result.txt，完成信号与落盘一致。
+
+### 63.1 分支验收与原生预览（2026-12-22）
+
+两路已领取、实现并完成构建级复核，尚未合入。GR63-UI 首轮 `b9d1201` 修正重复行和密度控件。静态复核发现独立组件夹具未初始化控制器、中文断言写死英文以及旧导入用例未打开下拉菜单。返修增加授权 import_export_test.go 和 u21_u25_integration_test.go 的选择操作。Claude Code 返修 30 分钟超时，主会话确认终端 idle 后接手，核对改动、修正复盘和计数字重，重新验证并提交 `23b75e2`。该树 result.txt 仅记录首轮。
+
+GR63-Search 首轮 `6f33c9a` 在宽 540、840 的通用搜索里输入首字后丢失焦点。返修 `22d6c24` 固定输入框父节点。主会话在搜索分支以 `f0bd3d3` 接入活动流、已完成和离线列表，修正缩放夹具，使它仅跨搜索栏的换行阈值。该树 integration.patch 已接入，不要重复应用。
+
+| 原生快照 | 观察结果 |
+| --- | --- |
+| 840 宽英文暗色 [基线](task-results/gr63/before-density.png) 与 [舒适模式](task-results/gr63/comfortable.png) | Comfortable 完整显示，两格各约 107 DIP，计数移至下一行。中文两格各 60 DIP。 |
+| 中文 [紧凑模式](task-results/gr63/compact-sni.png) 与 [窄窗](task-results/gr63/narrow-sni.png) | 12 条合成记录中有 6 条 HTTPS，目标均含 api.，一条缺 SNI。选择 HTTPS、SNI 并输入 api.，仅显示 5 条。窄窗将命中数和重置移到下一行。 |
+| 1024×660 导入 [基线](task-results/gr63/before-import.png) 与 [策略下拉框](task-results/gr63/import.png) | “分配新 ID 副本”完整可读，操作按钮保留在视口内。 |
+
+在宽 1320、840、540 的组合预览中用合成输入逐字键入 api、删除再键入 ex，焦点保持。切换舒适再回紧凑，状态为 1 再回 0。切到 DNS 后 SNI 回退到通用且保留文本，重置清空协议、字段与文本。未实测真实网络、PCAP 文件、物理键鼠、输入法和跨平台显示。
+
+主会话逐路运行以下命令，检查白名单及调用方，未发现新依赖、凭据或测试后门。组合验证用 Go overlay 映射 12 个 Go 文件，capture_ui.go 仅按两个搜索区块叠加，无主线产品代码变更。
+
+```sh
+git diff --check b311a39
+git diff --name-only b311a39 -- '*.go' | xargs gofmt -l
+go build -p 2 ./...
+go vet -p 2 ./...
+go test -p 2 -exec=/usr/bin/true -run '^$' ./...
+```
+
+| 复核对象 | 差异与格式 | build | vet | 测试包仅编译 |
+| --- | --- | --- | --- | --- |
+| UI `23b75e2` | 0，无输出 | 0 | 0 | 0 |
+| Search `f0bd3d3` | 0，无输出 | 0 | 0 | 0 |
+| 两路组合，Go 子命令加 -overlay | 共用文件 gofmt 无输出 | 0 | 0 | 0 |
+
+**构建级通过，测试未跑。** 未执行 doccheck 和 race。待用户确认是否逐路合入 main 及清理 §6 两个分支、工作树、临时任务文件、三个 Herdr 终端及专用空间。合入时需保留两路 LESSONS.md 的独立修订，特别是同一签名核对条目中的两次事件。
