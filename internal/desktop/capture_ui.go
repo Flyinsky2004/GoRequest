@@ -330,13 +330,14 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 		activeCount, recordsTotal = 0, len(ctrl.archive.Records)
 	}
 	appFilter := ctrl.selectedAppFilter()
+	searchField := ctrl.selectedSearchField()
 	sourceActive = gr59FilterRecordsByApp(sourceActive, appFilter)
 	sourceRecords = gr59FilterRecordsByApp(sourceRecords, appFilter)
 	// ActiveFlows arrive oldest-first; the shared helper walks from the end so
 	// live rows show newest-first above the retained records.
-	visibleActive, activeMatched := gr53CaptureVisibleRecords(sourceActive, ctrl.filterText, gr53CaptureMaxRenderRows)
-	visible, matched := gr53CaptureVisibleRecords(sourceRecords, ctrl.filterText, gr53CaptureMaxRenderRows)
-	filtering := strings.TrimSpace(ctrl.filterText) != "" || appFilter != capture.AppUnknown
+	visibleActive, activeMatched := gr63CaptureVisibleRecordsForField(sourceActive, ctrl.filterText, searchField, gr53CaptureMaxRenderRows)
+	visible, matched := gr63CaptureVisibleRecordsForField(sourceRecords, ctrl.filterText, searchField, gr53CaptureMaxRenderRows)
+	filtering := ctrl.hasActiveSearchFilters()
 
 	pane := ui.Column(c).Gap(10)
 	if narrow {
@@ -383,18 +384,6 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 		})
 		a.gr60RenderCaptureAutoSaveRow(c, p, m)
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			uikit.TextInput(c, &ctrl.filterText).Grow(1).MinWidth(0).Placeholder(m.FilterPlaceholder).Label(m.FilterPlaceholder)
-			if filtering {
-				ui.Text(c, fmt.Sprintf(m.FilteredSummaryFmt, activeMatched+matched)).FontSize(11).TextColor(p.Muted).SingleLine().Shrink(0)
-			}
-			if ctrl.filterText != "" || appFilter != capture.AppUnknown {
-				if uikit.ActionCursor(ui.Button(c, m.ClearFilter)).Clicked() {
-					ctrl.filterText = ""
-					ctrl.appFilterIndex = 0
-				}
-			}
-		})
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, m.AppFilterLabel).FontSize(11).TextColor(p.Muted).Shrink(0)
 			idx := ctrl.appFilterIndex
 			entries := make([]uikit.TabEntry, 0, len(gr59CaptureAppFilters))
@@ -404,9 +393,10 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 			seg, changed := uikit.Segments(c, p, &idx, entries)
 			seg.Grow(1).MinWidth(0)
 			if changed {
-				ctrl.appFilterIndex = idx
+				ctrl.setAppFilterIndex(idx)
 			}
 		})
+		a.gr63RenderCaptureSearchBar(c, p, m, ctrl, narrow, filtering, activeMatched+matched)
 		if matched > len(visible) {
 			uikit.HintText(c, p, uikit.NoticeInfo, fmt.Sprintf(m.RenderCapFmt, len(visible), matched, capture.MaxRecords))
 		}

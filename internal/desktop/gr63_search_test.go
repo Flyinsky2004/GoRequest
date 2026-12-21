@@ -415,8 +415,7 @@ func TestGR63SearchMessagesCoverageAndUniqueness(t *testing.T) {
 }
 
 func TestGR63SearchBarHelperLayoutAndInteraction(t *testing.T) {
-	// Standalone helper check: full gr53RenderCaptureResults integration
-	// requires applying integration.patch to internal/desktop/capture_ui.go.
+	// Exercise the field selector independently of the record list.
 	if w := gr63SearchContentWidth(840, false); w != 503 {
 		t.Fatalf("wide 840 content width = %g, want 503", w)
 	}
@@ -552,7 +551,7 @@ func TestGR63SearchBarHelperLayoutAndInteraction(t *testing.T) {
 func TestGR63SearchInputKeepsFocusAcrossMetaTransitions(t *testing.T) {
 	// Standalone helper regression for the GR63-Search focus loss when
 	// hasMeta flips false -> true -> false or crosses the 600-DIP stacking
-	// threshold. Full capture_ui.go wiring still requires integration.patch.
+	// threshold within each page layout.
 	records := gr63TestRecords()
 	for _, lang := range []language{langEnglish, langSimplifiedChinese} {
 		for _, startW := range []int{1440, 840, 540} {
@@ -658,7 +657,11 @@ func TestGR63SearchInputKeepsFocusAcrossMetaTransitions(t *testing.T) {
 
 				// Crossing the 600-DIP stacking threshold while focused must preserve focus too.
 				nextW := 1440
-				if startW >= 1000 {
+				if startW < 840 {
+					// Keep the narrow page parent. At 760 the search bar
+					// has 732 DIP and places the count back on the first row.
+					nextW = 760
+				} else if startW >= 1000 {
 					nextW = 840
 				}
 				tt.SetSize(nextW, 600)

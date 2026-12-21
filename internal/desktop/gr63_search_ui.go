@@ -71,7 +71,6 @@ func (a *App) gr63RenderCaptureSearchBar(c *ui.Context, p uikit.Palette, m *gr53
 				ctrl.setSearchField(next)
 				field = ctrl.selectedSearchField()
 				canReset = ctrl.canResetSearchFilters()
-				hasMeta = filtering || canReset
 			}
 		}
 	}
