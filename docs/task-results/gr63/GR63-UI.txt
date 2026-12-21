@@ -1,0 +1,36 @@
+派工阶段记录，提交号为变基前哈希。最终交付和已合入的变更见 docs/parallel-work-plan.md §63.2。
+
+GR63-UI 交付结果（YOLO 构建级，测试未执行）
+
+提交
+- 分支：claude/gr63-ui，起点 b311a39
+- 本地提交：b9d1201fd32709b96d0043f7b41c4944bde49607
+  feat(gr63): fix capture density rows and cramped controls
+- 提交后 git status --short 仅剩 `?? SPEC.md`；未提交 SPEC.md、result.txt 或临时文件。
+
+改动文件（全部在白名单内，新增测试除外）
+- internal/desktop/capture_ui.go：记录行只创建一个带 key 的 Column 根（紧凑设 48 DIP、Gap 2、Padding 6/10、Shrink 0；舒适保留 Gap 3、Padding 8/10 和内容高度）；标题栏按窗口/栏宽和实际文案宽度决定计数是否换排；导出/历史独立动作行按钮间距 6→8。筛选行与协议行未改。
+- internal/desktop/gr62c_capture_ui.go：密度切换按当前语言较长标签实测宽度加 14 DIP/格留白（中文最小格 60，总宽约 124；英文按 Comfortable 实测，约 200+）显式定宽并 Shrink(0)；保留原 gr62cRenderDensitySwitch 签名，新增 gr63DensitySwitchElement 供测试测几何。
+- internal/desktop/import_export_ui.go：冲突策略改为 uikit.Select 下拉并 FillWidth，按 PolicyFail/PolicyRename/PolicyOverwrite/PolicySkip 顺序读写 st.ConflictPolicyIdx；越界索引显示首个（Fail）选项且不写回，变更且 StagedPlan 非空时仍 StageImportPreview 一次。来源三项按实测宽度决定保留 SimpleSegmented 或降级为同序 Select；来源切换仍执行原有默认策略、失效和清空逻辑。
+- internal/desktop/settings.go：分类列表列间距 2→4，行高 30、内边距、滚动和键盘语义不变。
+- internal/desktop/gr63_ui_test.go（新增）：紧凑唯一行/舒适回退、双语密度控件几何与点击、460/540/840/1024/1320 标题与长计数换排、设置分类间距与末项可见、导入策略下拉映射/越界安全、来源选择器双语切换回归源码。
+- LESSONS.md：按同类条目更新“调用已有接口前核实签名”，记录本次 Element.Bounds 误传上下文参数（Seen 2×，2026-12-21）。
+
+实际执行的命令与结果（逐条核对退出状态）
+- gofmt -w internal/desktop/capture_ui.go internal/desktop/gr62c_capture_ui.go internal/desktop/import_export_ui.go internal/desktop/settings.go internal/desktop/gr63_ui_test.go：退出 0。
+- go build ./internal/desktop：退出 0（编辑过程中的增量检查）。
+- go vet -p 2 ./internal/desktop：退出 0。
+- go test -p 2 -exec=/usr/bin/true -run '^$' ./internal/desktop：退出 0（仅测试源码编译）。
+- git diff --cached --check：退出 0。
+- git diff --check b311a39：退出 0。
+- git diff --name-only b311a39 -- '*.go' | xargs gofmt -l：无输出，退出 0。
+- go build -p 2 ./...：退出 0。
+- go vet -p 2 ./...：退出 0。
+- go test -p 2 -exec=/usr/bin/true -run '^$' ./...：全部包 ok 或无测试文件，退出 0；用 true 替代执行，未运行任何用例（含 doccheck、race）。
+
+未完成/待验证
+- 未启动真实应用、未运行任何测试或 UI 用例、未录屏、未做人工目视；密度、标题换排、下拉弹层和设置间距仅构建级与源码断言，实机/交互效果待验。
+- 导入下拉的实际弹层位置、字体裁切与 1024×660 下 modal 底部是否仍完整，需集成人实机确认。
+- 既有白名单外用例 internal/desktop/import_export_test.go:126 直接点击 “Copy with New ID”；策略改为下拉后需先点击当前策略触发器（如 “Block on Conflict”）再选该选项，本卡未修改该文件，请集成人更新。
+- 来源选择器是否降级为下拉取决于运行时字体实测宽度；英文 1024 宽预计降级，中文预计保留分段控件，均未实机确认。
+- 未修改 capture_controller.go、capture_i18n.go、共享 uikit、任务表或既有测试；搜索和协议栏原文保持，可供另一路搜索栏接线补丁应用。

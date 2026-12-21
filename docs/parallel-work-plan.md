@@ -142,8 +142,8 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR63-UI | Claude Code | `../.worktrees/gr63-ui` / `claude/gr63-ui` | 待集成 | `b9d1201`、`23b75e2` | Herdr `t1rj`，见 §63 |
-| GR63-Search | agy | `../.worktrees/gr63-search` / `agy/gr63-search` | 待集成 | `6f33c9a`、`22d6c24`、`f0bd3d3` | Herdr `t1rh`，见 §63 |
+| GR63-UI | Claude Code | `../.worktrees/gr63-ui` / `claude/gr63-ui`（已清理） | 待验收（已合入，构建级通过） | `b9d1201`、`23b75e2` / `d2e1bf5`、`f3583a7` | Herdr `t1rj` 已关闭，见 §63.2 |
+| GR63-Search | agy | `../.worktrees/gr63-search` / `agy/gr63-search`（已清理） | 待验收（已合入，构建级通过） | `6f33c9a`、`22d6c24`、`f0bd3d3` / `6f9f164`、`2495dfe`、`53c0d9b` | Herdr `t1rh` 已关闭，见 §63.2 |
 | GR62-Q | Claude Code | `../.worktrees/gr62-q` / `claude/gr62-q`（已清理） | 待验收（已合入，构建级通过） | `cf66910`、`9435093`、`b68fa5f` / `98df5ef`、`8d1e028`、`a394200` | Herdr `t1pn` 已关闭；UX01，见 §62 |
 | GR62-R | Claude Code | `../.worktrees/gr62-r` / `claude/gr62-r`（已清理） | 待验收（已合入，构建级通过） | `e1ed08a`、`7ee52fa`、`94a398b` / `813db6c`、`04e91f0`、`4a2b9bf` | Herdr `t1pp` 已关闭；UX02、03、09、16，见 §62 |
 | GR62-H | Claude Code | `../.worktrees/gr62-h` / `claude/gr62-h`（已清理） | 待验收（已合入，构建级通过） | `fe62e3b`、`2e708d3`、`9cded0e` / `bb93e99`、`cf2e8ab`、`16289fa` | Herdr `t1pq` 已关闭；UX04、07、08，见 §62 |
@@ -1923,7 +1923,7 @@ Herdr 专用空间 `GoRequest · GR63`（`sp390e9d8f577805f7fafa650547217f7a`）
 
 ### 63.1 分支验收与原生预览（2026-12-22）
 
-两路已领取、实现并完成构建级复核，尚未合入。GR63-UI 首轮 `b9d1201` 修正重复行和密度控件。静态复核发现独立组件夹具未初始化控制器、中文断言写死英文以及旧导入用例未打开下拉菜单。返修增加授权 import_export_test.go 和 u21_u25_integration_test.go 的选择操作。Claude Code 返修 30 分钟超时，主会话确认终端 idle 后接手，核对改动、修正复盘和计数字重，重新验证并提交 `23b75e2`。该树 result.txt 仅记录首轮。
+分支验收时两路均已实现并完成构建级复核。GR63-UI 首轮 `b9d1201` 修正重复行和密度控件。静态复核发现独立组件夹具未初始化控制器、中文断言写死英文以及旧导入用例未打开下拉菜单。返修增加授权 import_export_test.go 和 u21_u25_integration_test.go 的选择操作。Claude Code 返修 30 分钟超时，主会话确认终端 idle 后接手，核对改动、修正复盘和计数字重，重新验证并提交 `23b75e2`。该树 result.txt 仅记录首轮。
 
 GR63-Search 首轮 `6f33c9a` 在宽 540、840 的通用搜索里输入首字后丢失焦点。返修 `22d6c24` 固定输入框父节点。主会话在搜索分支以 `f0bd3d3` 接入活动流、已完成和离线列表，修正缩放夹具，使它仅跨搜索栏的换行阈值。该树 integration.patch 已接入，不要重复应用。
 
@@ -1951,4 +1951,12 @@ go test -p 2 -exec=/usr/bin/true -run '^$' ./...
 | Search `f0bd3d3` | 0，无输出 | 0 | 0 | 0 |
 | 两路组合，Go 子命令加 -overlay | 共用文件 gofmt 无输出 | 0 | 0 | 0 |
 
-**构建级通过，测试未跑。** 未执行 doccheck 和 race。待用户确认是否逐路合入 main 及清理 §6 两个分支、工作树、临时任务文件、三个 Herdr 终端及专用空间。合入时需保留两路 LESSONS.md 的独立修订，特别是同一签名核对条目中的两次事件。
+**构建级通过，测试未跑。** 未执行 doccheck 和 race。合并与清理结果见 §63.2。
+
+### 63.2 本地合并与清理（2026-12-22）
+
+用户确认合并与清理后，先将 UI 变基到 `b89e561` 并快进到 `f3583a7`，再将 Search 变基到该版本并快进到 `53c0d9b`。§6 按顺序列出变基前后哈希。[UI 首轮交付](task-results/gr63/GR63-UI.txt) 和 [Search 交付](task-results/gr63/GR63-Search.txt) 保留原始阶段结论，超时接手、接线与用例修订以 §63.1 和合入提交为准。没有归档临时补丁。
+
+唯一变基冲突位于 LESSONS.md，已合并两路参数签名错误的证据并保留全部新增条目。合入的 12 个 Go 文件与 §63.1 组合预览的实际源码逐个比对，内容一致。两次快进后及最终主线均按 §63.1 执行差异、格式、构建、vet 和测试包编译，退出码均为 0。**构建级通过，测试未跑**，真实流量与实机交互仍未验收。
+
+已关闭 GR63 专用空间与 `t1rg`、`t1rh`、`t1rj`，活动空间和终端列表均无残留。已删除两路工作树、任务临时文件与已合入分支，git worktree list 仅余 main。未推送、未打包或替换已安装应用。

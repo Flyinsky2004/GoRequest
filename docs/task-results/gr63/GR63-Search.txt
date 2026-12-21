@@ -1,0 +1,79 @@
+派工阶段记录，提交号为变基前哈希。最终交付和已合入的变更见 docs/parallel-work-plan.md §63.2。
+
+# GR63-Search Delivery Result
+
+## Status
+- Mode: YOLO build-level only (NO tests executed, including doccheck and `-race`).
+- Branch: `agy/gr63-search`
+- Baseline commit: `b311a39`
+- Initial commit (rejected by native overlay check for focus loss at 840/540): `6f33c9a` (`6f33c9aa43905e388d55af6dc4eebe8f3ddbbfa8`)
+- Rework commit (HEAD): `22d6c24` (`22d6c24163c717e87e4b0236094a3491e8ca41a5`)
+- Rework commit message: `fix(gr63-search): keep search bar hierarchy stable to preserve input focus`
+- Working tree after commit: only untracked `SPEC.md`, `result.txt`, `integration.patch`, `.gr63-staging/`. Real `internal/desktop/capture_ui.go` is untouched.
+
+## Rework Summary (Round 1 Rejection Fix)
+- Problem reported by main session native overlay check on `6f33c9a`: with protocol = All, field = General, initial empty query, at widths `840` and `540`, clicking the search input and calling `Type("a")` Frame, `Type("p")` Frame, `Type("i")` Frame produced `a false`, `a false`, `a false` (`filterText` and `Focused`), while `1440` passed with `api true`.
+- Root cause: `gr63RenderCaptureSearchBar` in `internal/desktop/gr63_search_ui.go` branched between top-level `ui.Row` (`!stacked`) and `ui.Column -> ui.Row` (`stacked = hasMeta && contentW < 600`). Typing `"a"` flipped `hasMeta` from `false` to `true`, changing the widget tree topology at `840`/`540` and causing MyGo to drop `TextInput` identity and keyboard focus.
+- Fix in `22d6c24`:
+  - `internal/desktop/gr63_search_ui.go`: always renders `ui.Column(c).Key("gr63-search-bar")` -> `ui.Row(c).Key("gr63-search-primary")` -> `[renderSelect(), renderInput()]` at every width and filter state. Only count and Reset toggle between trailing children of `gr63-search-primary` (`!stacked`) and sibling `ui.Row(c).Key("gr63-search-meta")` (`stacked`). No `AutoFocus()` added.
+  - `internal/desktop/gr63_search_test.go`: added `TestGR63SearchInputKeepsFocusAcrossMetaTransitions` (compiled only, NOT executed) covering EN & ZH at widths `1440`, `840`, `540`: no initial auto-focus, click focus, char-by-char `Type("a")`/`Type("p")`/`Type("i")` with `filterText` + `Focused` checks, expected stacked vs single-row geometry (6 matches for `"api"`), char-by-char `KeyBackspace` back to `""` keeping focus, re-typing `"x"`/`"y"`, resizing across the `600` content-width threshold (`1440 <-> 840`/`540`) + `Type("z")`, and programmatic clear + `Type("k")`.
+  - `LESSONS.md`: appended new entry on keeping focused interactive controls inside a stable keyed container topology (4 bullets, matching `internal/doccheck/doccheck_test.go` template by manual inspection; `doccheck` test NOT executed), and updated the existing parameter-type entry (`Seen 2× (2026-11-10, 2026-12-21).`) for the transient `float32`/`int` vet failure caught and fixed before commit.
+
+## Changed Files (Cumulative vs `b311a39`, Committed)
+- Modified: `internal/desktop/capture_controller.go` (`6f33c9a`)
+  - Added `searchField gr63SearchField` to `gr53CaptureController`.
+  - Kept `gr53CaptureVisibleRecords(records, targetFilter, limit)` delegating to `gr63CaptureVisibleRecordsForField(records, targetFilter, gr63FieldAll, limit)`.
+  - Added `selectedSearchField`, `setAppFilterIndex`, `setSearchField`, `resetCaptureFilters`, `hasActiveSearchFilters`, `canResetSearchFilters`.
+- Added: `internal/desktop/gr63_search.go` (`6f33c9a`)
+  - Stable unexported `gr63SearchField` enum, per-protocol field table (cloned slices), `gr63NormalizeSearchField`, single-pass `gr63CompileQuery`, protocol-verified `gr63MatchesField` / `gr63CaptureVisibleRecordsForField` (no guessing for SNI, exact match for method/DNS type/status/port with `net.SplitHostPort` IPv6 support, pre-cap match counting).
+- Added: `internal/desktop/gr63_search_i18n.go` (`6f33c9a`)
+  - Card-private EN/ZH `gr63SearchMessages`, labels, targeted placeholders (general keeps `m.FilterPlaceholder`), tooltips, and `gr63SearchFieldByLabel`.
+- Added & updated: `internal/desktop/gr63_search_ui.go` (`6f33c9a`, `22d6c24`)
+  - Stable `Column("gr63-search-bar") -> Row("gr63-search-primary") -> [Select, Input]` hierarchy at all widths/states; `Width(136)` select, `Grow(1).MinWidth(0)` input, 8 DIP gap, `contentW < 600` meta-row stacking (`gr63-search-meta`).
+- Added & updated: `internal/desktop/gr63_search_test.go` (`6f33c9a`, `22d6c24`)
+  - Table-driven matching, parser, controller, i18n, standalone search-bar helper, and `TestGR63SearchInputKeepsFocusAcrossMetaTransitions` (compiled only, NOT executed).
+- Modified: `LESSONS.md` (`22d6c24`)
+  - Updated existing parameter-type entry (`Seen 2×`) and appended new stable-hierarchy/focus-retention entry (`Seen 1×`).
+
+## Temporary Deliverables (Untracked, Not Committed, Retained)
+- `integration.patch`: unchanged minimal 2-hunk patch against `internal/desktop/capture_ui.go` strictly inside `gr53RenderCaptureResults`. Still passes `git apply --check integration.patch`.
+- `.gr63-staging/capture_ui.go` and `.gr63-staging/overlay.json`: unchanged Go overlay mapping `internal/desktop/capture_ui.go` outside Go package scan paths.
+
+## Commands Executed & Results
+### Initial Round (`6f33c9a`)
+- `gofmt -w ...` — exit 0.
+- `diff -u --label a/internal/desktop/capture_ui.go --label b/internal/desktop/capture_ui.go internal/desktop/capture_ui.go .gr63-staging/capture_ui.go > integration.patch` — exit 1 (expected diff).
+- `git apply --check integration.patch` — exit 0.
+- `git diff --check b311a39`, `git diff --cached --check`, `gofmt -l` — exit 0, empty output.
+- Baseline `go build -p 2 ./...`, `go vet -p 2 ./...`, `go test -p 2 -exec=/usr/bin/true -run '^$' ./...` — all exit 0.
+- Overlay `go build`, `go vet`, `go test -exec=/usr/bin/true -run '^$'` with `-overlay=.gr63-staging/overlay.json` — all exit 0.
+- `git commit` — exit 0 (`6f33c9a`).
+
+### Rework Round (`22d6c24`)
+1. `gofmt -w internal/desktop/gr63_search_ui.go internal/desktop/gr63_search_test.go` — exit 0.
+2. `git diff --check b311a39` — exit 0 (`DIFF_CHECK_EXIT:0`), empty output.
+3. `git diff --name-only b311a39 -- '*.go' | xargs gofmt -l` — exit 0 (`GOFMT_EXIT:0`), empty output.
+4. `git apply --check integration.patch` — exit 0 (`APPLY_CHECK:0`).
+5. First rework check attempt:
+   - `go build -p 2 ./...` — exit 0 (`BUILD_EXIT:0`).
+   - `go vet -p 2 ./...` — exit 1 (`VET_EXIT:1`): `internal/desktop/gr63_search_test.go:588:30: cannot use startW (variable of type float32) as int value in argument to ui.NewTester`.
+   - Fix: checked `ui.NewTester` / `(*ui.Tester).SetSize` signatures in `mygo@v0.7.4/ui/headless.go`, changed `startW` and `nextW` to `int` (and `%g` to `%d`), and updated `LESSONS.md` existing parameter-type entry.
+6. Final rework verification (after fix):
+   - `gofmt -w internal/desktop/gr63_search_ui.go internal/desktop/gr63_search_test.go` — exit 0.
+   - `git diff --check b311a39` — exit 0 (`DIFF_CHECK_EXIT:0`), empty output.
+   - `git diff --name-only b311a39 -- '*.go' | xargs gofmt -l` — exit 0 (`GOFMT_EXIT:0`), empty output.
+   - `git apply --check integration.patch` — exit 0 (`APPLY_CHECK:0`).
+   - `go build -p 2 ./...` — exit 0 (`BUILD_EXIT:0`).
+   - `go vet -p 2 ./...` — exit 0 (`VET_EXIT:0`).
+   - `go test -p 2 -exec=/usr/bin/true -run '^$' ./...` — exit 0 (`TEST_COMPILE_EXIT:0`).
+   - `go build -overlay=.gr63-staging/overlay.json -p 2 ./...` — exit 0 (`OVERLAY_BUILD_EXIT:0`).
+   - `go vet -overlay=.gr63-staging/overlay.json -p 2 ./...` — exit 0 (`OVERLAY_VET_EXIT:0`).
+   - `go test -overlay=.gr63-staging/overlay.json -p 2 -exec=/usr/bin/true -run '^$' ./...` — exit 0 (`OVERLAY_TEST_COMPILE_EXIT:0`).
+7. `git add LESSONS.md internal/desktop/gr63_search_ui.go internal/desktop/gr63_search_test.go` — exit 0.
+8. `git diff --cached --check` — exit 0 (`CACHED_CHECK_EXIT:0`), empty output.
+9. `git commit -m "fix(gr63-search): keep search bar hierarchy stable to preserve input focus"` — exit 0 (`22d6c24`).
+
+## Unfinished Items, Limitations & Pending Verification
+- `integration.patch` is retained untracked and NOT applied to real `internal/desktop/capture_ui.go`; main session must re-run native overlay verification for `840`/`540`/`1440` char-by-char typing, backspace/clear + re-typing, and resize across 600 content width, then apply `integration.patch` serially alongside parallel CC edits and remove `integration.patch` and `.gr63-staging/`.
+- NO tests were executed (YOLO build-level only). All tests in `internal/desktop/gr63_search_test.go` (including `TestGR63SearchInputKeepsFocusAcrossMetaTransitions`), existing capture tests, `-race`, and `go test ./internal/doccheck` remain UNVERIFIED at runtime.
+- Native window visual checks (EN/ZH label fit in 136-DIP trigger, dropdown popup animation, light/dark themes, keyboard/focus traversal, 5-row compact height after CC layout changes), live traffic / offline PCAP checks, and Windows/macOS font metrics remain pending.
