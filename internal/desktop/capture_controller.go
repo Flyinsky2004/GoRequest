@@ -68,9 +68,11 @@ type gr53CaptureController struct {
 	passiveIfaces     []capture.PassiveInterface
 	passiveTargetText string // optional remote IPv4 filter in ModePassive
 
-	// Target filter applied to rendered results (always editable). It matches
-	// the visible record summary via gr62cMatchesQuery.
-	filterText string
+	// Target filter applied to rendered results (always editable). In general
+	// mode it matches the visible record summary via gr62cMatchesQuery; when a
+	// protocol-specific field is chosen it inspects only that metadata field.
+	filterText  string
+	searchField gr63SearchField
 
 	// GR62-C temporary results layout: record-row density (0 compact,
 	// 1 comfortable) and the docked detail split. These are per-window UI
@@ -1153,21 +1155,7 @@ func gr53CaptureStopWorker(sess gr53CaptureSession, gen uint64, ownerKey weak.Po
 // gr62cMatchesQuery), orders newest-first, and caps rendered rows at limit. It
 // returns the capped rows and the total number of matching records.
 func gr53CaptureVisibleRecords(records []capture.Record, targetFilter string, limit int) (visible []capture.Record, matched int) {
-	if limit <= 0 {
-		limit = gr53CaptureMaxRenderRows
-	}
-	q := strings.ToLower(strings.TrimSpace(targetFilter))
-	for i := len(records) - 1; i >= 0; i-- {
-		rec := records[i]
-		if q != "" && !gr62cMatchesQuery(rec, q) {
-			continue
-		}
-		matched++
-		if len(visible) < limit {
-			visible = append(visible, rec)
-		}
-	}
-	return visible, matched
+	return gr63CaptureVisibleRecordsForField(records, targetFilter, gr63FieldAll, limit)
 }
 
 // --- GR59 flow inspection, offline archives and local history ---------------
@@ -1189,6 +1177,57 @@ func (c *gr53CaptureController) selectedAppFilter() capture.AppProto {
 		return capture.AppUnknown
 	}
 	return gr59CaptureAppFilters[c.appFilterIndex]
+}
+
+func (c *gr53CaptureController) selectedSearchField() gr63SearchField {
+	if c == nil {
+		return gr63FieldAll
+	}
+	return gr63NormalizeSearchField(c.selectedAppFilter(), c.searchField)
+}
+
+// setAppFilterIndex switches the protocol filter and keeps the current search
+// field only if it still applies to the new protocol; otherwise it falls back
+// to general search while preserving filterText.
+func (c *gr53CaptureController) setAppFilterIndex(idx int) {
+	if c == nil {
+		return
+	}
+	if idx < 0 || idx >= len(gr59CaptureAppFilters) {
+		idx = 0
+	}
+	c.appFilterIndex = idx
+	c.searchField = gr63NormalizeSearchField(c.selectedAppFilter(), c.searchField)
+}
+
+func (c *gr53CaptureController) setSearchField(field gr63SearchField) {
+	if c == nil {
+		return
+	}
+	c.searchField = gr63NormalizeSearchField(c.selectedAppFilter(), field)
+}
+
+func (c *gr53CaptureController) resetCaptureFilters() {
+	if c == nil {
+		return
+	}
+	c.filterText = ""
+	c.appFilterIndex = 0
+	c.searchField = gr63FieldAll
+}
+
+func (c *gr53CaptureController) hasActiveSearchFilters() bool {
+	if c == nil {
+		return false
+	}
+	return strings.TrimSpace(c.filterText) != "" || c.selectedAppFilter() != capture.AppUnknown
+}
+
+func (c *gr53CaptureController) canResetSearchFilters() bool {
+	if c == nil {
+		return false
+	}
+	return c.filterText != "" || c.selectedAppFilter() != capture.AppUnknown || c.selectedSearchField() != gr63FieldAll
 }
 
 // gr59RecordAppProto resolves the effective application protocol of a flow
