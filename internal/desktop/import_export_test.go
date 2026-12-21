@@ -122,7 +122,12 @@ func TestDesktopImportModalPostmanConflictPolicyAndOpenAPITriage(t *testing.T) {
 		t.Fatalf("expected [BLOCKED] on duplicate import under default fail policy; texts=%v", tt.Texts())
 	}
 
-	// Switch conflict policy to "Copy with New ID"
+	// Switch conflict policy to "Copy with New ID": the four strategies live
+	// in a drop-down now, so open the closed trigger first.
+	if err := tt.Click("Block on Conflict"); err != nil {
+		t.Fatalf("open conflict strategy drop-down: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click("Copy with New ID"); err != nil {
 		t.Fatalf("click Copy with New ID: %v", err)
 	}

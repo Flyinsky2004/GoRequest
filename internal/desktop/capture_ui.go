@@ -498,14 +498,16 @@ func gr63ResultsTitleCountsFit(c *ui.Context, m *gr53CaptureMessages, m2 *gr62cC
 	if !narrow {
 		available = windowWidth - gr60CaptureHistorySidebarWidth - gr63WideHistoryDivider - 2*gr63WideResultsPadding
 	}
+	// The title is painted at 700 weight while the counts inherit the theme's,
+	// so each is measured at the weight it actually renders at.
 	textWidth := func(text string, size float32, weight int) float32 {
 		w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight})
 		return w
 	}
 	need := textWidth(m.ResultsTitle, 14, 700) + gr63ResultsTitleGap +
 		gr63DensitySwitchWidth(c, m2) + gr63ResultsTitleGap +
-		textWidth(fmt.Sprintf(m.ActiveFlowsFmt, activeCount), 11, 400) + gr63ResultsTitleGap +
-		textWidth(fmt.Sprintf(m.RecordsSummaryFmt, recordsTotal, capture.MaxRecords), 11, 400)
+		textWidth(fmt.Sprintf(m.ActiveFlowsFmt, activeCount), 11, 0) + gr63ResultsTitleGap +
+		textWidth(fmt.Sprintf(m.RecordsSummaryFmt, recordsTotal, capture.MaxRecords), 11, 0)
 	return need <= available
 }
 

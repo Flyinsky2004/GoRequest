@@ -81,7 +81,7 @@ func (a *App) importModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 	p := uikit.PaletteFor(t)
 
 	ui.Modal(c, &st.ImportOpen, func() {
-		ui.Column(c).Width(780).MaxHeight(680).Gap(10).Padding(18).
+		ui.Column(c).Width(gr63ImportModalWidth).MaxHeight(680).Gap(10).Padding(gr63ImportModalPadding).
 			Background(p.BG).Radius(12).BorderWidth(1).BorderColor(p.Hairline).Children(func() {
 			// Header row
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
@@ -458,15 +458,21 @@ func gr63ImportSelectorColumnWidth() float32 {
 }
 
 // gr63ImportSourceSegmentedFits reports whether the three source labels fit
-// the shared segmented control inside one half-column. When they do not, the
-// modal uses a drop-down so no localized label is clipped.
+// the shared segmented control inside one half-column. Its cells all share one
+// width — the longest label plus both cell paddings — so the check sizes every
+// cell from the longest label; summing the labels would pass a column that
+// clips the longest one. When they do not fit, the modal uses a drop-down.
 func gr63ImportSourceSegmentedFits(c *ui.Context, labels []string) bool {
-	var need float32
+	if len(labels) == 0 {
+		return true
+	}
+	var longest float32
 	for _, label := range labels {
 		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: 13, Weight: 600})
-		need += w + 2*gr63ImportCellPadding
+		longest = max(longest, w)
 	}
-	need += float32(len(labels)-1)*gr63ImportCellGap + 2*gr63ImportTrackInset
+	need := float32(len(labels))*(longest+2*gr63ImportCellPadding) +
+		float32(len(labels)-1)*gr63ImportCellGap + 2*gr63ImportTrackInset
 	return need <= gr63ImportSelectorColumnWidth()
 }
 

@@ -74,27 +74,37 @@ func TestU21U22U23ProjectMenuGenericImportSourceSwitchAndRepeatedCURLChinese(t *
 			st.ImportOpen, st.ImportSourceKind, st.ConflictPolicyIdx)
 	}
 
-	if err := tt.Click(a.interopMsg().SourceCURL); err != nil {
-		t.Fatalf("switch source to cURL in modal: %v", err)
+	// The source selector is a segmented control when all three labels fit
+	// its half-column and a drop-down otherwise. The closed drop-down shows
+	// only the current source, so open it first when the next label is not
+	// visible yet.
+	im := a.interopMsg()
+	switchSource := func(current, next string) {
+		t.Helper()
+		if _, ok := tt.Find(next); !ok {
+			if err := tt.Click(current); err != nil {
+				t.Fatalf("open source drop-down showing %q: %v", current, err)
+			}
+			tt.Frame()
+		}
+		if err := tt.Click(next); err != nil {
+			t.Fatalf("switch source to %q: %v", next, err)
+		}
+		tt.Frame()
 	}
-	tt.Frame()
+
+	switchSource(im.SourcePostman, im.SourceCURL)
 	if st.ImportSourceKind != ImportSourceCURL || st.ConflictPolicyIdx != 1 {
 		t.Fatalf("switching modal source to cURL must default policy to Copy(1): source=%d policy=%d",
 			st.ImportSourceKind, st.ConflictPolicyIdx)
 	}
 
 	// Switching to Portable Bundle resets default policy to Fail(0), and back to cURL sets Copy(1).
-	if err := tt.Click(a.interopMsg().SourcePortableBundle); err != nil {
-		t.Fatalf("switch source to Portable Bundle: %v", err)
-	}
-	tt.Frame()
+	switchSource(im.SourceCURL, im.SourcePortableBundle)
 	if st.ConflictPolicyIdx != 0 {
 		t.Fatalf("switching modal source to Portable Bundle must default policy to Fail(0), got %d", st.ConflictPolicyIdx)
 	}
-	if err := tt.Click(a.interopMsg().SourceCURL); err != nil {
-		t.Fatalf("switch source back to cURL: %v", err)
-	}
-	tt.Frame()
+	switchSource(im.SourcePortableBundle, im.SourceCURL)
 	if st.ConflictPolicyIdx != 1 {
 		t.Fatalf("switching modal source back to cURL must default policy to Copy(1), got %d", st.ConflictPolicyIdx)
 	}
