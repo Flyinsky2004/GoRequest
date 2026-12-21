@@ -351,13 +351,25 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 		if ctrl.archive != nil {
 			a.gr59RenderCaptureOfflineBanner(c, p, m, ctrl)
 		}
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, m.ResultsTitle).FontSize(14).FontWeight(700).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			a.gr62cRenderDensitySwitch(c, p, ctrl)
+		windowWidth, _ := c.Size()
+		countsSameRow := gr63ResultsTitleCountsFit(c, m, m2, narrow, windowWidth, activeCount, recordsTotal)
+		counts := func() {
 			ui.Text(c, fmt.Sprintf(m.ActiveFlowsFmt, activeCount)).FontSize(11).TextColor(p.Muted).SingleLine()
 			ui.Text(c, fmt.Sprintf(m.RecordsSummaryFmt, recordsTotal, capture.MaxRecords)).FontSize(11).TextColor(p.Muted).SingleLine()
+		}
+		ui.Row(c).FillWidth().Gap(gr63ResultsTitleGap).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, m.ResultsTitle).FontSize(14).FontWeight(700).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			a.gr62cRenderDensitySwitch(c, p, ctrl)
+			if countsSameRow {
+				counts()
+			}
 		})
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		if !countsSameRow {
+			// Keep the title and the full-width density switch on their row and
+			// move the counts below it instead of squeezing either control.
+			ui.Row(c).FillWidth().Gap(gr63ResultsTitleGap).AlignItems(ui.Center).Justify(ui.End).Children(counts)
+		}
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			hasPackets := ctrl.packetCount() > 0
 			if uikit.ActionCursor(ui.Button(c, m.ExportPCAP).Disabled(!hasPackets || ctrl.exporting)).Clicked() {
 				a.GR59CaptureExportPCAP()
@@ -466,6 +478,37 @@ func (a *App) gr53RenderCaptureResults(c *ui.Context, p uikit.Palette, m *gr53Ca
 	})
 }
 
+const (
+	// gr63NarrowPagePadding and gr63WideResultsPadding are the horizontal page
+	// paddings around the results pane in the narrow and wide layouts.
+	gr63NarrowPagePadding  float32 = 14
+	gr63WideResultsPadding float32 = 16
+	gr63ResultsTitleGap    float32 = 8
+	gr63WideHistoryDivider float32 = 1
+)
+
+// gr63ResultsTitleCountsFit reports whether the results title, the density
+// switch and both count labels fit on one row at the current window width.
+// The wide layout subtracts the fixed history sidebar, its divider and the
+// results pane padding; the narrow layout subtracts the page padding. When
+// they do not fit, the caller moves the counts to their own row so neither
+// the title nor the switch is squeezed.
+func gr63ResultsTitleCountsFit(c *ui.Context, m *gr53CaptureMessages, m2 *gr62cCaptureMessages, narrow bool, windowWidth float32, activeCount, recordsTotal int) bool {
+	available := windowWidth - 2*gr63NarrowPagePadding
+	if !narrow {
+		available = windowWidth - gr60CaptureHistorySidebarWidth - gr63WideHistoryDivider - 2*gr63WideResultsPadding
+	}
+	textWidth := func(text string, size float32, weight int) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight})
+		return w
+	}
+	need := textWidth(m.ResultsTitle, 14, 700) + gr63ResultsTitleGap +
+		gr63DensitySwitchWidth(c, m2) + gr63ResultsTitleGap +
+		textWidth(fmt.Sprintf(m.ActiveFlowsFmt, activeCount), 11, 400) + gr63ResultsTitleGap +
+		textWidth(fmt.Sprintf(m.RecordsSummaryFmt, recordsTotal, capture.MaxRecords), 11, 400)
+	return need <= available
+}
+
 // gr59RenderCaptureOfflineBanner shows the opened archive summary and the
 // explicit way back to the still-running live session.
 func (a *App) gr59RenderCaptureOfflineBanner(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController) {
@@ -531,7 +574,7 @@ func (a *App) gr59RenderCaptureHistoryRow(c *ui.Context, p uikit.Palette, m *gr5
 		ui.Text(c, entry.Name).FontSize(12).FontWeight(600).TextColor(p.Text).
 			FillWidth().SingleLine().Ellipsis("…").Tooltip(entry.Name)
 		ui.Text(c, gr59CaptureHistoryMeta(m, entry)).FontSize(11).TextColor(p.Muted).SingleLine().Ellipsis("…")
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			if uikit.ActionCursor(ui.Button(c, m.HistoryOpen).Disabled(ctrl.historyBusy)).Clicked() {
 				a.GR59CaptureOpenHistoryEntry(entry.ID)
 			}
@@ -604,10 +647,14 @@ func (a *App) gr59RenderCaptureRecordRow(c *ui.Context, p uikit.Palette, m *gr53
 	// comparable while the docked detail is open. The explicit switch changes
 	// only this window's state; nothing forces it back on later frames.
 	compact := ctrl != nil && ctrl.density == 0
-	row := ui.Column(c).Key(key).FillWidth().Gap(3).Padding(8, 10).Radius(6).BorderWidth(1)
+	// One keyed root per record. The densities only change this row's metrics;
+	// a second keyed Column would share the first one's state (MyGo reports
+	// two elements under one parent with one key) and take extra space.
+	row := ui.Column(c).Key(key).FillWidth().Radius(6).BorderWidth(1)
 	if compact {
-		row = ui.Column(c).Key(key).FillWidth().Height(gr62cCompactRowHeight).Gap(2).
-			Padding(6, 10).Radius(6).BorderWidth(1)
+		row.Height(gr62cCompactRowHeight).Gap(2).Padding(6, 10).Shrink(0)
+	} else {
+		row.Gap(3).Padding(8, 10)
 	}
 	rowEl := uikit.ActionCursor(row)
 	hovered := rowEl.Hovered()

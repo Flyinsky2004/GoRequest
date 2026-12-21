@@ -215,10 +215,34 @@ func (a *App) gr62cRenderOpenInRequests(c *ui.Context, m *gr53CaptureMessages, c
 	}
 }
 
-// gr62cRenderDensitySwitch is the explicit compact/comfortable row switch.
-// The controller remembers the user's choice for the window's lifetime; the
-// view never forces a density back after the first frame.
-func (a *App) gr62cRenderDensitySwitch(c *ui.Context, p uikit.Palette, ctrl *gr53CaptureController) {
+const (
+	// gr63DensityLabelPad keeps each density label away from its segment
+	// edges, so the two halves stay visually separate and neither label is
+	// clipped. gr63DensityMinCell bounds the Chinese pair, whose labels are
+	// shorter than the comfortable English one.
+	gr63DensityLabelPad   float32 = 14
+	gr63DensityMinCell    float32 = 60
+	gr63DensityTrackInset float32 = 2
+)
+
+// gr63DensitySwitchWidth is the explicit width two equal segments need for
+// the current language: the longer label plus horizontal breathing room in
+// each cell, and the segmented track's own inset. The view never shrinks the
+// switch below this width, so neither label can be truncated.
+func gr63DensitySwitchWidth(c *ui.Context, m2 *gr62cCaptureMessages) float32 {
+	measure := func(label string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: 13, Weight: 600})
+		return w
+	}
+	cell := max(measure(m2.DensityCompact), measure(m2.DensityComfortable)) + 2*gr63DensityLabelPad
+	cell = max(cell, gr63DensityMinCell)
+	return 2*cell + 2*gr63DensityTrackInset
+}
+
+// gr63DensitySwitchElement builds the compact/comfortable switch and returns
+// its track. The view entry point keeps gr62cRenderDensitySwitch's original
+// signature; tests use the returned element to check the reserved width.
+func (a *App) gr63DensitySwitchElement(c *ui.Context, p uikit.Palette, ctrl *gr53CaptureController) ui.Element {
 	m2 := a.gr62cMsg()
 	idx := 0
 	if ctrl != nil && ctrl.density == 1 {
@@ -228,10 +252,18 @@ func (a *App) gr62cRenderDensitySwitch(c *ui.Context, p uikit.Palette, ctrl *gr5
 		{Label: m2.DensityCompact},
 		{Label: m2.DensityComfortable},
 	})
-	seg.Shrink(0)
+	seg.Width(gr63DensitySwitchWidth(c, m2)).Shrink(0)
 	if changed && ctrl != nil {
 		ctrl.density = idx
 	}
+	return seg
+}
+
+// gr62cRenderDensitySwitch is the explicit compact/comfortable row switch.
+// The controller remembers the user's choice for the window's lifetime; the
+// view never forces a density back after the first frame.
+func (a *App) gr62cRenderDensitySwitch(c *ui.Context, p uikit.Palette, ctrl *gr53CaptureController) {
+	a.gr63DensitySwitchElement(c, p, ctrl)
 }
 
 // gr62cClampDockPct returns the record-pane share handed to the splitter. The

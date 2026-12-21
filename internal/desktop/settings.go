@@ -196,7 +196,7 @@ func settingsCategoryRail(c *ui.Context, p uikit.Palette, titles []string, selec
 		BorderWidth(1).BorderColor(p.Hairline).Padding(6).Clip()
 	rail.Children(func() {
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).Gap(2).FillWidth().Children(func() {
+			ui.Column(c).Gap(4).FillWidth().Children(func() {
 				for i, title := range titles {
 					i := i
 					row := uikit.ActionCursor(ui.ButtonBase(c).FillWidth().Height(30).Radius(7).

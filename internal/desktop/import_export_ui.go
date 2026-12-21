@@ -94,25 +94,52 @@ func (a *App) importModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 				}
 			})
 
-			// Source selector + Conflict strategy selector
-			ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
+			// Source selector + Conflict strategy selector. The four policy
+			// labels are too wide for one row, so the policy is a drop-down;
+			// the three source labels fall back to one too when their
+			// localized text no longer fits the half-column.
+			applySourceChange := func(kind int) {
+				st.ImportSourceKind = kind
+				st.ConflictPolicyIdx = defaultConflictPolicyIdx(kind)
+				st.ImportDetailsOpen = kind != ImportSourceCURL
+				st.StagedPlan = nil
+				st.ImportErr = ""
+				st.PreviewStale = false
+				st.LastImportedIDs = nil
+			}
+			ui.Row(c).FillWidth().Gap(gr63ImportSelectorGap).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
 					ui.Text(c, im.SourceLabel).FontSize(12).TextColor(p.Muted)
 					sourceLabels := []string{im.SourceCURL, im.SourcePostman, im.SourcePortableBundle}
-					if _, changed := uikit.SimpleSegmented(c, p, &st.ImportSourceKind, sourceLabels); changed {
-						st.ConflictPolicyIdx = defaultConflictPolicyIdx(st.ImportSourceKind)
-						st.ImportDetailsOpen = st.ImportSourceKind != ImportSourceCURL
-						st.StagedPlan = nil
-						st.ImportErr = ""
-						st.PreviewStale = false
-						st.LastImportedIDs = nil
+					if gr63ImportSourceSegmentedFits(c, sourceLabels) {
+						if _, changed := uikit.SimpleSegmented(c, p, &st.ImportSourceKind, sourceLabels); changed {
+							applySourceChange(st.ImportSourceKind)
+						}
+					} else {
+						idx := gr63ClampIndex(st.ImportSourceKind, len(sourceLabels))
+						source := sourceLabels[idx]
+						if uikit.Select(c, &source, sourceLabels, nil).FillWidth().Changed() {
+							if next := gr63LabelIndex(sourceLabels, source); next >= 0 && next != st.ImportSourceKind {
+								applySourceChange(next)
+							}
+						}
 					}
 				})
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
 					ui.Text(c, im.ConflictPolicyLabel).FontSize(12).TextColor(p.Muted)
 					policyLabels := []string{im.PolicyFail, im.PolicyRename, im.PolicyOverwrite, im.PolicySkip}
-					if _, changed := uikit.SimpleSegmented(c, p, &st.ConflictPolicyIdx, policyLabels); changed && st.StagedPlan != nil {
-						a.StageImportPreview()
+					// An unknown stored index displays the fail policy instead
+					// of silently selecting overwrite; it is written back only
+					// after a real choice.
+					idx := gr63ClampIndex(st.ConflictPolicyIdx, len(policyLabels))
+					policy := policyLabels[idx]
+					if uikit.Select(c, &policy, policyLabels, nil).FillWidth().Changed() {
+						if next := gr63LabelIndex(policyLabels, policy); next >= 0 && next != st.ConflictPolicyIdx {
+							st.ConflictPolicyIdx = next
+							if st.StagedPlan != nil {
+								a.StageImportPreview()
+							}
+						}
 					}
 				})
 			})
@@ -409,4 +436,55 @@ func (a *App) exportModal(c *ui.Context, t *ui.Theme, st *InteropState) {
 			})
 		})
 	})
+}
+
+const (
+	gr63ImportModalWidth   float32 = 780
+	gr63ImportModalPadding float32 = 18
+	gr63ImportSelectorGap  float32 = 14
+	// The segmented control's own metrics: each cell pads 6 DIPs
+	// horizontally, cells are 2 DIPs apart, and the track insets 2 DIPs.
+	gr63ImportCellPadding float32 = 6
+	gr63ImportCellGap     float32 = 2
+	gr63ImportTrackInset  float32 = 2
+)
+
+// gr63ImportSelectorColumnWidth is the width of one half of the import
+// modal's source/policy row: the modal's content width minus its 1 DIP border
+// per side, split across the two columns and their gap.
+func gr63ImportSelectorColumnWidth() float32 {
+	inner := gr63ImportModalWidth - 2*gr63ImportModalPadding - 2
+	return (inner - gr63ImportSelectorGap) / 2
+}
+
+// gr63ImportSourceSegmentedFits reports whether the three source labels fit
+// the shared segmented control inside one half-column. When they do not, the
+// modal uses a drop-down so no localized label is clipped.
+func gr63ImportSourceSegmentedFits(c *ui.Context, labels []string) bool {
+	var need float32
+	for _, label := range labels {
+		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: 13, Weight: 600})
+		need += w + 2*gr63ImportCellPadding
+	}
+	need += float32(len(labels)-1)*gr63ImportCellGap + 2*gr63ImportTrackInset
+	return need <= gr63ImportSelectorColumnWidth()
+}
+
+// gr63ClampIndex keeps an out-of-range stored index on the first option so a
+// corrupt value never displays as a destructive choice.
+func gr63ClampIndex(idx, n int) int {
+	if idx < 0 || idx >= n {
+		return 0
+	}
+	return idx
+}
+
+// gr63LabelIndex maps a selected localized label back to its option index.
+func gr63LabelIndex(labels []string, value string) int {
+	for i, label := range labels {
+		if label == value {
+			return i
+		}
+	}
+	return -1
 }
