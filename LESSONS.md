@@ -185,10 +185,10 @@
 - Seen 1× (2026-11-10).
 
 **调用已有接口前也要核实参数类型，不能凭变量名猜测签名。**
-- 本次集成未提交编辑中，将Plan误传给buildExecuteOptionsForTab的AuthScheme参数，编译立即失败；没有进入来源或功能提交。 2026-12-21 GR63-UI 工作区编写 `gr63_ui_test.go` 时按 Ref 的用法把 MyGo `Element.Bounds` 写成 `Bounds(c)`，测试源码编译立即报 `too many arguments in call to ...Bounds`，未进入历史提交。
-- 修复 commit：`bd1978d`（改为解析并传入实际有效AuthScheme）。 GR63-UI 在同一工作区提交前改为无参 `Bounds()`，未进入历史提交（哈希见 result.txt）。
+- 本次集成未提交编辑中，将Plan误传给buildExecuteOptionsForTab的AuthScheme参数，编译立即失败；没有进入来源或功能提交。 2026-12-21 GR63-UI 工作区编写 `gr63_ui_test.go` 时按 Ref 的用法把 MyGo `Element.Bounds` 写成 `Bounds(c)`，测试源码编译立即报 `too many arguments in call to ...Bounds`，未进入历史提交。 2026-12-21 GR63-Search 返修在 `TestGR63SearchInputKeepsFocusAcrossMetaTransitions` 中把 `float32` 传入 `ui.NewTester`/`tt.SetSize`（签名为 `int`），`go vet -p 2 ./...` 当场报错。
+- 修复 commit：`bd1978d`（改为解析并传入实际有效AuthScheme）。 GR63-UI 在同一工作区提交前改为无参 `Bounds()`，未进入历史提交（哈希见 result.txt）。 GR63-Search 在工作区提交前将 `startW`/`nextW` 改为 `int`（无独立修复 commit，哈希见 result.txt）。
 - Done right: 修改调用前读取声明与相邻调用点，随后立即编译最小相关包；静态类型错误在继续组合验证前解决，不把失败输出掩盖为通过。 Element 与 Ref 的几何读取方式不同，测试读取控件矩形前先核对 MyGo `api_gen.go` 的方法签名（`Element.Bounds()` 无参，`Ref.Bounds(c)` 需要上下文），再用测试源码编译确认。
-- Seen 2× (2026-11-10, 2026-12-21).
+- Seen 3× (2026-11-10, 2026-12-21, 2026-12-21).
 
 **HTTP取消测试的服务端必须先消费请求体，再观察断连，并在失败时清理连接。**
 - 本次集成临时TestFormal4CloseCancelsIntrospection的handler未读POST正文就等待Context.Done，出现取消断言失败并在Server.Close阻塞，最终30秒测试超时；这是测试夹具错误，不是据此证明产品取消失败。
@@ -843,3 +843,9 @@
 - 修复 commit：核对 Ctrl+C 后 hc wait 已回报 idle，重新审查完整差异并验证，接手提交 `23b75e2`。
 - Done right: 区分等待超时与任务结束。确认目标会话停止写入再暂存，检查未完成的复盘、Seen 和实际文件范围，按最终暂存内容重跑构建检查。
 - Seen 1× (2026-12-22).
+
+**响应式布局不得因显示状态切换把受焦控件在 `Row` 与 `Column→Row` 之间搬迁，否则控件身份与输入焦点会丢失。**
+- `6f33c9a`（GR63-Search 首轮）在 `internal/desktop/gr63_search_ui.go` 中按 `stacked`（`hasMeta && contentW < 600`）在顶层 `Row` 与 `Column→Row` 两套树形间切换；主会话 Go overlay 原生快照确认在宽 840、540 且协议全部/字段通用/初始空串时，点击输入框后依次 `Type("a")`、`Type("p")`、`Type("i")` 仅得到 `a false`、`a false`、`a false`（首字让 `hasMeta` 从 `false` 变为 `true`，触发树形变更导致输入框身份与焦点丢失），而宽 1440 因未切换树形正常得到 `api true`。本轮仅构建未执行测试，未在自查阶段覆盖逐字符输入。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。所有宽度与状态固定渲染 `Column("gr63-search-bar") → Row("gr63-search-primary") → [Select, Input]`，仅让计数与重置在同行尾部与第二排 `Row("gr63-search-meta")` 间切换，不自动抢焦点。
+- Done right: 始终把可交互的输入/下拉控件固定在同一带 Key 父节点的前部恒定槽位，仅条件渲染或移动其后的次级元素；回归源码补齐宽/窄（1440/840/540）点击后逐字符输入、退格与清空后再输入、跨阈值缩放时的文本与 `Focused` 断言。本轮 YOLO 仅编译，运行态待主会话复验。
+- Seen 1× (2026-12-21).

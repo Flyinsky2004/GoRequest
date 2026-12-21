@@ -97,25 +97,24 @@ func (a *App) gr63RenderCaptureSearchBar(c *ui.Context, p uikit.Palette, m *gr53
 		}
 	}
 
-	if stacked {
-		ui.Column(c).FillWidth().Gap(gr63SearchBarGap).Children(func() {
-			ui.Row(c).FillWidth().Gap(gr63SearchBarGap).AlignItems(ui.Center).Children(func() {
-				renderSelect()
-				renderInput()
-			})
-			ui.Row(c).FillWidth().Gap(gr63SearchBarGap).AlignItems(ui.Center).Children(func() {
+	// Keep Column -> Row -> [Select, Input] fixed at every width and filter
+	// state so MyGo never drops widget identity or TextInput focus when the
+	// count/Reset controls appear, disappear, or move to a second row.
+	ui.Column(c).Key("gr63-search-bar").FillWidth().Gap(gr63SearchBarGap).Children(func() {
+		ui.Row(c).Key("gr63-search-primary").FillWidth().Gap(gr63SearchBarGap).AlignItems(ui.Center).Children(func() {
+			renderSelect()
+			renderInput()
+			if !stacked {
+				renderCount()
+				renderReset()
+			}
+		})
+		if stacked {
+			ui.Row(c).Key("gr63-search-meta").FillWidth().Gap(gr63SearchBarGap).AlignItems(ui.Center).Children(func() {
 				renderCount()
 				ui.Box(c).Grow(1)
 				renderReset()
 			})
-		})
-		return
-	}
-
-	ui.Row(c).FillWidth().Gap(gr63SearchBarGap).AlignItems(ui.Center).Children(func() {
-		renderSelect()
-		renderInput()
-		renderCount()
-		renderReset()
+		}
 	})
 }

@@ -548,3 +548,138 @@ func TestGR63SearchBarHelperLayoutAndInteraction(t *testing.T) {
 		})
 	}
 }
+
+func TestGR63SearchInputKeepsFocusAcrossMetaTransitions(t *testing.T) {
+	// Standalone helper regression for the GR63-Search focus loss when
+	// hasMeta flips false -> true -> false or crosses the 600-DIP stacking
+	// threshold. Full capture_ui.go wiring still requires integration.patch.
+	records := gr63TestRecords()
+	for _, lang := range []language{langEnglish, langSimplifiedChinese} {
+		for _, startW := range []int{1440, 840, 540} {
+			name := fmt.Sprintf("%s-w%d", lang, startW)
+			t.Run(name, func(t *testing.T) {
+				a, _, w := openGR53CaptureTestProject(t, "GR63 Focus "+name)
+				a.mgr.cfg.cfg.Language = string(lang)
+				m := a.gr53CaptureMsg()
+				ctrl := newGR53CaptureController()
+
+				view := func(c *ui.Context) {
+					p := uikit.PaletteFor(c.Theme())
+					winW, _ := c.Size()
+					narrow := winW < 840
+					w.do(func() {
+						renderBar := func() {
+							pool := gr59FilterRecordsByApp(records, ctrl.selectedAppFilter())
+							_, matched := gr63CaptureVisibleRecordsForField(pool, ctrl.filterText, ctrl.selectedSearchField(), gr53CaptureMaxRenderRows)
+							a.gr63RenderCaptureSearchBar(c, p, m, ctrl, narrow, ctrl.hasActiveSearchFilters(), matched)
+						}
+						if narrow {
+							ui.Column(c).FillWidth().Padding(14).Children(renderBar)
+						} else {
+							ui.Row(c).FillWidth().Children(func() {
+								ui.Box(c).Width(gr60CaptureHistorySidebarWidth).Shrink(0)
+								ui.Box(c).Width(1).Shrink(0)
+								ui.Column(c).Grow(1).MinWidth(0).Padding(16).Children(renderBar)
+							})
+						}
+					})
+				}
+
+				tt := ui.NewTester(view, startW, 600)
+				tt.Frame()
+				if tt.Focused(m.FilterPlaceholder) {
+					t.Fatal("search input must not steal focus on initial frame")
+				}
+
+				if err := tt.Click(m.FilterPlaceholder); err != nil {
+					t.Fatalf("click search input: %v", err)
+				}
+				tt.Frame()
+				if !tt.Focused(m.FilterPlaceholder) {
+					t.Fatal("search input did not gain focus after click")
+				}
+
+				for _, step := range []struct {
+					ch   string
+					want string
+				}{
+					{"a", "a"},
+					{"p", "ap"},
+					{"i", "api"},
+				} {
+					tt.Type(step.ch)
+					tt.Frame()
+					if ctrl.filterText != step.want || !tt.Focused(m.FilterPlaceholder) {
+						t.Fatalf("after Type(%q): filterText=%q focused=%v, want %q/true",
+							step.ch, ctrl.filterText, tt.Focused(m.FilterPlaceholder), step.want)
+					}
+				}
+
+				// Confirm expected row topology after meta controls appear.
+				inRect, okIn := tt.Find(m.FilterPlaceholder)
+				countRect, okCount := tt.Find(fmt.Sprintf(m.FilteredSummaryFmt, 6))
+				resetRect, okReset := tt.Find(m.ClearFilter)
+				if !okIn || !okCount || !okReset {
+					t.Fatalf("meta controls missing after typing api: in=%v count=%v reset=%v texts=%v",
+						okIn, okCount, okReset, tt.Texts())
+				}
+				if startW < 1000 {
+					if countRect.Y <= inRect.Y || resetRect.Y <= inRect.Y {
+						t.Fatalf("expected stacked meta row at width %d: in=%+v count=%+v reset=%+v",
+							startW, inRect, countRect, resetRect)
+					}
+				} else if math.Abs(float64(resetRect.Y-inRect.Y)) > 12 {
+					t.Fatalf("expected single row at width %d: in=%+v reset=%+v", startW, inRect, resetRect)
+				}
+
+				// Clear char-by-char via Backspace (hasMeta true -> false) and keep typing.
+				for _, want := range []string{"ap", "a", ""} {
+					tt.Key(0, ui.KeyBackspace)
+					tt.Frame()
+					if ctrl.filterText != want || !tt.Focused(m.FilterPlaceholder) {
+						t.Fatalf("after Backspace: filterText=%q focused=%v, want %q/true",
+							ctrl.filterText, tt.Focused(m.FilterPlaceholder), want)
+					}
+				}
+				for _, step := range []struct {
+					ch   string
+					want string
+				}{
+					{"x", "x"},
+					{"y", "xy"},
+				} {
+					tt.Type(step.ch)
+					tt.Frame()
+					if ctrl.filterText != step.want || !tt.Focused(m.FilterPlaceholder) {
+						t.Fatalf("after clear + Type(%q): filterText=%q focused=%v, want %q/true",
+							step.ch, ctrl.filterText, tt.Focused(m.FilterPlaceholder), step.want)
+					}
+				}
+
+				// Crossing the 600-DIP stacking threshold while focused must preserve focus too.
+				nextW := 1440
+				if startW >= 1000 {
+					nextW = 840
+				}
+				tt.SetSize(nextW, 600)
+				tt.Frame()
+				tt.Type("z")
+				tt.Frame()
+				if ctrl.filterText != "xyz" || !tt.Focused(m.FilterPlaceholder) {
+					t.Fatalf("after resize to %d + Type(z): filterText=%q focused=%v, want xyz/true",
+						nextW, ctrl.filterText, tt.Focused(m.FilterPlaceholder))
+				}
+
+				// Programmatic clear (hasMeta true -> false) also keeps focus for the next input.
+				w.do(func() { ctrl.filterText = "" })
+				tt.Frame()
+				tt.Type("k")
+				tt.Frame()
+				if ctrl.filterText != "k" || !tt.Focused(m.FilterPlaceholder) {
+					t.Fatalf("after programmatic clear + Type(k): filterText=%q focused=%v, want k/true",
+						ctrl.filterText, tt.Focused(m.FilterPlaceholder))
+				}
+			})
+		}
+	}
+}
