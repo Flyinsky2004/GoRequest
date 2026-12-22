@@ -118,13 +118,19 @@ func (a *App) docCodeLanguagePicker(c *ui.Context, t *ui.Theme, tab *Tab, st *do
 		return
 	}
 	choice := display
-	sel := uikit.ActionCursor(uikit.Select(c, &choice, docCodeLanguageMenu(english), nil)).
+	sel := uikit.ActionCursor(uikit.Select(c, &choice, docCodeLanguageMenu(english), uikit.SameIcon(uikit.IconCode))).
 		Height(max(th.FontSize*1.5, 22)).
 		Padding(0, 6).
 		MaxWidthPercent(60)
 	sel.Label(docCodeLanguageControlLabel(english, display))
 	if !sel.Changed() {
 		return
+	}
+	// The popup took the keyboard focus and gives it back to its trigger, not
+	// to the document; hand it to the active block's editor in this frame, so
+	// the selection survives and the next keystrokes are not lost.
+	if tab != nil && st != nil && st.live != nil && be == st.live.block {
+		be.focusPending = true
 	}
 	lang, ok := docCodeLanguageToken(choice, english)
 	if !ok {
@@ -133,6 +139,21 @@ func (a *App) docCodeLanguagePicker(c *ui.Context, t *ui.Theme, tab *Tab, st *do
 	if a.docCodeSetLanguage(tab, st, be, lang) {
 		c.Invalidate()
 	}
+}
+
+// docBlockComposing reports whether a block's editor is in the middle of an
+// input method composition. The native code editor keeps its preedit in the
+// editor's buffer, while the rich document input tracks its own marked text;
+// both must refuse a language switch, since committing either would write the
+// unfinished preedit into the document.
+func docBlockComposing(be *docBlockEdit) bool {
+	if be == nil {
+		return false
+	}
+	if be.rich != nil && be.rich.marked {
+		return true
+	}
+	return be.ed != nil && docCodeComposing(be.ed)
 }
 
 // docCodeSetLanguage rewrites one code block's opening fence language as a
@@ -153,16 +174,18 @@ func (a *App) docCodeSetLanguage(tab *Tab, st *docViewState, be *docBlockEdit, l
 		}
 	}
 	lv := docLiveFor(st)
-	if docCodeComposing(be.ed) {
+	if docBlockComposing(be) {
 		return false
 	}
 	frameSrc := tab.DocEditor.Buffer.String()
 	target, ok := docedit.BlockAt(lv.blocksFor(frameSrc), be.start)
-	if !ok || target.Start != be.start || target.Kind != docmd.CodeBlock {
+	if !ok || target.Start != be.start || target.Kind != docmd.CodeBlock || target.EditText() != be.srcBase {
+		// The picker must still point at the exact block it showed; another
+		// code block at the same offset is never rewritten.
 		return false
 	}
 	active := lv.block
-	if active != nil && active != be && active.ed != nil && docCodeComposing(active.ed) {
+	if active != nil && active != be && docBlockComposing(active) {
 		// Committing a block in the middle of an input method composition
 		// would write its unfinished preedit; refuse until it finishes.
 		return false

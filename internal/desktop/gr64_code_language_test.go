@@ -66,6 +66,7 @@ func TestGR64CodeWithLanguageClearsToPlainText(t *testing.T) {
 	}{
 		{"remove token", "```go\nx\n```\n", "```\nx\n```\n", true},
 		{"keep attribute with text marker", "```go title=x\nx\n```\n", "```text title=x\nx\n```\n", true},
+		{"keep gap with text marker", "```  go title=x\nx\n```\n", "```  text title=x\nx\n```\n", true},
 		{"crlf attribute", "```go title=x\r\nbody\r\n```\r\n", "```text title=x\r\nbody\r\n```\r\n", true},
 		{"drop trailing spaces", "```go   \nx\n```\n", "```\nx\n```\n", true},
 		{"already plain", "```\nx\n```\n", "", false},
@@ -457,6 +458,81 @@ func TestGR64CodeNewFenceShowsPicker(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find(gr64PickerLabel("Go")); !ok {
 		t.Fatalf("new fence has no language picker; texts=%v", tt.Texts())
+	}
+}
+
+func TestGR64CodeLanguagePickerKeepsActiveEditorFocus(t *testing.T) {
+	_, _, tab, observed, tt := gr64OpenDoc(t, "GR64 Active Focus", "```json\nvalue\n```\n")
+	r, ok := tt.Find("doc-canvas-editor")
+	if !ok {
+		t.Fatal("no code editor")
+	}
+	tt.ClickAt(r.X+5, r.Y+2)
+	tt.Frame()
+	tt.Frame()
+	if !tt.Focused("doc-canvas-editor") {
+		t.Fatal("editor did not take focus")
+	}
+	be := observed[tab].live.block
+	if be == nil {
+		t.Fatal("code block did not activate")
+	}
+	be.ed.Select(2, 2)
+	tt.Frame()
+	before := be.ed.Selection()
+	if err := tt.Click(gr64PickerLabel("JSON")); err != nil {
+		t.Fatalf("open active picker: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Go"); err != nil {
+		t.Fatalf("choose Go: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if got := tab.DocEditor.Buffer.String(); got != "```go\nvalue\n```\n" {
+		t.Fatalf("document = %q", got)
+	}
+	be = observed[tab].live.block
+	if be == nil {
+		t.Fatal("active code block was lost")
+	}
+	if !tt.Focused("doc-canvas-editor") {
+		t.Fatalf("editor lost focus after the language change; texts=%v", tt.Texts())
+	}
+	if be.ed.Selection() != before {
+		t.Fatalf("selection changed: %v => %v", before, be.ed.Selection())
+	}
+	// Continuous typing right after the real drop-down choice must reach the
+	// code body at the preserved caret.
+	tt.Type("x")
+	tt.Frame()
+	tt.Frame()
+	if got := tab.DocEditor.Buffer.String(); got != "```go\nvaxlue\n```\n" {
+		t.Fatalf("typing after the switch = %q", got)
+	}
+	if got := be.ed.Buffer.String(); got != "vaxlue" {
+		t.Fatalf("editor buffer after typing = %q", got)
+	}
+}
+
+func TestGR64CodeLanguageRefusesStaleBlockSource(t *testing.T) {
+	src := "```go\nbody\n```\n"
+	a, _, tab, observed, tt := gr64OpenDoc(t, "GR64 Stale Source", src)
+	if _, ok := tt.Find("doc-canvas-editor"); !ok {
+		t.Fatal("no code editor")
+	}
+	be := observed[tab].live.codeBlocks[0]
+	if be == nil || be.srcBase != src[:len(src)-1] {
+		t.Fatalf("unexpected idle block: %+v", be)
+	}
+	// Another code block now sits at the same offset; the stale picker must
+	// not rename that block's fence.
+	tab.DocEditor.Buffer.Edit(editor.Edit{Start: 0, End: len(src), Text: "```json\nother\n```\n"})
+	if a.docCodeSetLanguage(tab, observed[tab], be, "yaml") {
+		t.Fatal("stale picker rewrote another block")
+	}
+	if got := tab.DocEditor.Buffer.String(); got != "```json\nother\n```\n" {
+		t.Fatalf("stale picker touched document: %q", got)
 	}
 }
 

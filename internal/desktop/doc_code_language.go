@@ -216,7 +216,9 @@ func docCodeWithLanguage(source, lang string) (string, bool) {
 			return "", false
 		}
 		if strings.TrimSpace(rest) != "" {
-			newInfo = " text" + rest
+			// Keep the original gap between the fence run and the info so
+			// the line changes only where the language was.
+			newInfo = info[:gap] + "text" + rest
 		} else {
 			newInfo = ""
 		}
