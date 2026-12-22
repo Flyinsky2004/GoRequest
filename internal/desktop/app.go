@@ -264,8 +264,7 @@ func (a *App) View(c *ui.Context) {
 }
 
 func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
-	renderSettingsWithUpdates(c, t, a.mgr.cfg, a.mgr.workspacePrefs(), a.mgr.update, a.win,
-		&a.showSettings, func(s string) { a.status = s })
+	a.renderProjectSettings(c, t)
 }
 
 // --- actions -------------------------------------------------------------
