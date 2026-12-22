@@ -455,10 +455,10 @@
 - Seen 1× (2026-12-13).
 
 **切换 MyGo 主页面时需保留控件内部的滚动状态。**
-- 2026-12-13 GR55-U 提交前静态检查发现，初稿在 App.View 中按条件替换两个带 Key 的容器，仅保留了显式 TrackScroll 的位置。MyGo v0.7.4 的 runtime.go 中 prune 会清理未构建且不属于保留页面的状态，导致 uikit/tab_scroll.go 用 ui.Local 保存的请求标签栏横向位置丢失。未实跑窗口。
-- 修复 commit：无独立提交，随本卡首次提交改为每个 App 使用 ui.Router，固定复用两个页面，以 TransitionNone 只构建当前页。
-- Done right: 对照控件的状态所有权检查切页，分别覆盖显式 ScrollState 和 ui.Local。TestGR55RequestStripKeepsLocalScroll 先滚动真实标签栏，再往返两次比较同一标签的位置；按本轮要求仅编译。
-- Seen 1× (2026-12-13).
+- 2026-12-13 GR55-U 提交前静态检查发现，初稿在 App.View 中按条件替换两个带 Key 的容器，仅保留了显式 TrackScroll 的位置。MyGo v0.7.4 的 runtime.go 中 prune 会清理未构建且不属于保留页面的状态，导致 uikit/tab_scroll.go 用 ui.Local 保存的请求标签栏横向位置丢失。未实跑窗口。2026-12-22 GR64 在 `9445fb3` 与模式分支组合预览中用下拉选择 TUN，等菜单消失再模拟 HelperMissing，首帧显示抓包但第二帧跳回外观。一次性定位已被消费，ui.Local 中的分类未能跨帧保留。
+- 修复 commit：无独立提交，随本卡首次提交改为每个 App 使用 ui.Router，固定复用两个页面，以 TransitionNone 只构建当前页。GR64 将选中分类放在项目 App 上，关闭时重置，侧栏点击后同步分类状态，提交见账本 §64。
+- Done right: 对照控件的状态所有权检查切页，分别覆盖显式 ScrollState 和 ui.Local。TestGR55RequestStripKeepsLocalScroll 先滚动真实标签栏，再往返两次比较同一标签的位置；按本轮要求仅编译。下拉操作、关闭过渡、异步结果、弹窗显示要连贯预览，检查后续帧。GR64 的 12 帧原生预览均保留 Helper 提示，补 TestGR64HelperRedirectSurvivesDropdownDismissal 源码。
+- Seen 2× (2026-12-13, 2026-12-22).
 
 **MyGo 的 HasText 会匹配子串，判断某个导航项是否存在时要匹配完整标签。**
 - 2026-12-13 GR55-U 静态核对发现，TestGR55WorkspaceSwitchAndShortcuts 初稿用 HasText 检查“文件”标签是否隐藏，抓包空态的“本地文件”也会命中。MyGo v0.7.4 的 headless.go 使用 strings.Contains，直接断言会误报侧栏仍在显示。 GR56 在 `d277b0e` 复现 U32 几何断言失败。GR55 增加工作区条后，路径已不在窗口顶部 46 DIP 内，中文 Find("请求") 还会先命中同名切页。

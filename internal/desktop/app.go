@@ -47,9 +47,10 @@ type App struct {
 	// can show while content is scrolled under the rail header.
 	navScroll ui.ScrollState
 
-	status       string
-	showSettings bool
-	closeGuard   *closeGuard
+	status            string
+	showSettings      bool
+	settingsSelection int // retained across popup and modal transitions in this window
+	closeGuard        *closeGuard
 
 	// sendGuard holds a pending "send with undefined variables?" confirmation.
 	sendGuard *sendGuard

@@ -52,6 +52,7 @@ func (a *App) renderProjectSettings(c *ui.Context, t *ui.Theme) {
 		return
 	}
 	if !a.showSettings {
+		a.settingsSelection = int(settingsCategoryAppearance)
 		a.gr64ExitCaptureSettings()
 		return
 	}
@@ -59,6 +60,7 @@ func (a *App) renderProjectSettings(c *ui.Context, t *ui.Theme) {
 		settingsBodyForApp(c, t, a.mgr.cfg, a.mgr.workspacePrefs(), a.mgr.update, a.win, a, &a.showSettings, func(s string) { a.status = s })
 	})
 	if !a.showSettings {
+		a.settingsSelection = int(settingsCategoryAppearance)
 		a.gr64ExitCaptureSettings()
 	}
 }
@@ -223,7 +225,7 @@ func (a *App) gr64RenderHeaderModeSelect(c *ui.Context, p uikit.Palette, m *gr53
 			uikit.Select(c, &current, options, icons).
 				Height(26).
 				Padding(0, 8).
-				Label(m.ModeLabel).
+				Label(m.ModeLabel + " · " + current).
 				Tooltip(tip).
 				Disabled(frozen).
 				Shrink(0),

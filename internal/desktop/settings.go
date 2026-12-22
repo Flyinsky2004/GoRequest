@@ -56,9 +56,7 @@ func renderSettingsWithUpdates(c *ui.Context, t *ui.Theme, cfg *configStore, pre
 	})
 }
 
-// settingsSelectionKey identifies each window's chosen settings category so the
-// left-rail choice persists across frames without widening renderSettings' or
-// settingsBody's signature.
+// The welcome dialog has no project App to hold its selection.
 type settingsSelectionKey struct{}
 
 // settingsRightScrollKey tracks the right content pane's scroll state per
@@ -163,7 +161,12 @@ func settingsBodyForApp(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *wor
 	rightPaneW := g.width - g.leftW - 16
 
 	root := ui.Column(c).Gap(12).Width(g.width).Height(g.height)
-	selected := ui.Local(root, settingsSelectionKey{}, func() int { return int(settingsCategoryAppearance) })
+	var selected *int
+	if app != nil {
+		selected = &app.settingsSelection
+	} else {
+		selected = ui.Local(root, settingsSelectionKey{}, func() int { return int(settingsCategoryAppearance) })
+	}
 	rightScroll := ui.Local(root, settingsRightScrollKey{}, func() ui.ScrollState { return ui.ScrollState{} })
 	// The update dialog's Settings button asks for About, where updates live.
 	if up != nil && host != nil && up.aboutHost == host {
@@ -178,13 +181,6 @@ func settingsBodyForApp(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *wor
 		*selected = int(settingsCategoryAppearance)
 		rightScroll.X, rightScroll.Y = 0, 0
 	}
-	if app != nil {
-		if settingsCategory(*selected) == settingsCategoryCapture {
-			app.gr64EnterCaptureSettings()
-		} else {
-			app.gr64ExitCaptureSettings()
-		}
-	}
 	root.Children(func() {
 		ui.Text(c, m.SettingsTitle).FontSize(17).FontWeight(700).TextColor(p.Text).Shrink(0)
 
@@ -193,6 +189,13 @@ func settingsBodyForApp(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *wor
 			settingsCategoryRailFor(c, p, cats, titles, selected, g.leftW)
 			if *selected != prev {
 				rightScroll.X, rightScroll.Y = 0, 0
+			}
+			if app != nil {
+				if settingsCategory(*selected) == settingsCategoryCapture {
+					app.gr64EnterCaptureSettings()
+				} else {
+					app.gr64ExitCaptureSettings()
+				}
 			}
 			ui.Scroll(c).Grow(1).FillHeight().TrackScroll(rightScroll).Children(func() {
 				uikit.TabContent(c, *selected, func(int) {

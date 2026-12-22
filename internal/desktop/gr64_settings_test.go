@@ -533,6 +533,9 @@ func TestGR64HelperAutoOpenPoliciesAndStartErrors(t *testing.T) {
 		})
 	}
 
+	if runtime.GOOS != "darwin" {
+		return // The controller below uses the host OS, unlike the matrix above.
+	}
 	// End-to-end controller check: closing after an auto-prompt must not loop,
 	// and a stale request never triggers a prompt.
 	a, _, w := openGR53CaptureTestProject(t, "GR64 Helper Once")
@@ -680,6 +683,9 @@ func TestGR64HelperMissingTopPlacementAndScrollReset(t *testing.T) {
 }
 
 func TestGR64HelperModeSwitchResetsLifecycle(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Helper prompts")
+	}
 	a, _, w := openGR53CaptureTestProject(t, "GR64 Helper ModeSwitch")
 	a.GR53OpenCapture()
 	ctrl := a.gr53Capture(false)
@@ -776,4 +782,35 @@ func TestGR64HelperModeSwitchResetsLifecycle(t *testing.T) {
 			t.Fatal("stale TUN completion accepted after Proxy switch")
 		}
 	})
+}
+
+func TestGR64HelperRedirectSurvivesDropdownDismissal(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Helper prompts")
+	}
+	a := &App{mgr: &Manager{cfg: newConfigStore("")}}
+	ctrl := a.gr53Capture(true)
+	a.pages.Push("/capture")
+	m := a.gr53CaptureMsg()
+	// A nil native window prevents dispatching real Helper requests.
+	tt := ui.NewTester(func(c *ui.Context) {
+		applyAppearance(c, a.mgr.cfg)
+		a.captureWorkspace(c, uikit.PaletteFor(c.Theme()))
+		a.settingsModal(c, c.Theme())
+	}, 1100, 710)
+	tt.Frame()
+	for _, label := range []string{m.ModeProxy, m.ModeTUN} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(time.Second)
+	}
+	ctrl.helper.state = capture.HelperMissing
+	a.gr64HandleHelperFinished(capture.HelperInspect)
+	for frame := 0; frame < 4; frame++ {
+		tt.Frame()
+		if !a.captureSettingsActive() || !tt.HasText(m.HelperMissing) {
+			t.Fatalf("frame %d lost Helper recovery after selecting TUN", frame)
+		}
+	}
 }
