@@ -855,3 +855,9 @@
 - 修复 commit：本轮返修本地提交（哈希见 result.txt）。
 - Done right: darwin 需 Helper 且 `!ctrl.helper.ready()` 时把 Helper 面板置于配置卡之前；右栏 `ui.Scroll` 绑定 `settingsRightScrollKey` 的 `ScrollState` 并在定向跳转和切换分类时归零 `X/Y`；两个入口始终渲染同一套抓包设置项，弹窗内自动保存复选框设置唯一无障碍 `.Label(...)` 并在测试中先滚入可视区再点击断言 `a.showSettings` 仍为真；用 `TestGR64HelperMissingTopPlacementAndScrollReset` 与 `gr60_capture_test.go` 回归（本轮仅编译未跑）。
 - Seen 1× (2026-12-22).
+
+**替换源码区间时，保留后缀从被替换子串的末尾开始，文件行尾的 \r 不能被算进替换区。**
+- 2026-12-22 GR64-code 工作区初稿 `docCodeWithLanguage` 用 `indent+runLen+len(info)+cr` 求开围栏行的拼接点，CRLF 源码的 `\r` 会被整体丢弃：`"```go title=x\r\nbody"` 会变成 `"```text title=x\nbody"`；自审按字段逐字节推导期望值时发现，未进入历史提交（哈希见 result.txt）。
+- 修复 commit：随本卡首次提交交付（哈希见 result.txt）。
+- Done right: 把源码分成保留前缀、被替换子串、保留后缀三段，拼接点取前缀加子串长度，不含任何行尾控制字符；用 LF/CRLF、带属性与纯清除用例断言全文逐字节。纯函数无变化时返回 false，避免同义改写弄脏文档。
+- Seen 1× (2026-12-22).

@@ -182,7 +182,9 @@ func TestM02CodeScrollCopyCompositionAndBoundaries(t *testing.T) {
 		t.Fatal("copy activated/dirtied or copied fences")
 	}
 	head, _ := tt.Find("doc-code-header")
-	tt.ClickAt(head.X+15, head.Y+5)
+	// The language label is a drop-down since GR64; empty header space beside
+	// the copy button must still not activate the code editor.
+	tt.ClickAt(head.X+head.W-2, head.Y+head.H/2)
 	tt.Frame()
 	if observed[tab].live.block != nil {
 		t.Fatal("language header activated code")

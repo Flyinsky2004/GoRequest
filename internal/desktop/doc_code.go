@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"gorequest/internal/desktop/uikit"
 	"gorequest/internal/docedit"
+	docmd "gorequest/internal/markdown"
 )
 
 func docCodeLanguage(source string) string {
@@ -70,7 +71,7 @@ func (a *App) docCanvasCodeBlock(c *ui.Context, t *ui.Theme, tab *Tab, st *docVi
 	host.Children(func() {
 		ui.Column(c).FillWidth().Background(th.CodeBlockBackground.Over(uikit.PaletteFor(t).BG)).Border(1, th.CodeBlockBorder).Radius(th.CodeBlockRadius).Clip().Children(func() {
 			ui.Row(c).Label("doc-code-header").FillWidth().AlignItems(ui.Center).Padding(th.FontSize*.35, th.FontSize*.4, 0, pad).Children(func() {
-				ui.Text(c, docCodeLanguage(be.srcBase)).FontSize(th.FontSize * .8).TextColor(th.Muted).Unselectable()
+				a.docCodeLanguagePicker(c, t, tab, st, be)
 				ui.Spacer(c)
 				copyLabel := "复制"
 				if a.interopLanguage() == langEnglish {
@@ -100,6 +101,115 @@ func (a *App) docCanvasCodeBlock(c *ui.Context, t *ui.Theme, tab *Tab, st *docVi
 			})
 		})
 	})
+}
+
+// docCodeLanguagePicker draws one code block's language control in its header.
+// A real fence gets the workbench's themed drop-down, compact so the copy
+// button keeps its room; an indented code block cannot carry a language, so it
+// keeps a read-only plain label and is never restructured. The control is
+// labeled with the block's own language so several blocks stay distinguishable.
+func (a *App) docCodeLanguagePicker(c *ui.Context, t *ui.Theme, tab *Tab, st *docViewState, be *docBlockEdit) {
+	th := a.docMarkdownTheme(t)
+	english := a.interopLanguage() == langEnglish
+	token := docCodeLanguage(be.srcBase)
+	display := docCodeLanguageDisplay(token, english)
+	if _, ok := docCodeFenceLine(be.srcBase); !ok {
+		ui.Text(c, display).FontSize(th.FontSize * .8).TextColor(th.Muted).Unselectable()
+		return
+	}
+	choice := display
+	sel := uikit.ActionCursor(uikit.Select(c, &choice, docCodeLanguageMenu(english), nil)).
+		Height(max(th.FontSize*1.5, 22)).
+		Padding(0, 6).
+		MaxWidthPercent(60)
+	sel.Label(docCodeLanguageControlLabel(english, display))
+	if !sel.Changed() {
+		return
+	}
+	lang, ok := docCodeLanguageToken(choice, english)
+	if !ok {
+		return
+	}
+	if a.docCodeSetLanguage(tab, st, be, lang) {
+		c.Invalidate()
+	}
+}
+
+// docCodeSetLanguage rewrites one code block's opening fence language as a
+// single canonical-buffer edit, so the document keeps one history and saving
+// needs no extra path. Pending text of the active block is committed first
+// through the normal canvas flow, an unfinished IME composition refuses the
+// switch, and the target is re-derived from the current source after that
+// commit so no edit is written to a range from an earlier frame. The target
+// block's body, fences, indentation, line endings and extra info are kept.
+// Languages outside the picker's catalog are never written.
+func (a *App) docCodeSetLanguage(tab *Tab, st *docViewState, be *docBlockEdit, lang string) bool {
+	if tab == nil || be == nil || be.kind != docmd.CodeBlock || be.ed == nil {
+		return false
+	}
+	if lang != "" {
+		if _, ok := docCodeLanguageCanonical(lang); !ok {
+			return false
+		}
+	}
+	lv := docLiveFor(st)
+	if docCodeComposing(be.ed) {
+		return false
+	}
+	frameSrc := tab.DocEditor.Buffer.String()
+	target, ok := docedit.BlockAt(lv.blocksFor(frameSrc), be.start)
+	if !ok || target.Start != be.start || target.Kind != docmd.CodeBlock {
+		return false
+	}
+	active := lv.block
+	if active != nil && active != be && active.ed != nil && docCodeComposing(active.ed) {
+		// Committing a block in the middle of an input method composition
+		// would write its unfinished preedit; refuse until it finishes.
+		return false
+	}
+	activeStart, activeEnd := 0, 0
+	if active != nil {
+		activeStart, activeEnd = active.start, active.end
+		a.commitDocBlock(tab, st)
+	}
+	src := tab.DocEditor.Buffer.String()
+	targetStart := target.Start
+	if active != nil {
+		switch {
+		case active == be:
+			// commitDocBlock relocated the active block; use its current range.
+			if lv.block != be {
+				return false
+			}
+			targetStart = be.start
+		case activeEnd <= target.Start:
+			// The commit lies before the target, which moved by its delta.
+			targetStart += len(src) - len(frameSrc)
+		case activeStart >= target.End:
+			// The commit lies after the target, whose range is unchanged.
+		default:
+			return false
+		}
+	}
+	current, ok := docedit.BlockAt(lv.blocksFor(src), targetStart)
+	if !ok || current.Start != targetStart || current.Kind != docmd.CodeBlock {
+		return false
+	}
+	if active != be && current.EditText() != target.EditText() {
+		// Committing another block must never change the source the picker
+		// showed; refuse anything else rather than editing the wrong block.
+		return false
+	}
+	newText, ok := docCodeWithLanguage(current.EditText(), lang)
+	if !ok || newText == current.EditText() {
+		return false
+	}
+	oldText := tab.DocEditor.Buffer.Slice(current.Start, current.End)
+	newFull := newText + current.Terminator()
+	start, end, replacement := docedit.MinimalChange(oldText, newFull)
+	tab.DocEditor.Buffer.Edit(editor.Edit{Start: current.Start + start, End: current.Start + end, Text: replacement})
+	tab.Dirty = true
+	return true
 }
 
 // MyGo v0.7.4 keeps preedit in Buffer but exposes no State composition query.
