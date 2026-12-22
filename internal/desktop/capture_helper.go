@@ -20,7 +20,10 @@ type captureHelper struct {
 	pending *captureHelperRequest
 
 	// GR64 UI-thread-only lifecycle state for the unified Settings sheet's
-	// Capture category and one-shot Helper recovery prompts.
+	// Capture category and one-shot Helper recovery prompts. visitMode tracks
+	// which Helper-requiring mode owns the current check/prompt lifecycle so
+	// switching TUN <-> Passive starts a fresh visit.
+	visitMode        capture.Mode
 	settingsActive   bool
 	prompted         bool
 	promptedStartErr bool
@@ -38,6 +41,24 @@ func (h *captureHelper) leave() {
 		h.pending.cancel()
 	}
 	*h = captureHelper{settingsActive: active}
+}
+
+// switchMode establishes a fresh Helper visit when the user explicitly moves
+// between Helper-requiring modes (TUN <-> Passive) or leaves them for Proxy.
+// It preserves settingsActive so the open Capture category stays active, and
+// returns true when the previous visit was reset.
+func (h *captureHelper) switchMode(mode capture.Mode) bool {
+	if mode != capture.ModeTUN && mode != capture.ModePassive {
+		h.leave()
+		return true
+	}
+	if h.visitMode != "" && h.visitMode != mode {
+		h.leave()
+		h.visitMode = mode
+		return true
+	}
+	h.visitMode = mode
+	return false
 }
 
 func (h *captureHelper) allows(action capture.HelperAction) bool {
@@ -94,6 +115,7 @@ func (a *App) capturePageChanged() {
 			a.capture.refreshPassiveInterfaces()
 		}
 		if mode == capture.ModeTUN || mode == capture.ModePassive {
+			a.capture.helper.switchMode(mode)
 			a.manageCaptureHelper(capture.HelperInspect)
 		} else {
 			// Leaving TUN/passive ends the helper visit even when the settings
@@ -122,6 +144,7 @@ func (a *App) manageCaptureHelper(action capture.HelperAction) {
 		(ctrl.isFrozen() && action != capture.HelperInspect) {
 		return
 	}
+	ctrl.helper.visitMode = mode
 	ctx, req := ctrl.helper.begin(action)
 	if req == nil {
 		return
@@ -138,6 +161,9 @@ func (a *App) manageCaptureHelper(action capture.HelperAction) {
 		win.Update(func() {
 			owner := key.Value()
 			if owner == nil || owner.closed || owner.win != win || win.IsDestroyed() || !owner.captureHelperSurfaceActive() {
+				return
+			}
+			if owner.capture.selectedMode() != mode {
 				return
 			}
 			if !owner.capture.helper.finish(req, state, err) {

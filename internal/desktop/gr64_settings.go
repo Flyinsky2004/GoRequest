@@ -64,19 +64,26 @@ func (a *App) renderProjectSettings(c *ui.Context, t *ui.Theme) {
 }
 
 // renderCaptureSettingsContent renders the reusable capture settings sections
-// inside the unified Settings sheet's Capture category.
+// inside the unified Settings sheet's Capture category. On darwin, when a
+// Helper-requiring mode is not ready, the Helper status and recovery actions
+// move to the top so they appear immediately without scrolling.
 func (a *App) renderCaptureSettingsContent(c *ui.Context, p uikit.Palette, ctrl *gr53CaptureController, rightPaneW float32) {
 	if a == nil || ctrl == nil || ctrl.destroyed {
 		return
 	}
 	m := a.gr53CaptureMsg()
 	narrow := rightPaneW < gr64CaptureConfigNarrowWidth
+	needHelper := runtime.GOOS == "darwin" &&
+		(ctrl.selectedMode() == capture.ModeTUN || ctrl.selectedMode() == capture.ModePassive)
+	helperUnready := needHelper && !ctrl.helper.ready()
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
 		ui.Text(c, m.SettingsTitle).FontSize(12).FontWeight(600).TextColor(p.Muted).LetterSpacing(0.4)
+		if helperUnready {
+			a.captureHelperPanelForWidth(c, p, m, ctrl, narrow)
+		}
 		a.gr53RenderCaptureBanners(c, p, m, ctrl)
 		a.gr64RenderCaptureConfigCard(c, p, m, ctrl, narrow)
-		if runtime.GOOS == "darwin" &&
-			(ctrl.selectedMode() == capture.ModeTUN || ctrl.selectedMode() == capture.ModePassive) {
+		if needHelper && !helperUnready {
 			a.captureHelperPanelForWidth(c, p, m, ctrl, narrow)
 		}
 		if runtime.GOOS == "windows" {
@@ -84,21 +91,27 @@ func (a *App) renderCaptureSettingsContent(c *ui.Context, p uikit.Palette, ctrl 
 		}
 		a.gr53RenderCaptureScopeCard(c, p, m, ctrl)
 		a.gr64RenderCaptureInspectLayoutPref(c, p, m, rightPaneW < gr64InspectPrefNarrowWidth)
-		if !a.captureSelected() {
-			a.gr64RenderCaptureAutoSaveSetting(c, p, m)
-		}
+		a.gr64RenderCaptureAutoSaveSetting(c, p, m)
 		a.gr60RenderCaptureGeoSection(c, p, m, ctrl)
 	})
 }
 
+// gr64CaptureSettingsAutoSaveLabel returns the accessible label for the
+// auto-save checkbox inside Capture settings so screen readers and tests can
+// target it unambiguously even when the capture page's own row is mounted
+// behind the modal.
+func gr64CaptureSettingsAutoSaveLabel(m *gr53CaptureMessages) string {
+	return m.SettingsTitle + " · " + m.AutoSaveLabel
+}
+
 // gr64RenderCaptureAutoSaveSetting shows the auto-save preference inside
-// Capture settings when opened from Requests (where the main capture results
-// pane is not mounted), stacking the hint below the checkbox so narrow sheets
-// do not clip it.
+// Capture settings for every entry point (Requests and Capture alike),
+// stacking the hint below the checkbox so narrow sheets do not clip it.
 func (a *App) gr64RenderCaptureAutoSaveSetting(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages) {
 	auto := a.mgr != nil && a.mgr.cfg != nil && a.mgr.cfg.captureAutoSaveHistory()
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		if uikit.ActionCursor(ui.Checkbox(c, &auto, m.AutoSaveLabel)).Changed() {
+		cb := ui.Checkbox(c, &auto, m.AutoSaveLabel).Label(gr64CaptureSettingsAutoSaveLabel(m))
+		if uikit.ActionCursor(cb).Changed() {
 			if a.mgr != nil && a.mgr.cfg != nil {
 				a.mgr.cfg.setCaptureAutoSaveHistory(auto)
 			}

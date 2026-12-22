@@ -61,6 +61,11 @@ func renderSettingsWithUpdates(c *ui.Context, t *ui.Theme, cfg *configStore, pre
 // settingsBody's signature.
 type settingsSelectionKey struct{}
 
+// settingsRightScrollKey tracks the right content pane's scroll state per
+// settings sheet instance so one-shot redirects (Capture / About) and category
+// changes can always reveal content from the top.
+type settingsRightScrollKey struct{}
+
 const (
 	// settingsWindowInset is the room ui.Modal reserves around the sheet's
 	// content in both directions (MyGo v0.7.4 coreModal): 40 DIPs of outer
@@ -159,15 +164,19 @@ func settingsBodyForApp(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *wor
 
 	root := ui.Column(c).Gap(12).Width(g.width).Height(g.height)
 	selected := ui.Local(root, settingsSelectionKey{}, func() int { return int(settingsCategoryAppearance) })
+	rightScroll := ui.Local(root, settingsRightScrollKey{}, func() ui.ScrollState { return ui.ScrollState{} })
 	// The update dialog's Settings button asks for About, where updates live.
 	if up != nil && host != nil && up.aboutHost == host {
 		up.aboutHost = nil
 		*selected = int(settingsCategoryAbout)
+		rightScroll.X, rightScroll.Y = 0, 0
 	} else if app != nil && app.consumeCaptureSettingsTarget() {
 		*selected = int(settingsCategoryCapture)
+		rightScroll.X, rightScroll.Y = 0, 0
 	}
 	if app == nil && settingsCategory(*selected) == settingsCategoryCapture {
 		*selected = int(settingsCategoryAppearance)
+		rightScroll.X, rightScroll.Y = 0, 0
 	}
 	if app != nil {
 		if settingsCategory(*selected) == settingsCategoryCapture {
@@ -180,8 +189,12 @@ func settingsBodyForApp(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *wor
 		ui.Text(c, m.SettingsTitle).FontSize(17).FontWeight(700).TextColor(p.Text).Shrink(0)
 
 		ui.Row(c).Gap(12).FillWidth().Grow(1).Clip().Children(func() {
+			prev := *selected
 			settingsCategoryRailFor(c, p, cats, titles, selected, g.leftW)
-			ui.Scroll(c).Grow(1).FillHeight().Children(func() {
+			if *selected != prev {
+				rightScroll.X, rightScroll.Y = 0, 0
+			}
+			ui.Scroll(c).Grow(1).FillHeight().TrackScroll(rightScroll).Children(func() {
 				uikit.TabContent(c, *selected, func(int) {
 					ui.Column(c).Gap(10).FillWidth().Padding(0, 2).Children(func() {
 						settingsCategoryContentForApp(c, p, m, settingsCategory(*selected), cfg, prefs, up, host, app, rightPaneW, setStatus)

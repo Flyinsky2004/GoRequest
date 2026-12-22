@@ -587,10 +587,10 @@
 - Seen 1× (2026-12-14).
 
 **离开 TUN 模式和离开抓包页都要结束当前 Helper 请求。**
-- 2026-12-14 GR60-U 在 `244bc95` 给抓包页增加历史和 IP 库加载时，`capturePageChanged` 在代理模式提前返回，跳过了原有的 `helper.leave()`。切回 TUN 时旧请求可能阻止新探测或回写过期状态。复核 `6ff4eb7` 时发现。
-- 修复 commit：`988f1f9`。
-- Done right: 页面仍打开时单独处理退出 TUN 的取消和状态清空。用 `TestGR60SwitchToProxyEndsHelperVisit` 验证切换后保留设置窗口、取消旧探测、拒绝延迟完成。本轮仅编译该用例。
-- Seen 1× (2026-12-14).
+- 2026-12-14 GR60-U 在 `244bc95` 给抓包页增加历史和 IP 库加载时，`capturePageChanged` 在代理模式提前返回，跳过了原有的 `helper.leave()`。切回 TUN 时旧请求可能阻止新探测或回写过期状态。复核 `6ff4eb7` 时发现。 2026-12-22 GR64-settings 首轮 `d6c0a83` 在 `TUN <-> Passive` 间切换时未重置 `prompted` 也未取消旧模式 `pending`，导致上一模式失败关窗后切到另一模式失败不弹，且旧检查可能拦截新请求；退回返修。
+- 修复 commit：`988f1f9`。 GR64-settings 在工作区 `captureHelper` 增加 `visitMode` 与 `switchMode`，仅在 `TUN <-> Passive` 切换或切代理时重置检查生命周期（保留 `settingsActive`）并在回调核对 `selectedMode() == mode`（本轮返修哈希见 result.txt）。
+- Done right: 页面仍打开时单独处理退出 TUN 的取消和状态清空。用 `TestGR60SwitchToProxyEndsHelperVisit` 验证切换后保留设置窗口、取消旧探测、拒绝延迟完成。显式切换 `TUN <-> Passive` 也要重置 `prompted` 并取消旧 `pending`，用 `TestGR64HelperModeSwitchResetsLifecycle` 覆盖双向切换、陈旧回执拒绝和代理清理。本轮仅编译该用例。
+- Seen 2× (2026-12-14, 2026-12-22).
 
 **双解码器（POSIX/cmd）的策略检查必须覆盖所有引号状态，未引用分隔符与未续行换行也要计入单条命令限制。**
 - `bb32d38`（GR60-C 首轮）`tokenizeCURLCmd` 的 cmdQuoted 分支在反引号/`$()` 检查前直接 continue，混用原生双引号可绕过命令替换拦截；未引用 `;` 和未以 `^` 续行的另一行命令没有单条命令限制，同时引用内普通 URL 的单个 `&` 被误拦。独立审查退回一次，合入前已修正。
@@ -849,3 +849,9 @@
 - 修复 commit：本轮返修提交（哈希见 result.txt）。所有宽度与状态固定渲染 `Column("gr63-search-bar") → Row("gr63-search-primary") → [Select, Input]`，仅让计数与重置在同行尾部与第二排 `Row("gr63-search-meta")` 间切换，不自动抢焦点。
 - Done right: 始终把可交互的输入/下拉控件固定在同一带 Key 父节点的前部恒定槽位，仅条件渲染或移动其后的次级元素；回归源码补齐宽/窄（1440/840/540）点击后逐字符输入、退格与清空后再输入、跨阈值缩放时的文本与 `Focused` 断言。主会话复核发现原夹具从 540 跳到 1440 同时替换整个页面父节点，无法隔离搜索栏响应式行为。改为 540→760、840↔1440 分别跨搜索栏断点。原生预览确认三个初始宽度均可逐字输入，未执行测试套件。
 - Seen 1× (2026-12-21).
+
+**自动定位到恢复分类时必须把未就绪原因与操作置于首屏并归零滚动，统一设置内容不得按入口省略偏好项。**
+- 2026-12-22 GR64-settings 首轮 `d6c0a83` 主会话原生预览注入 `HelperMissing` 后，540 和 1200 宽弹出的抓包分类首屏只显示配置卡，看不到 Helper 失败原因与操作；同轮 `gr64_settings.go` 在抓包页省略了 `AutoSave` 偏好（仅请求页可见），且 `settings.go` 未跟踪右栏滚动，重新定位不会回到顶部；同时 `gr60_capture_test.go:330` 若弹窗与主页面出现重复标签，`tt.Click(m.AutoSaveLabel)` 会命中弹窗背后主页面行导致误点遮罩。
+- 修复 commit：本轮返修本地提交（哈希见 result.txt）。
+- Done right: darwin 需 Helper 且 `!ctrl.helper.ready()` 时把 Helper 面板置于配置卡之前；右栏 `ui.Scroll` 绑定 `settingsRightScrollKey` 的 `ScrollState` 并在定向跳转和切换分类时归零 `X/Y`；两个入口始终渲染同一套抓包设置项，弹窗内自动保存复选框设置唯一无障碍 `.Label(...)` 并在测试中先滚入可视区再点击断言 `a.showSettings` 仍为真；用 `TestGR64HelperMissingTopPlacementAndScrollReset` 与 `gr60_capture_test.go` 回归（本轮仅编译未跑）。
+- Seen 1× (2026-12-22).

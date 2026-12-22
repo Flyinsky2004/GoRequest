@@ -37,6 +37,7 @@ func (a *App) gr64EnterCaptureSettings() {
 		ctrl.refreshPassiveInterfaces()
 	}
 	if mode == capture.ModeTUN || mode == capture.ModePassive {
+		ctrl.helper.switchMode(mode)
 		if !a.captureSelected() || (ctrl.helper.pending == nil && ctrl.helper.state == "" && ctrl.helper.err == nil) {
 			a.manageCaptureHelper(capture.HelperInspect)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
@@ -12,6 +13,33 @@ import (
 	"gorequest/internal/capture"
 	"gorequest/internal/desktop/uikit"
 )
+
+// gr64ScrollSettingsRightTo scrolls the unified Settings sheet's right pane
+// until label lies comfortably inside the pane's visible clip.
+func gr64ScrollSettingsRightTo(t *testing.T, tt *ui.Tester, width, height int, label string) ui.Rect {
+	t.Helper()
+	g := settingsGeometryFor(float32(width), float32(height))
+	panelW := g.width + settingsModalChrome
+	panelH := g.height + settingsModalChrome
+	panelX := (float32(width) - panelW) / 2
+	panelY := (float32(height) - panelH) / 2
+	pad := float32(settingsModalChrome) / 2
+	paneTop := panelY + pad + 34
+	paneBottom := panelY + panelH - pad - 44
+	scrollX := panelX + pad + g.leftW + 12 + (g.width-g.leftW-12)/2
+	scrollY := panelY + panelH/2
+	for step := 0; step < 24; step++ {
+		if r, ok := tt.Find(label); ok && r.W > 0 && r.H >= 12 && r.Y >= paneTop && r.Y+r.H <= paneBottom {
+			return r
+		}
+		tt.Move(scrollX, scrollY)
+		tt.Scroll(scrollX, scrollY, 0, 80)
+		tt.Frame()
+	}
+	r, ok := tt.Find(label)
+	t.Fatalf("settings control %q not scrolled into view at %dx%d: rect=%+v ok=%v", label, width, height, r, ok)
+	return ui.Rect{}
+}
 
 // gr64ProjectSettingsView renders the project workspace surface together with
 // renderProjectSettings and gr60CaptureModals so these tests exercise the
@@ -150,7 +178,9 @@ func TestGR64CaptureGearEntriesMutexDismissAndShortcutGuard(t *testing.T) {
 				t.Fatalf("precondition: detail modal missing at width %d", width)
 			}
 
-			// Both wide and narrow capture entries use the shared Settings label.
+			// Both wide and narrow capture entries use the shared Settings label,
+			// and Capture settings always show the auto-save preference just
+			// like the Requests entry point.
 			if err := tt.Click(sm.Settings); err != nil {
 				t.Fatalf("click capture gear %q: %v", sm.Settings, err)
 			}
@@ -158,6 +188,19 @@ func TestGR64CaptureGearEntriesMutexDismissAndShortcutGuard(t *testing.T) {
 			tt.Frame()
 			if !a.showSettings || ctrl.settingsOpen || !tt.HasText(m.SettingsTitle) {
 				t.Fatalf("unified settings did not open on Capture: show=%v flag=%v", a.showSettings, ctrl.settingsOpen)
+			}
+			if got := gr62cCountExactText(tt, m.AutoSaveLabel); got != 2 {
+				t.Fatalf("expected AutoSaveLabel on both capture page and Settings modal, got %d", got)
+			}
+			autoSaveModalLabel := gr64CaptureSettingsAutoSaveLabel(m)
+			gr64ScrollSettingsRightTo(t, tt, width, 760, autoSaveModalLabel)
+			if err := tt.Click(autoSaveModalLabel); err != nil {
+				t.Fatalf("toggle modal auto-save at width %d: %v", width, err)
+			}
+			tt.Frame()
+			if !a.showSettings || !a.mgr.cfg.captureAutoSaveHistory() {
+				t.Fatalf("modal auto-save toggle failed at width %d: show=%v auto=%v",
+					width, a.showSettings, a.mgr.cfg.captureAutoSaveHistory())
 			}
 			// Settings and the flow-detail modal must be mutually exclusive.
 			if tt.HasText(m.InspectTitle) {
@@ -274,6 +317,9 @@ func TestGR64RequestsSettingsCaptureCategoryAndCleanup(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("Requests Capture settings missing %q; texts=%v", want, tt.Texts())
 		}
+	}
+	if got := gr62cCountExactText(tt, m.AutoSaveLabel); got != 1 {
+		t.Fatalf("Requests Capture settings should show AutoSaveLabel once, got %d", got)
 	}
 
 	// Pre-seed a pending Helper check before entering passive mode so no real
@@ -560,4 +606,174 @@ func TestGR64HelperAutoOpenPoliciesAndStartErrors(t *testing.T) {
 	if !a.showSettings {
 		t.Fatal("repeated Start click with Helper error did not open Capture settings")
 	}
+}
+
+func TestGR64HelperMissingTopPlacementAndScrollReset(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Helper UI is darwin-only")
+	}
+	for _, lang := range []language{langEnglish, langSimplifiedChinese} {
+		for _, tc := range []struct{ w, h int }{
+			{540, 640},
+			{1200, 820},
+		} {
+			lang, tc := lang, tc
+			t.Run(fmt.Sprintf("%s/%dx%d", lang, tc.w, tc.h), func(t *testing.T) {
+				a, _, w := openGR53CaptureTestProject(t, fmt.Sprintf("GR64 HelperTop %s %dx%d", lang, tc.w, tc.h))
+				a.mgr.cfg.cfg.Language = string(lang)
+				a.GR53OpenCapture()
+				ctrl := a.gr53Capture(false)
+				m := a.gr53CaptureMsg()
+				// Seed an explicit HelperMissing state so no real ManageHelper
+				// call is issued when the Capture category mounts.
+				w.do(func() {
+					ctrl.modeIndex = 1
+					ctrl.helper.visitMode = capture.ModeTUN
+					ctrl.helper.state = capture.HelperMissing
+					a.openCaptureSettings()
+				})
+				tt := ui.NewTester(gr64ProjectSettingsView(a, w), tc.w, tc.h)
+				tt.Frame()
+				tt.Frame()
+
+				helperRect, okHelper := tt.Find(m.HelperTitle)
+				reasonRect, okReason := tt.Find(m.HelperMissing)
+				installRect, okInstall := tt.Find(m.InstallHelper)
+				refreshRect, okRefresh := tt.Find(m.RefreshHelper)
+				modeRect, okMode := tt.Find(m.ModeLabel)
+				if !okHelper || !okReason || !okInstall || !okRefresh || !okMode {
+					t.Fatalf("missing Helper/config nodes: helper=%v reason=%v install=%v refresh=%v mode=%v texts=%v",
+						okHelper, okReason, okInstall, okRefresh, okMode, tt.Texts())
+				}
+				if helperRect.Y >= modeRect.Y {
+					t.Fatalf("unready Helper panel must appear above config card: helper=%+v mode=%+v", helperRect, modeRect)
+				}
+				g := settingsGeometryFor(float32(tc.w), float32(tc.h))
+				panelH := g.height + settingsModalChrome
+				panelY := (float32(tc.h) - panelH) / 2
+				pad := float32(settingsModalChrome) / 2
+				paneBottom := panelY + panelH - pad - 44
+				if helperRect.H <= 0 || reasonRect.H <= 0 || installRect.H <= 0 || refreshRect.H <= 0 ||
+					refreshRect.Y+refreshRect.H > paneBottom+0.5 {
+					t.Fatalf("HelperMissing details/actions not visible on first screen at %dx%d: helper=%+v reason=%+v install=%+v refresh=%+v paneBottom=%.1f",
+						tc.w, tc.h, helperRect, reasonRect, installRect, refreshRect, paneBottom)
+				}
+
+				// Scrolling down hides the top Helper panel; a new auto-target
+				// resets the right pane scroll back to the top.
+				gr64ScrollSettingsRightTo(t, tt, tc.w, tc.h, gr64CaptureSettingsAutoSaveLabel(m))
+				if afterScroll, ok := tt.Find(m.HelperTitle); ok && afterScroll.H >= helperRect.H {
+					t.Fatalf("expected scrolling to move HelperTitle off the top: before=%+v after=%+v", helperRect, afterScroll)
+				}
+				w.do(func() { a.openCaptureSettings() })
+				tt.Frame()
+				tt.Frame()
+				resetHelper, ok := tt.Find(m.HelperTitle)
+				resetRefresh, okRef := tt.Find(m.RefreshHelper)
+				if !ok || !okRef || resetHelper.Y != helperRect.Y || resetRefresh.Y != refreshRect.Y || resetRefresh.H <= 0 {
+					t.Fatalf("auto-target did not reset right pane scroll to top: before=%+v/%+v after=%+v/%+v",
+						helperRect, refreshRect, resetHelper, resetRefresh)
+				}
+			})
+		}
+	}
+}
+
+func TestGR64HelperModeSwitchResetsLifecycle(t *testing.T) {
+	a, _, w := openGR53CaptureTestProject(t, "GR64 Helper ModeSwitch")
+	a.GR53OpenCapture()
+	ctrl := a.gr53Capture(false)
+
+	w.do(func() {
+		// Initial TUN inspection fails and opens Capture settings once.
+		ctrl.modeIndex = 1
+		ctrl.helper.visitMode = capture.ModeTUN
+		_, tunReq := ctrl.helper.begin(capture.HelperInspect)
+		if !ctrl.helper.finish(tunReq, capture.HelperMissing, nil) {
+			t.Fatal("TUN inspect did not finish")
+		}
+		a.gr64HandleHelperFinished(capture.HelperInspect)
+		if !a.showSettings || !ctrl.helper.prompted {
+			t.Fatalf("TUN HelperMissing did not prompt once: show=%v prompted=%v", a.showSettings, ctrl.helper.prompted)
+		}
+		// User closes Settings; same-mode check stays suppressed.
+		a.showSettings = false
+		if ctrl.helper.switchMode(capture.ModeTUN) {
+			t.Fatal("same-mode switchMode unexpectedly reset lifecycle")
+		}
+		if !ctrl.helper.prompted {
+			t.Fatal("same-mode check cleared dismissed prompted flag")
+		}
+		a.gr64HandleHelperFinished(capture.HelperInspect)
+		if a.showSettings {
+			t.Fatal("dismissed TUN prompt reopened without switching mode")
+		}
+
+		// Explicit TUN -> Passive resets prompted/state and allows a fresh
+		// inspection that can open Settings once for Passive.
+		ctrl.helper.settingsActive = true
+		ctrl.modeIndex = 2
+		if !ctrl.helper.switchMode(capture.ModePassive) {
+			t.Fatal("TUN -> Passive did not reset Helper lifecycle")
+		}
+		if ctrl.helper.prompted || ctrl.helper.state != "" || ctrl.helper.visitMode != capture.ModePassive || !ctrl.helper.settingsActive {
+			t.Fatalf("unexpected Helper state after TUN -> Passive: %+v", ctrl.helper)
+		}
+		ctrl.helper.settingsActive = false
+		passiveCtx, passiveReq := ctrl.helper.begin(capture.HelperInspect)
+		if passiveReq == nil {
+			t.Fatal("Passive inspect was blocked after mode switch")
+		}
+		if !ctrl.helper.finish(passiveReq, capture.HelperMissing, nil) {
+			t.Fatal("Passive inspect did not finish")
+		}
+		a.gr64HandleHelperFinished(capture.HelperInspect)
+		if !a.showSettings || !ctrl.helper.prompted {
+			t.Fatalf("Passive HelperMissing after TUN switch did not prompt once: show=%v prompted=%v", a.showSettings, ctrl.helper.prompted)
+		}
+		a.showSettings = false
+
+		// Explicit Passive -> TUN while a Passive check is pending cancels the
+		// stale request, rejects its late completion, and lets TUN start fresh.
+		passiveCtx, passiveReq = ctrl.helper.begin(capture.HelperInspect)
+		ctrl.modeIndex = 1
+		if !ctrl.helper.switchMode(capture.ModeTUN) {
+			t.Fatal("Passive -> TUN did not reset Helper lifecycle")
+		}
+		if !errors.Is(passiveCtx.Err(), context.Canceled) || ctrl.helper.pending != nil {
+			t.Fatalf("Passive -> TUN did not cancel pending request: err=%v pending=%v", passiveCtx.Err(), ctrl.helper.pending != nil)
+		}
+		if ctrl.helper.finish(passiveReq, capture.HelperEnabled, nil) || ctrl.helper.ready() {
+			t.Fatal("stale Passive completion polluted the new TUN visit")
+		}
+		tunCtx, freshTUNReq := ctrl.helper.begin(capture.HelperInspect)
+		if freshTUNReq == nil {
+			t.Fatal("new TUN inspect was blocked by stale Passive request")
+		}
+		if !ctrl.helper.finish(freshTUNReq, capture.HelperMissing, nil) {
+			t.Fatal("fresh TUN inspect did not finish")
+		}
+		a.gr64HandleHelperFinished(capture.HelperInspect)
+		if !a.showSettings {
+			t.Fatal("fresh TUN HelperMissing did not prompt once")
+		}
+		_ = tunCtx
+
+		// Proxy switch still cancels and clears visitMode while preserving settingsActive.
+		a.showSettings = true
+		ctrl.helper.settingsActive = true
+		tunCtx, freshTUNReq = ctrl.helper.begin(capture.HelperInspect)
+		ctrl.modeIndex = 0
+		if !ctrl.helper.switchMode(capture.ModeProxy) {
+			t.Fatal("TUN -> Proxy did not reset Helper lifecycle")
+		}
+		if !errors.Is(tunCtx.Err(), context.Canceled) || ctrl.helper.pending != nil ||
+			ctrl.helper.visitMode != "" || ctrl.helper.prompted || !ctrl.helper.settingsActive || !a.showSettings {
+			t.Fatalf("TUN -> Proxy violated visit cleanup: err=%v visitMode=%q prompted=%v active=%v show=%v",
+				tunCtx.Err(), ctrl.helper.visitMode, ctrl.helper.prompted, ctrl.helper.settingsActive, a.showSettings)
+		}
+		if ctrl.helper.finish(freshTUNReq, capture.HelperEnabled, nil) {
+			t.Fatal("stale TUN completion accepted after Proxy switch")
+		}
+	})
 }

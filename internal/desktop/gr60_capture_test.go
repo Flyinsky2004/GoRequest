@@ -322,21 +322,8 @@ func TestGR60CaptureMessagesAndSettingsLayout(t *testing.T) {
 						t.Fatalf("settings sheet missing %q; texts=%v", want, tt.Texts())
 					}
 				}
-				// Auto-save is opt-in and persists across a config reload.
-				if a.mgr.cfg.captureAutoSaveHistory() {
-					t.Fatal("auto-save must default to off")
-				}
-				if err := tt.Click(m.AutoSaveLabel); err != nil {
-					t.Fatalf("toggle auto-save: %v", err)
-				}
-				tt.Frame()
-				if !a.mgr.cfg.captureAutoSaveHistory() {
-					t.Fatal("auto-save toggle did not persist")
-				}
-				if !newConfigStore(a.mgr.cfg.path).captureAutoSaveHistory() {
-					t.Fatal("auto-save preference did not survive a config reload")
-				}
 				// The detail layout preference is remembered independently.
+				gr64ScrollSettingsRightTo(t, tt, width, 900, m.InspectModalLabel)
 				if err := tt.Click(m.InspectModalLabel); err != nil {
 					t.Fatalf("choose large detail window: %v", err)
 				}
@@ -344,12 +331,34 @@ func TestGR60CaptureMessagesAndSettingsLayout(t *testing.T) {
 				if !a.mgr.cfg.captureInspectModal() {
 					t.Fatal("detail layout preference did not persist")
 				}
+				gr64ScrollSettingsRightTo(t, tt, width, 900, m.InspectDockLabel)
 				if err := tt.Click(m.InspectDockLabel); err != nil {
 					t.Fatalf("choose docked details: %v", err)
 				}
 				tt.Frame()
 				if a.mgr.cfg.captureInspectModal() {
 					t.Fatal("docked detail preference did not persist")
+				}
+				// Auto-save is opt-in and persists across a config reload.
+				// Target the modal's checkbox label so the click never lands on
+				// the capture page's duplicate row behind the modal backdrop.
+				if a.mgr.cfg.captureAutoSaveHistory() {
+					t.Fatal("auto-save must default to off")
+				}
+				autoSaveModalLabel := gr64CaptureSettingsAutoSaveLabel(m)
+				gr64ScrollSettingsRightTo(t, tt, width, 900, autoSaveModalLabel)
+				if err := tt.Click(autoSaveModalLabel); err != nil {
+					t.Fatalf("toggle auto-save in modal: %v", err)
+				}
+				tt.Frame()
+				if !a.showSettings {
+					t.Fatal("toggling modal auto-save dismissed Settings instead of clicking the modal checkbox")
+				}
+				if !a.mgr.cfg.captureAutoSaveHistory() {
+					t.Fatal("auto-save toggle did not persist")
+				}
+				if !newConfigStore(a.mgr.cfg.path).captureAutoSaveHistory() {
+					t.Fatal("auto-save preference did not survive a config reload")
 				}
 			})
 		}
