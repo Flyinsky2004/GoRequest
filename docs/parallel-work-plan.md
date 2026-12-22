@@ -94,6 +94,13 @@
 - [ ] **GR63-UI** 抓包记录密度和控件间距、导入选项及设置侧栏
 - [ ] **GR63-Search** 抓包协议字段选择、匹配与重置
 
+### GR64 抓包模式与文档编辑（详见 §64）
+
+- [ ] **GR64-Mode** 记住本机上次选用的抓包模式
+- [ ] **GR64-Settings** 快捷切换、统一设置与 Helper 检查失败定位
+- [ ] **GR64-Code** 接口文档代码块语言选择与高亮
+- [ ] **GR64-Table** 表格即时显示、空单元格编辑和行列拖动
+
 ## 4. 推荐派工顺序与公共文件规则
 
 **先设共同基线 G0**：处理现有 UI 工作的交付归属；让其负责人提交或明确暂不纳入，再选择所有 worktree 共用的干净提交。当前脏文件含 `app.go`、`collection_tree.go`、`i18n.go`、`nav.go`、`project_state.go`、`uikit/icons.go`、`uikit/tab.go` 及示例环境；另有未跟踪调试二进制。不得替它们提交、丢弃或把二进制纳入版本。实际清单开工前重新 `git status --short`。
@@ -142,6 +149,10 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
+| GR64-Mode | Claude Code | `../.worktrees/gr64-mode` / `claude/gr64-mode` | 待集成（构建级通过） | `0441616` | Herdr `t1rq`，见 §64 |
+| GR64-Settings | agy | `../.worktrees/gr64-settings` / `agy/gr64-settings` | 待集成（构建级通过） | `62f6175` | Herdr `t1rs`，见 §64 |
+| GR64-Code | Claude Code | `../.worktrees/gr64-code` / `claude/gr64-code` | 待集成（构建级通过） | `bac1e3b` | Herdr `t1rt`，见 §64 |
+| GR64-Table | agy | `../.worktrees/gr64-table` / `agy/gr64-table` | 待集成（构建级通过） | `8495420` | Herdr `t1rr`，见 §64 |
 | GR63-UI | Claude Code | `../.worktrees/gr63-ui` / `claude/gr63-ui`（已清理） | 待验收（已合入，构建级通过） | `b9d1201`、`23b75e2` / `d2e1bf5`、`f3583a7` | Herdr `t1rj` 已关闭，见 §63.2 |
 | GR63-Search | agy | `../.worktrees/gr63-search` / `agy/gr63-search`（已清理） | 待验收（已合入，构建级通过） | `6f33c9a`、`22d6c24`、`f0bd3d3` / `6f9f164`、`2495dfe`、`53c0d9b` | Herdr `t1rh` 已关闭，见 §63.2 |
 | GR62-Q | Claude Code | `../.worktrees/gr62-q` / `claude/gr62-q`（已清理） | 待验收（已合入，构建级通过） | `cf66910`、`9435093`、`b68fa5f` / `98df5ef`、`8d1e028`、`a394200` | Herdr `t1pn` 已关闭；UX01，见 §62 |
@@ -1960,3 +1971,40 @@ go test -p 2 -exec=/usr/bin/true -run '^$' ./...
 唯一变基冲突位于 LESSONS.md，已合并两路参数签名错误的证据并保留全部新增条目。合入的 12 个 Go 文件与 §63.1 组合预览的实际源码逐个比对，内容一致。两次快进后及最终主线均按 §63.1 执行差异、格式、构建、vet 和测试包编译，退出码均为 0。**构建级通过，测试未跑**，真实流量与实机交互仍未验收。
 
 已关闭 GR63 专用空间与 `t1rg`、`t1rh`、`t1rj`，活动空间和终端列表均无残留。已删除两路工作树、任务临时文件与已合入分支，git worktree list 仅余 main。未推送、未打包或替换已安装应用。
+
+## 64. GR64 抓包模式与文档编辑（2026-12-22）
+
+四路共同基线 `3c612a51950421f020cb156fae457f3ec9b3c563`，开工时 main 干净。Herdr 专用空间 `GoRequest · GR64`（`spec92428fdb784152d017916c8762d4b1`），协调终端 `t1rp`，§6 记录各任务标签的终端、工作树和分支。各树根目录 SPEC.md 与 result.txt 分别为任务书与交付记录。全路 YOLO，默认模型、本轮 --dangerously-skip-permissions、构建级，测试未跑。
+
+已核对本机 CLI 帮助。Claude Code 2.1.355 原生工作树位于仓库内，未显式配置 Bash 沙箱及 autoAllowBashIfSandboxed。agy 1.6.1 无原生工作树参数，未开启 --sandbox。两者均于 2026-12-22 在 Herdr 完成 hello 文件与 result.txt 写入校准。以 git worktree add 建同级工作树并核实注册，Herdr 登录环境中确认 Git、Go 1.27.5、gofmt、Node、npm、Python 及各 CLI，go build -p 2 ./... 与使用 true 代执行的测试包编译均通过。
+
+Mode 独占 config.go 与 capture_controller.go，Settings 通过已有 GR53CaptureSetMode 接入，公共 app.go 由集成人接线。Code 独占 doc_code.go 与新语言选择文件，Table 负责 doc_table.go 与画布通用编辑分派。各树独立维护 LESSONS.md，集成人合并时去重。
+
+### 64.1 分支验收
+
+集成人在每个工作树运行下列命令，复核文件范围、接口调用与未跟踪文件。各树额外文件仅有任务书、交付记录、校准文件及 Settings 已接入的临时补丁。未发现新增依赖、凭据或测试后门。
+
+```sh
+git diff --check 3c612a5
+git diff --name-only 3c612a5 -- '*.go' | xargs gofmt -l
+go build -p 2 ./...
+go vet -p 2 ./...
+go test -p 2 -exec=/usr/bin/true -run '^$' ./...
+```
+
+| 工作树和提交 | 差异、格式 | build | vet | 测试包仅编译 |
+| --- | --- | --- | --- | --- |
+| Mode `0441616` | 0，无输出 | 0 | 0 | 0 |
+| Settings `d6c0a83` → `a775445` → `9445fb3` → `62f6175` | 0，无输出 | 0 | 0 | 0 |
+| Code `fea1821` → `45dd44f` → `bac1e3b` | 0，无输出 | 0 | 0 | 0 |
+| Table `7ed5a7d` → `8495420` | 0，无输出 | 0 | 0 | 0 |
+| 四路组合，Go 命令用 -overlay 映射 32 个文件 | 逐树核对，无重叠文件 | 0 | 0 | 0 |
+
+首次组合构建发现两路都声明了 docBlockComposing，`bac1e3b` 移除重复定义后通过。Settings 的 integration.patch 已由集成人在该分支以 `9445fb3` 接入 app.go，无需再次应用。以下原生预览用独立临时入口、合成输入及本机 MyGo 渲染，图片均不含真实项目或流量。
+
+- [快捷切换](task-results/gr64/drop840.png)使用同一控制器入口。通过下拉依次选择 TUN、网卡和代理，临时配置重新读盘后分别得到 tun、passive 和 proxy，新建控制器均未启动会话。只记模式。
+- [请求页设置](task-results/gr64/reqSettings.png)可直接进入抓包分类。[模拟 Helper 缺失](task-results/gr64/recovery.png)时，首轮提示在视口下方，返修移至顶部。组合预览发现菜单关闭后第二帧跳回外观，`62f6175` 将设置分类移到窗口状态。复核时连续 12 帧均显示抓包和失败原因，关闭后未立即重弹。
+- [代码块菜单](task-results/gr64/menu.png)提供 12 种语言及纯文本。[JSON 高亮](task-results/gr64/json.png)写回开围栏。首次从活动编辑器切换时丢焦，返修后切到 Go 并逐字输入 xy，光标处出现这两个字符，随后可以在同页空单元格输入中文。
+- 输入 /table 回车后直接渲染表格。[新列逐字输入](task-results/gr64/tableadd.png)保持单行。预览拖宽末列 90 DIP、拉高第二行 32 DIP。返修修正单步大幅拖窄与内边距坐标，向左拖 300 DIP 后列宽停在 68.6 DIP。尺寸保留在当前表格视图中，不写入 Markdown。
+
+**构建级通过，测试未跑。** 未执行 doccheck、race 或回归套件，未实测系统 Helper、物理键鼠、真实 IME、跨平台窗口或实际应用重启。四个分支、工作树及 Herdr 会话均保留，等待确认是否合入与清理。
