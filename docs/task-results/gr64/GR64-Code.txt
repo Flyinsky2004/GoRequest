@@ -1,0 +1,111 @@
+GR64-code 接口文档代码块语言选择与实时语法高亮 —— 交付记录（含返修）
+====================================================================
+
+基线：3c612a51950421f020cb156fae457f3ec9b3c563
+工作树：../.worktrees/gr64-code
+分支：claude/gr64-code
+提交：
+- fea18210c80c739108c2116b0e1853d3a494bedf
+  feat(gr64-code): add code block language picker with live highlighting
+- 45dd44ffc75a4e93c676158d9fbaea88f903da27（本轮返修）
+  fix(gr64-code): restore editor focus and guard language switch
+
+一、改动文件（均在本卡白名单内）
+--------------------------------
+- internal/desktop/doc_code.go（修改）
+  语言下拉接入代码块头部；私有事务 docCodeSetLanguage；
+  本轮新增 docBlockComposing（rich.marked + editor markedActive）、
+  下拉关闭后活动块 focusPending 恢复真实输入焦点、
+  target.EditText()==be.srcBase 的过期块防护、
+  选项统一使用 uikit.SameIcon(uikit.IconCode)。
+- internal/desktop/doc_code_language.go（新增）
+  语言目录、名称/围栏标识分离、菜单标签映射、开围栏解析、
+  纯函数 docCodeWithLanguage。本轮修正清空语言时保留原 gap：
+  newInfo = info[:gap] + "text" + rest（不再强加空格）。
+- internal/desktop/gr64_code_language_test.go（新增）
+  纯函数/目录/别名/真实下拉/撤销重做/IME/失效引用/块偏移/缩进只读/
+  新围栏/外部改动；本轮新增：
+  TestGR64CodeLanguagePickerKeepsActiveEditorFocus（真实下拉改选后
+  断言 Focused、选区不变并连续输入 x 落入正文）、
+  TestGR64CodeLanguageRefusesStaleBlockSource（同起点换成另一代码块
+  时拒绝写入），以及保留 gap 的纯函数用例。
+- internal/desktop/doc_code_test.go（首轮修改 4 行）
+  语言处变为真实下拉后，M02 头部点击用例改点复制按钮旁空白区。
+- LESSONS.md（更新）
+  断言类教训追加 GR64 证据并把 Seen 升至 9×；新增 3 条复盘：
+  下拉关闭后焦点归还与同帧时序、组字状态需同时检查 rich.marked 与
+  editor、事务前必须核对候选块源码而非仅 Start/Kind。
+
+未改 doc_live*.go、共享依赖、生成文件、其他树或配置；无公共接线补丁。
+
+二、返修内容对应退回项
+----------------------
+1) 活动代码块改选后焦点/输入丢失：
+   - 选择成功后若 be 是当前活动块，同帧设置 be.focusPending；页内
+     editor.View 在弹窗状态更新之后执行 Focus 并请求重绘，弹窗的
+     restoreFocus 因编辑器状态已存在而不会覆盖；选区不重置。
+   - 回归源码：先聚焦并定位光标，用真实下拉从 JSON 改选 Go，断言
+     tt.Focused("doc-canvas-editor") 为真、Selection 不变，随后连续
+     输入 x，文档正文变为 vaxlue。
+2) 清空语言强加空格：
+   - newInfo 改为 info[:gap] + "text" + rest；"```go title=x" →
+     "```text title=x"，与测试第 68/69 行期望一致；新增保留双空格
+     gap 的用例。
+3) 富文本组字未检查：
+   - 新增 docBlockComposing：be.rich.marked 或 docCodeComposing(be.ed)
+     任一为真即拒绝；目标块和活动块都检查，避免提交未完成 preedit。
+   - 回归源码用富文本 Compose 后调用事务，断言文档不变。
+4) 过期 be.srcBase 误写：
+   - 初始目标除 Start/Kind 外必须 EditText()==be.srcBase；提交后仍按
+     区间/source 复核。回归源码把同起点替换为另一代码块后调用事务，
+     断言拒绝且文档不变。
+5) 下拉选项箭头像子菜单：
+   - uikit.Select 的 iconFor 传入 uikit.SameIcon(uikit.IconCode)，
+     选项显示统一代码图标；trigger 仍保留下拉 chevron。
+6) 本卡断言复查：
+   - 修正后的实现与纯函数用例（无空格、CRLF、保留 gap）逐字节一致；
+     焦点用例新增选区与连续输入断言；其余既有断言复核未发现矛盾。
+
+三、产品行为（含首轮）
+----------------------
+- 代码块头部保留复制按钮，语言位置为紧凑主题下拉（限宽 60%、
+  带下拉提示、选项统一代码图标）。
+- 支持语言以 MyGo v0.7.4 实际 lexer 为准：JSON、Go、JavaScript、
+  TypeScript、Python、SQL、HTML、YAML、Shell、XML、CSS、Markdown，
+  以及纯文本；别名 golang/js/ts/py/sh/yml/md 解析到同一 lexer。
+- 只替换开围栏语言 token，保留围栏字符数与缩进、附加 info、CRLF、
+  正文、闭合围栏；单次 Buffer.Edit，沿用文档唯一历史与保存路径。
+- 清空：无附加 info 删除 token；“```text …”为显式纯文本标记，
+  不会把属性误认成语言，不再高亮。
+- 未知语言原样显示，仅显式改选才重写；缩进代码块只读；Mermaid 空闲
+  图表路径未改，编辑态可显式改选语言。
+- 切换前提交活动块；目标/活动块 IME 未完成（原生或富文本）时拒绝；
+  目标源码过期或偏移失效时安全返回 false。
+
+四、实际执行的命令与结果（本轮返修，均在本工作树）
+--------------------------------------------------
+- pwd、git status -sb、git log -1：确认工作树、分支、上一提交。
+- 阅读 LESSONS.md、doc_rich_input.go、MyGo v0.7.4 的 ui.Select、
+  popover/scope 焦点恢复、editor View/Focus 实现后实施。
+- gofmt -l internal/desktop/doc_code.go internal/desktop/doc_code_language.go \
+    internal/desktop/doc_code_test.go internal/desktop/gr64_code_language_test.go
+  → 无输出
+- git diff --check → 退出 0
+- go build -p 2 ./... → 退出 0
+- go vet -p 2 ./... → 退出 0
+- go test -p 2 -exec=/usr/bin/true -run '^$' ./... → 退出 0（仅编译测试包）
+- go test -p 2 -exec=/usr/bin/true -run '^$' ./internal/doccheck → 退出 0
+  （本轮 YOLO 只编译，未运行 doccheck 断言）
+- 暂存后 git diff --cached --stat / --check → 退出 0，仅白名单文件与
+  LESSONS.md；SPEC.md、result.txt 保持未跟踪。
+
+五、构建级结论与未验项
+----------------------
+构建级通过；测试未跑（未执行 go test 正常模式、race 或交互套件）。
+未验证、也不声称通过：
+- 新增/既有 UI 用例的实际运行结果（焦点恢复、连续输入、真实下拉、
+  撤销重做、IME、高亮像素断言）；本轮仅保证源码参与编译。
+- 主会话原生预览之外的真实窗口浅/深色、缩放、窄宽、键盘与实机 IME。
+- 跨平台（Windows/Linux/macOS 各后端）下拉与编辑器焦点/光标表现。
+- Mermaid 块显式改选语言后的整链路体验。
+- 未访问真实项目文件、抓包内容、系统网络或安装操作。

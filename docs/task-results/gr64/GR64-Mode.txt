@@ -1,0 +1,56 @@
+# GR64-mode 交付记录
+
+工作树 `../.worktrees/gr64-mode`，分支 `claude/gr64-mode`，共同基线 `3c612a51950421f020cb156fae457f3ec9b3c563`。
+
+## 提交
+
+- `044161674b5c733b3ba52558233da36105a1506c` feat(gr64-mode): remember the last selected capture mode
+- 3 个文件，404 行新增，3 行删除。
+
+## 文件清单
+
+| 文件 | 内容 |
+| --- | --- |
+| `internal/desktop/config.go` | `capturePrefs` 增加可选 `mode` 字段（JSON 键 `mode`，值取 `capture.ModeProxy/ModeTUN/ModePassive`）；新增私有 `captureMode()` / `setCaptureMode()`，处理 nil、非法值、重复写、空路径。 |
+| `internal/desktop/capture_controller.go` | 新增 `gr53CaptureModeIndex`；`App.gr53Capture(create=true)` 首次创建控制器时按偏好设置一次 `modeIndex`；`GR53CaptureSetMode` 在冻结/销毁/非法分支之后、合法显式选择时落盘。 |
+| `internal/desktop/gr64_mode_test.go` | 新增回归测试源码（配置存取、重启恢复、多窗口、冻结/销毁/非法拒绝、停止后历史模式），本轮仅编译未执行。 |
+
+未提交：`SPEC.md`、`gr64-calibration.txt`、`gr64-hello.txt` 保持未跟踪；本 `result.txt` 同样未跟踪。
+
+## 行为与设计取舍
+
+- 复用 Manager 持有的 `configStore` 的 `capture` 子对象，不新建配置、不写项目文件、不改无关字段与 JSON 键。
+- 缺省、空串、未知值（旧配置或未来版本写入）一律回退 `proxy`；读取与缺省不触发迁移保存。
+- 恢复只发生在控制器首次创建：直接设置 `modeIndex`，不调用 `SetMode`，不启动会话，不在渲染帧反复覆盖；默认构造函数行为不变，单测等无配置场景仍为 proxy。
+- 落盘只在 `GR53CaptureSetMode` 单一入口：先经原有冻结、销毁、非法模式检查；合法显式选择才写。相同值由 setter 跳过写盘；保存失败仅影响磁盘持久化，不影响本次切换，也不声称已写入磁盘（与 `inspectModal` 现有风格一致）。
+- 既有模式切换的错误清空、Helper 离开/刷新、被动网卡列表刷新均保持原路径；`historyModeAndScope` 在会话停止后仍以冻结配置为准，改草稿不改变已完成历史的模式。
+- 多窗口共享同一偏好：已有窗口的草稿不被其他窗口改动覆盖，新建窗口仅创建时读取一次最后选择。未新增依赖、全局状态、UI 改动或测试后门。
+
+## 实际命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `pwd` / `git status -sb` / `git log -1` | 工作树与分支正确，基线 `3c612a5`，开工时无跟踪文件改动 |
+| `gofmt -l internal/desktop/config.go internal/desktop/capture_controller.go internal/desktop/gr64_mode_test.go` | 无输出，退出 0 |
+| `go build -p 2 ./...` | 退出 0 |
+| `go vet -p 2 ./...` | 退出 0 |
+| `go test -p 2 -exec=/usr/bin/true -run '^$' ./...` | 退出 0（含 `internal/doccheck`，仅编译测试包，未执行测试） |
+| `git diff --check` | 退出 0 |
+| `git add` 三个任务文件后 `git diff --cached --stat` | 3 files changed, 404 insertions(+), 3 deletions(-) |
+| `git diff --cached --check` | 退出 0 |
+| `git commit` | `0441616` |
+| `git status --short` | 仅余未跟踪的 `SPEC.md`、`gr64-calibration.txt`、`gr64-hello.txt`（写本文件后多一个未跟踪 `result.txt`） |
+
+**构建级通过，测试未跑。**
+
+## 未完成项与原因
+
+- 未运行任何测试用例（含新增 `gr64_mode_test.go` 与 `internal/doccheck`）：本轮 YOLO 验收仅要求构建级，`go test` 用 `-exec=/usr/bin/true` 只编译。
+- 未启动真实应用做重启/多窗口交互验收，未创建真实配置目录或替换用户配置，未访问真实抓包设备、Helper、网络或提权。
+- 新增用例的实际运行结果、真实 UI 回调帧与实机行为均未验证；上述验证需在有显示环境且允许运行测试的轮次补做。
+
+## 公共接线说明
+
+- 无公共 patch，不需要集成人额外接线：模式落盘已收敛在 `GR53CaptureSetMode`，后续 settings 路的快捷控件只要调用该 API 即自动记忆；`configStore.captureMode/setCaptureMode` 为包内私有方法。
+- `a.mgr` 或 `cfg` 为空时（测试/无配置运行）恢复为默认代理，模式切换仍可用但不落盘。
+- 未修改 SPEC.md、公共账本、依赖、其他工作树、系统或用户配置；未 push、合并、rebase 或删除已有改动。

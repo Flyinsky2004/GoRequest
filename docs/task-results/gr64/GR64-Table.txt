@@ -1,0 +1,66 @@
+GR64-table 交付结果（返修完成，构建级通过，测试未跑）
+
+工作树：../.worktrees/gr64-table
+分支：agy/gr64-table
+共同基线：3c612a51950421f020cb156fae457f3ec9b3c563
+首轮提交：7ed5a7df6de1ecb8fa5be2a14f105dcaf31e224f (7ed5a7d)
+返修提交：84954201e12429a7f7fda0c50ae8e87b17887c9a (8495420)
+返修提交信息：fix(docs): clamp table drags before setters, prioritize content height, and centralize cell padding hit-testing
+
+一、全部修改与新增文件清单（相对基线 3c612a5，均在白名单内）
+- M LESSONS.md（返修新增 2 条教训，符合 internal/doccheck 模板）
+- M internal/desktop/doc_live.go
+- M internal/desktop/doc_live_actions.go
+- M internal/desktop/doc_live_edit.go
+- M internal/desktop/doc_live_slash.go
+- M internal/desktop/doc_rich_input.go
+- M internal/desktop/doc_table.go
+- A internal/desktop/doc_table_resize.go
+- M internal/desktop/doc_table_test.go
+- A internal/desktop/gr64_table_test.go
+
+未改动 SPEC.md、docs/parallel-work-plan.md、go.mod/go.sum、doc_code.go 或其他白名单外文件。未提交 SPEC.md、gr64-calibration.txt、gr64-hello.txt、result.txt。
+
+二、本轮返修内容（8495420）
+1. 拖拽目标值先夹紧再调用 setter（internal/desktop/doc_table_resize.go）：
+   - 新增 docTableFinite、docTableClampDragColWidth 与 clampDragRowHeight。
+   - handleColDrag、handleRowDrag、handleCornerDrag 对有限的 start+total 目标值先按合法范围夹紧再传给 resizeColumn / resizeRow，修复单步负向拖动（如从 ~181 宽拖 -300）被 resizeColumn 的正值守卫忽略而保持原宽的问题；同时保留 st.drag.totalDX / totalDY 未夹紧值，保证越界回拉 1:1 无漂移。
+   - resizeColumn / resizeRow 仍对直接传入的非法索引、0、负数、NaN 与 ±Inf 安全拒绝。
+   - handleCornerDrag 分离 dx != 0 与 dy != 0 分支，避免纯水平拖角时把未手调的行误写入 customHeights。
+2. 内容最小高度优先于行高上限（internal/desktop/doc_table_resize.go）：
+   - 新增 clampDocTableRowHeight(height, contentMinH, th) = max(contentMinH, min(height, docTableMaxDragRowHeight(th)))，同时用于 resizeRow、effectiveRowHeight 与 clampDragRowHeight。
+   - 当长文本折行导致 contentMinH > docTableMaxDragRowHeight 时，不再被 limit 裁剪。
+3. 统一在原生命中入口扣减 cellFill 内边距（internal/desktop/doc_rich_input.go）：
+   - IndexForPoint 统一在 w.cellFill 为真时扣减 (w.padX, w.padY)，内部拆分 indexForContentPoint 供内容相对坐标使用。
+   - input() 的 InputPointerDown / InputPointerMove 传原始 (ev.X, ev.Y) 给 IndexForPoint；row.task 命中单独计算 (tx, ty)；KeyUp/KeyDown 使用 caret 内容相对坐标走 indexForContentPoint，避免双重扣减。
+4. 测试与断言加强（internal/desktop/gr64_table_test.go）：
+   - TestGR64EmptyCellFullClickPaddingAndTyping 增加直接调用 w.IndexForPoint 的左上留白、右下留白和正文中间（带 padX/padY 偏移）断言；修正 tall ok 检查和 heights[1] 下标。
+   - TestGR64DragResizeColumnsRowsCornerAndBounds 覆盖单步负向列拖夹紧到 minCol、越界回拉 1:1、单步负向行拖夹紧到内容最小高度、单步负向角落拖夹紧、内部十字交点与句柄 ok 校验。
+   - TestGR64ManualSizesSurviveEditsWrapRemapAndExternalReset 改为真实点击工具栏“Add column”验证列宽重映射（col 1 -> col 2）。
+   - 新增 TestGR64TallRowContentMinBeatsMaxDragLimit，构造长中文折行夹具验证 minH > limit 时 resizeRow(50) 与 resizeRow(limit+10) 均保留 minH 不裁剪。
+   - TestGR64TwoTablesIsolatedAndHorizontalScrollAligned 补充画布双表 block label 断言。
+5. 复盘记录（LESSONS.md）：
+   - 追加 2 条独立教训（拖拽先夹紧与内容高度优先；坐标转换收敛至原生命中入口并区分内容/控件坐标），静态核对格式符合 internal/doccheck/doccheck_test.go 模板。
+
+三、首轮核心改动摘要（7ed5a7d）
+- doc_live.go / doc_live_edit.go / doc_live_actions.go / doc_live_slash.go：可渲染 GFM 表格提交后经 releaseDocTableBlock 交还给原生表格组件，保留组合输入、未提交编辑、无效与超限源码原路径；docInsertTemplate 按上下文补齐分隔空行保护邻块。
+- doc_rich_input.go / doc_table.go / doc_table_resize.go：启用 cellFill 让整格含 padding 与拉高空白区可点击获焦；初始空列宽设为 8 em + 双侧 padding + 1（拖窄下限 4 em + 双侧 padding + 1，行高下限 >= 24 DIP）；ui.Local 每表隔离手调尺寸、6 DIP 行/列/角落手柄（KeepFocus、CursorResizeRow/Column/NWSE、仅悬停/拖动绘制 2 DIP 强调线），溢出时预留 12 DIP 滚动条间距并按 border-box 对齐。
+- doc_table_test.go：更新 TestDocTableColumnWidthMeasuresCJKAndClamps 匹配 8 em 初始列最小宽语义。
+
+四、本轮返修实际命令与结果（YOLO 仅构建级，未运行任何测试）
+- gofmt -l internal/desktop/doc_table_resize.go internal/desktop/doc_rich_input.go internal/desktop/gr64_table_test.go -> 无输出，GOFMT_EXIT=0
+- git diff --check -> 无输出，DIFFCHECK_EXIT=0
+- go build -p 2 ./... -> BUILD_EXIT=0
+- go vet -p 2 ./... -> VET_EXIT=0
+- go test -p 2 -exec=/usr/bin/true -run '^$' ./... -> 全部测试包仅编译通过（/usr/bin/true 替代执行），TEST_COMPILE_EXIT=0
+- git diff --cached --check -> 无输出，CACHED_CHECK_EXIT=0
+- git commit -> 8495420，退出 0
+- git status --short -> 仅未跟踪 SPEC.md、gr64-calibration.txt、gr64-hello.txt、result.txt
+
+五、未完成项 / 未验项与原因
+- 按本轮 YOLO 要求，未执行 go test（含 -race）、go test ./internal/doccheck、headless UI 用例、真实窗口截图或实机键鼠/IME/光标验收；LESSONS.md 模板仅做了人工静态对照 doccheck_test.go。
+- 实际拖动交互与视觉效果、跨平台光标表现、真实中文 IME 与逐字手写分隔行中途（如 | --- | - 已可解析）的体验待后续测试与实机验收。
+- docs/parallel-work-plan.md 的 GR64 新登记由集成人在 main 维护。
+
+六、公共接线说明
+- 无跨分支公共文件补丁；保持 renderDocTableStyled、docTableRenderer、replaceDocBlockSource 原签名，文档唯一真源为 tab.DocEditor.Buffer。

@@ -149,10 +149,10 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR64-Mode | Claude Code | `../.worktrees/gr64-mode` / `claude/gr64-mode` | 待集成（构建级通过） | `0441616` | Herdr `t1rq`，见 §64 |
-| GR64-Settings | agy | `../.worktrees/gr64-settings` / `agy/gr64-settings` | 待集成（构建级通过） | `62f6175` | Herdr `t1rs`，见 §64 |
-| GR64-Code | Claude Code | `../.worktrees/gr64-code` / `claude/gr64-code` | 待集成（构建级通过） | `bac1e3b` | Herdr `t1rt`，见 §64 |
-| GR64-Table | agy | `../.worktrees/gr64-table` / `agy/gr64-table` | 待集成（构建级通过） | `8495420` | Herdr `t1rr`，见 §64 |
+| GR64-Mode | Claude Code | `../.worktrees/gr64-mode` / `claude/gr64-mode`（已清理） | 待验收（已合入，构建级通过） | `0441616` / `b60b9a6` | Herdr `t1rq` 已关闭，见 §64.2 |
+| GR64-Settings | agy | `../.worktrees/gr64-settings` / `agy/gr64-settings`（已清理） | 待验收（已合入，构建级通过） | `62f6175` / `77e9af9` | Herdr `t1rs` 已关闭，见 §64.2 |
+| GR64-Code | Claude Code | `../.worktrees/gr64-code` / `claude/gr64-code`（已清理） | 待验收（已合入，构建级通过） | `bac1e3b` / `24c3262` | Herdr `t1rt` 已关闭，见 §64.2 |
+| GR64-Table | agy | `../.worktrees/gr64-table` / `agy/gr64-table`（已清理） | 待验收（已合入，构建级通过） | `8495420` / `3f9a514` | Herdr `t1rr` 已关闭，见 §64.2 |
 | GR63-UI | Claude Code | `../.worktrees/gr63-ui` / `claude/gr63-ui`（已清理） | 待验收（已合入，构建级通过） | `b9d1201`、`23b75e2` / `d2e1bf5`、`f3583a7` | Herdr `t1rj` 已关闭，见 §63.2 |
 | GR63-Search | agy | `../.worktrees/gr63-search` / `agy/gr63-search`（已清理） | 待验收（已合入，构建级通过） | `6f33c9a`、`22d6c24`、`f0bd3d3` / `6f9f164`、`2495dfe`、`53c0d9b` | Herdr `t1rh` 已关闭，见 §63.2 |
 | GR62-Q | Claude Code | `../.worktrees/gr62-q` / `claude/gr62-q`（已清理） | 待验收（已合入，构建级通过） | `cf66910`、`9435093`、`b68fa5f` / `98df5ef`、`8d1e028`、`a394200` | Herdr `t1pn` 已关闭；UX01，见 §62 |
@@ -2007,4 +2007,19 @@ go test -p 2 -exec=/usr/bin/true -run '^$' ./...
 - [代码块菜单](task-results/gr64/menu.png)提供 12 种语言及纯文本。[JSON 高亮](task-results/gr64/json.png)写回开围栏。首次从活动编辑器切换时丢焦，返修后切到 Go 并逐字输入 xy，光标处出现这两个字符，随后可以在同页空单元格输入中文。
 - 输入 /table 回车后直接渲染表格。[新列逐字输入](task-results/gr64/tableadd.png)保持单行。预览拖宽末列 90 DIP、拉高第二行 32 DIP。返修修正单步大幅拖窄与内边距坐标，向左拖 300 DIP 后列宽停在 68.6 DIP。尺寸保留在当前表格视图中，不写入 Markdown。
 
-**构建级通过，测试未跑。** 未执行 doccheck、race 或回归套件，未实测系统 Helper、物理键鼠、真实 IME、跨平台窗口或实际应用重启。四个分支、工作树及 Herdr 会话均保留，等待确认是否合入与清理。
+**构建级通过，测试未跑。** 未执行 doccheck、race 或回归套件，未实测系统 Helper、物理键鼠、真实 IME、跨平台窗口或实际应用重启。分支验收时保留了四个工作树和 Herdr 会话，后续合并与清理见 §64.2。
+
+### 64.2 本地合并与清理（2026-12-22）
+
+用户确认合并与清理后，从 `c5447c9` 开始逐路变基并快进 main。交付报告保留分支阶段的结论，已将本机绝对路径改为相对路径。公共接线、返修和组合验收以 §64.1 和下表为准。
+
+| 分支交付记录 | 合入 main 的提交，按顺序排列 | 快进后的检查 |
+| --- | --- | --- |
+| [Mode](task-results/gr64/GR64-Mode.txt) | `b60b9a6` | 构建级通过 |
+| [Settings](task-results/gr64/GR64-Settings.txt) | `b3490b3`、`79e2ab3`、`b92d8ea`、`77e9af9` | 构建级通过 |
+| [Code](task-results/gr64/GR64-Code.txt) | `c7f97d3`、`b0151d3`、`24c3262` | 构建级通过 |
+| [Table](task-results/gr64/GR64-Table.txt) | `5816343`、`3f9a514` | 构建级通过 |
+
+两次冲突均为 LESSONS.md 末尾追加。合并后按标题核对四路和主线各自的最终增量，148 条复盘全部保留。32 个 Go 文件与 §64.1 组合预览的分支版本逐字节一致。每次快进后均按 §64.1 检查差异、格式、构建、vet 和测试包编译，退出码均为 0。**构建级通过，测试未跑。** §3 暂不勾选。
+
+已关闭 GR64 专用空间与 `t1rp`、`t1rq`、`t1rr`、`t1rs`、`t1rt`，在活动空间及终端列表中复核无残留。四个已合入的分支、工作树和本轮临时预览目录均已移除。git worktree list 仅余 main。未推送或替换已安装应用。
