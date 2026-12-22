@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gorequest/internal/capture"
 	"gorequest/internal/core"
 )
 
@@ -80,6 +81,12 @@ type capturePrefs struct {
 	// InspectModal remembers whether flow details open in a large window
 	// instead of the docked lower panel.
 	InspectModal *bool `json:"inspectModal,omitempty"`
+	// Mode remembers the last capture mode the user selected explicitly. It is
+	// one of the stable capture.Mode values ("proxy", "tun", "passive") and only
+	// seeds the draft mode of a new capture controller: it never starts a
+	// session. An absent, empty or unknown value falls back to proxy, so an old
+	// config keeps loading without a migration save.
+	Mode string `json:"mode,omitempty"`
 }
 
 // historyPrefs are optional; an absent block keeps the safe defaults (redacted
@@ -323,6 +330,41 @@ func (s *configStore) setCaptureInspectModal(v bool) {
 	}
 	b := v
 	s.cfg.Capture.InspectModal = &b
+	_ = s.save()
+}
+
+// captureMode returns the last explicitly selected capture mode. An absent,
+// empty or unknown value (a new install, an old config, or a value written by
+// a newer build) safely falls back to proxy. Reading never rewrites the file
+// and never starts a session; the value only seeds a new controller's draft.
+func (s *configStore) captureMode() capture.Mode {
+	if s != nil {
+		if mode := capture.Mode(s.cfg.Capture.Mode); mode == capture.ModeProxy ||
+			mode == capture.ModeTUN || mode == capture.ModePassive {
+			return mode
+		}
+	}
+	return capture.ModeProxy
+}
+
+// setCaptureMode remembers an explicit user mode choice. Only the three stable
+// capture.Mode constants are persisted; an unknown mode is ignored instead of
+// being written, and re-selecting the stored mode leaves the file untouched.
+// A failed save keeps the in-memory value, so the draft switch still works for
+// the current launch; nothing here claims the value reached the disk.
+func (s *configStore) setCaptureMode(mode capture.Mode) {
+	if s == nil {
+		return
+	}
+	switch mode {
+	case capture.ModeProxy, capture.ModeTUN, capture.ModePassive:
+	default:
+		return
+	}
+	if s.cfg.Capture.Mode == string(mode) {
+		return
+	}
+	s.cfg.Capture.Mode = string(mode)
 	_ = s.save()
 }
 

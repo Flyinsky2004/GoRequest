@@ -50,9 +50,10 @@ func gr53CaptureDefaultStart(ctx context.Context, cfg capture.Config) (gr53Captu
 }
 
 // gr53CaptureController owns per-window state for the GR53 capture workspace.
-// It is stored directly on App (no global map, no persistence, no shared
-// project mutation) and its fields are mutated exclusively on the owning
-// window's UI thread.
+// It is stored directly on App (no global map, no persistence of its own, no
+// shared project mutation) and its fields are mutated exclusively on the
+// owning window's UI thread. Only the draft mode is seeded once from the
+// shared config preference when the controller is created.
 type gr53CaptureController struct {
 	helper                    captureHelper
 	recordsScroll, pageScroll ui.ScrollState
@@ -187,6 +188,12 @@ func (a *App) gr53Capture(create bool) *gr53CaptureController {
 			return nil
 		}
 		a.capture = newGR53CaptureController()
+		// Seed the draft mode from the user's last explicit choice. This runs
+		// only when the controller is first created, so an existing window's
+		// draft stays independent and restoring never starts a session.
+		if a.mgr != nil && a.mgr.cfg != nil {
+			a.capture.modeIndex = gr53CaptureModeIndex(a.mgr.cfg.captureMode())
+		}
 		// Keep local capture history beside the app config (the same
 		// GoRequest/capture-history directory in production) and share one
 		// store instance per Manager: every OpenHistoryStore call creates a
@@ -226,6 +233,20 @@ func (c *gr53CaptureController) ensureWindowHook(a *App) {
 // because a session is starting, running, or still cleaning up.
 func (c *gr53CaptureController) isFrozen() bool {
 	return c != nil && (c.session != nil || c.destroyed)
+}
+
+// gr53CaptureModeIndex maps a stable capture.Mode to the window-local draft
+// index (0 = proxy, 1 = TUN, 2 = passive). Unknown modes map to proxy, which
+// is also the safe default for an absent or old preference.
+func gr53CaptureModeIndex(mode capture.Mode) int {
+	switch mode {
+	case capture.ModeTUN:
+		return 1
+	case capture.ModePassive:
+		return 2
+	default:
+		return 0
+	}
 }
 
 func (c *gr53CaptureController) selectedMode() capture.Mode {
@@ -456,6 +477,12 @@ func (a *App) GR53CaptureSetMode(mode capture.Mode) {
 	case capture.ModeProxy:
 	default:
 		return
+	}
+	// A legal explicit choice is the single place the preference is written.
+	// The store ignores an unchanged value, so re-selecting the current mode
+	// does not rewrite the file, and a failed save never blocks the switch.
+	if a.mgr != nil && a.mgr.cfg != nil {
+		a.mgr.cfg.setCaptureMode(mode)
 	}
 	if c.modeIndex != next {
 		c.modeIndex = next
