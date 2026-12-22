@@ -373,6 +373,13 @@ func (w *docRichInput) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInpu
 	return bounds, actual, len(w.rows) > 0
 }
 func (w *docRichInput) IndexForPoint(p ui.Point) (int, bool) {
+	if w.cellFill {
+		p.X -= w.padX
+		p.Y -= w.padY
+	}
+	return w.indexForContentPoint(p)
+}
+func (w *docRichInput) indexForContentPoint(p ui.Point) (int, bool) {
 	for i, r := range w.rows {
 		if p.Y < r.y+r.h || i == len(w.rows)-1 {
 			return r.start + r.layout.IndexAt(ui.Point{X: p.X - r.x, Y: p.Y - r.y}), true
@@ -385,18 +392,20 @@ func (w *docRichInput) input(c ui.Services, ev ui.InputEvent) bool {
 		return false
 	} // candidate keys belong to native input services
 	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-		px, py := ev.X, ev.Y
-		if w.cellFill {
-			px -= w.padX
-			py -= w.padY
-		}
 		for _, row := range w.rows {
-			if row.task && py >= row.y && py < row.y+row.h && px < row.x && w.toggleTask != nil {
-				w.toggleTask(row.sourceLine)
-				return true
+			if row.task && w.toggleTask != nil {
+				tx, ty := ev.X, ev.Y
+				if w.cellFill {
+					tx -= w.padX
+					ty -= w.padY
+				}
+				if ty >= row.y && ty < row.y+row.h && tx < row.x {
+					w.toggleTask(row.sourceLine)
+					return true
+				}
 			}
 		}
-		at, _ := w.IndexForPoint(ui.Point{X: px, Y: py})
+		at, _ := w.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y})
 		if ev.Mods&(ui.Cmd|ui.Ctrl) != 0 && w.ed.OnDefinition != nil {
 			w.ed.OnDefinition(w.view.SourceOffset(ui.UTF16ByteOffset(w.view.Text, at)))
 			return true
@@ -422,12 +431,7 @@ func (w *docRichInput) input(c ui.Services, ev ui.InputEvent) bool {
 		return true
 	}
 	if ev.Kind == ui.InputPointerMove && w.dragging {
-		px, py := ev.X, ev.Y
-		if w.cellFill {
-			px -= w.padX
-			py -= w.padY
-		}
-		at, _ := w.IndexForPoint(ui.Point{X: px, Y: py})
+		at, _ := w.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y})
 		a, _ := w.selection()
 		w.selectVisible(a, at)
 		return true
@@ -534,7 +538,7 @@ func (w *docRichInput) input(c ui.Services, ev ui.InputEvent) bool {
 				if ev.Key == ui.KeyUp {
 					dy = -dy
 				}
-				at, _ = w.IndexForPoint(ui.Point{X: r.X, Y: r.Y + r.H/2 + dy})
+				at, _ = w.indexForContentPoint(ui.Point{X: r.X, Y: r.Y + r.H/2 + dy})
 			case ui.KeyHome:
 				for _, r := range w.rows {
 					if b >= r.start && b <= r.end {

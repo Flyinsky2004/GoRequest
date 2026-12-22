@@ -879,3 +879,15 @@
 - 修复 commit：随本卡返修提交交付（哈希见 result.txt）。
 - Done right: 初始目标必须满足 `target.EditText() == be.srcBase`；提交后的重定位继续校验区间与源码，不一致就安全返回 false，并用“同起点替换为另一代码块”的用例断言不写入。
 - Seen 1× (2026-12-22).
+
+**拖动手势的目标尺寸须在进入拒绝非法值的 setter 前夹紧，并保留未夹紧总位移；内容最小高度须优先于上限。**
+- `7ed5a7d`（GR64-table 首轮）`handleColDrag`/`handleRowDrag`/`handleCornerDrag` 直接把 `start+total` 传给拒绝非正值的 `resizeColumn`/`resizeRow`，从约 181 宽单步拖 `-300` 时传入负值导致原宽不变、未能夹到下限；同次提交 `resizeRow` 写成 `min(max(height, minH), limit)`，长文本 `minH > limit` 时会裁剪正文。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: 交互拖动入口对有限目标值先按合法区间夹紧再调用带守卫的 setter，保留直接传非法值的拒绝语义及未夹紧的 `totalDX`/`totalDY` 供回拉 1:1 追踪；行高统一用 `max(minH, min(height, limit))` 确保内容下限优先于上限；回归同时覆盖单步负向拖拽夹紧、越界回拉与 `minH > limit` 长文本夹具。
+- Seen 1× (2026-12-22).
+
+**自定义控件的坐标转换须收敛在原生命中入口内，内容相对坐标与控件相对坐标必须分开。**
+- `7ed5a7d`（GR64-table 首轮）仅在 `docRichInput.input` 的指针分支扣减了 `cellFill` 的 `padX`/`padY`，未同步到公开原生命中入口 `IndexForPoint`，导致直接调用 `IndexForPoint` 的坐标偏移错误；同时 `KeyUp`/`KeyDown` 把内容相对坐标 `caret` 传入该入口也有双重扣减风险。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。
+- Done right: `IndexForPoint` 作为控件相对坐标入口统一处理 `cellFill` 内边距扣减，`input()` 指针分支传原始事件坐标，任务标记独立计算偏移；内容相对坐标（如 `KeyUp`/`KeyDown` 的 `caret`）走 `indexForContentPoint`；回归直接覆盖带内边距的 `IndexForPoint`（左上/右下留白与正文中间）。
+- Seen 1× (2026-12-22).

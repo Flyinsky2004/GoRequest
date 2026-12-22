@@ -242,7 +242,7 @@ func TestGR64EmptyCellFullClickPaddingAndTyping(t *testing.T) {
 		t.Fatal("empty cell missing")
 	}
 	st := getState()
-	if math.Abs(float64(cell.W-st.widths[0])) > 1 || math.Abs(float64(cell.H-st.heights[0+1])) > 1 {
+	if math.Abs(float64(cell.W-st.widths[0])) > 1 || math.Abs(float64(cell.H-st.heights[1])) > 1 {
 		t.Fatalf("empty cell rect=%+v does not fill (%v x %v)", cell, st.widths[0], st.heights[1])
 	}
 	// Click inside the outer cell padding near the top-left corner.
@@ -256,10 +256,25 @@ func TestGR64EmptyCellFullClickPaddingAndTyping(t *testing.T) {
 	if got := h.last(t); got != "| a | b |\n| --- | --- |\n| hello世界 |  |" {
 		t.Fatalf("edited empty cell = %q", got)
 	}
+	// IndexForPoint subtracts cellFill padding directly on the native entry point.
+	w := st.rich[1][0]
+	if idx, ok := w.IndexForPoint(ui.Point{X: 2, Y: 2}); !ok || idx != 0 {
+		t.Fatalf("padding top-left IndexForPoint = (%d, %v), want (0, true)", idx, ok)
+	}
+	if idx, ok := w.IndexForPoint(ui.Point{X: cell.W - 2, Y: cell.H - 2}); !ok || idx != ui.UTF16Len("hello世界") {
+		t.Fatalf("padding bottom-right IndexForPoint = (%d, %v), want (%d, true)", idx, ok, ui.UTF16Len("hello世界"))
+	}
+	midCaret := w.caret(ui.UTF16Len("he"))
+	if idx, ok := w.IndexForPoint(ui.Point{X: w.padX + midCaret.X, Y: w.padY + midCaret.Y + midCaret.H/2}); !ok || idx != ui.UTF16Len("he") {
+		t.Fatalf("padded mid-text IndexForPoint = (%d, %v), want (%d, true)", idx, ok, ui.UTF16Len("he"))
+	}
 	// Enlarge row height manually and click in the empty vertical area below text.
 	st.resizeRow(1, 96)
 	tt.Frame()
-	tall, _ := tt.Find("Table cell 2,2")
+	tall, ok := tt.Find("Table cell 2,2")
+	if !ok {
+		t.Fatal("tall empty cell missing")
+	}
 	tt.ClickAt(tall.X+tall.W/2, tall.Y+tall.H-8)
 	tt.Frame()
 	if !tt.Focused("Table cell 2,2") {
@@ -359,29 +374,43 @@ func TestGR64DragResizeColumnsRowsCornerAndBounds(t *testing.T) {
 		t.Fatalf("width kept changing after release: %v -> %v", afterRelease, st.widths[0])
 	}
 
-	// Narrow clamp and overshoot recovery without drift.
+	// Narrow clamp and overshoot recovery without drift (including single-step negative target).
 	minCol := docTableMinDragColWidth(&st.style)
-	col1Edge, _ = tt.Find("Resize column 1")
-	tt.Press(col1Edge.X+col1Edge.W/2, col1Edge.Y+col1Edge.H/2)
-	tt.Move(col1Edge.X+col1Edge.W/2-300, col1Edge.Y+col1Edge.H/2)
+	col1Edge, ok = tt.Find("Resize column 1")
+	if !ok {
+		t.Fatal("missing Resize column 1 before narrow drag")
+	}
+	narrowStartW := st.widths[0]
+	narrowX := col1Edge.X + col1Edge.W/2
+	narrowY := col1Edge.Y + 8
+	tt.Press(narrowX, narrowY)
+	tt.Move(narrowX-300, narrowY)
 	tt.Frame()
 	if st.widths[0] != minCol {
 		t.Fatalf("narrow clamp = %v, want %v", st.widths[0], minCol)
 	}
-	tt.Move(col1Edge.X+col1Edge.W/2-280, col1Edge.Y+col1Edge.H/2)
+	tt.Move(narrowX-280, narrowY)
 	tt.Frame()
 	if st.widths[0] != minCol {
 		t.Fatalf("overshoot recovery moved width prematurely: %v (min %v)", st.widths[0], minCol)
 	}
-	tt.Release(col1Edge.X+col1Edge.W/2-280, col1Edge.Y+col1Edge.H/2)
+	// Pulling back past the minimum tracks 1:1 from startW + totalDX.
+	backDX := -(narrowStartW - minCol) + 25
+	tt.Move(narrowX+backDX, narrowY)
+	tt.Frame()
+	if math.Abs(float64(st.widths[0]-(minCol+25))) > 0.5 {
+		t.Fatalf("pullback past min got %v, want %v", st.widths[0], minCol+25)
+	}
+	tt.Release(narrowX+backDX, narrowY)
 	tt.Frame()
 
-	// Outer last row handle cursor and drag.
+	// Outer last row handle cursor, drag down, and single-step negative drag clamping to content minimum.
 	row2Edge, ok := tt.Find("Resize row 2")
 	if !ok {
 		t.Fatal("missing Resize row 2 handle")
 	}
 	startRow1 := st.heights[1]
+	minRow1 := st.measureRowContentHeight(1)
 	tt.Move(row2Edge.X+12, row2Edge.Y+row2Edge.H/2)
 	tt.Frame()
 	if got := tt.Cursor(); got != ui.CursorResizeRow {
@@ -393,10 +422,15 @@ func TestGR64DragResizeColumnsRowsCornerAndBounds(t *testing.T) {
 	if got := st.heights[1]; math.Abs(float64(got-(startRow1+45))) > 0.5 {
 		t.Fatalf("row 1 height after +45 drag = %v, want %v", got, startRow1+45)
 	}
-	tt.Release(row2Edge.X+12, row2Edge.Y+row2Edge.H/2+45)
+	tt.Move(row2Edge.X+12, row2Edge.Y+row2Edge.H/2-300)
+	tt.Frame()
+	if st.heights[1] != minRow1 {
+		t.Fatalf("row narrow drag clamp = %v, want content min %v", st.heights[1], minRow1)
+	}
+	tt.Release(row2Edge.X+12, row2Edge.Y+row2Edge.H/2-300)
 	tt.Frame()
 
-	// Corner priority over both outer edges.
+	// Corner priority over both outer edges, plus single-step negative corner drag.
 	corner, ok := tt.Find("Resize table corner")
 	if !ok {
 		t.Fatal("missing Resize table corner handle")
@@ -410,15 +444,26 @@ func TestGR64DragResizeColumnsRowsCornerAndBounds(t *testing.T) {
 	tt.Press(corner.X+corner.W/2, corner.Y+corner.H/2)
 	tt.Move(corner.X+corner.W/2+30, corner.Y+corner.H/2+20)
 	tt.Frame()
-	tt.Release(corner.X+corner.W/2+30, corner.Y+corner.H/2+20)
-	tt.Frame()
 	if math.Abs(float64(st.widths[1]-(preW+30))) > 0.5 || math.Abs(float64(st.heights[1]-(preH+20))) > 0.5 {
 		t.Fatalf("corner drag got (%v, %v), want (%v, %v)", st.widths[1], st.heights[1], preW+30, preH+20)
 	}
+	tt.Move(corner.X+corner.W/2-300, corner.Y+corner.H/2-300)
+	tt.Frame()
+	if st.widths[1] != minCol || st.heights[1] != minRow1 {
+		t.Fatalf("corner negative drag got (%v, %v), want (%v, %v)", st.widths[1], st.heights[1], minCol, minRow1)
+	}
+	tt.Release(corner.X+corner.W/2-300, corner.Y+corner.H/2-300)
+	tt.Frame()
 
 	// Internal intersection prioritizes column resize deterministically.
-	row1Edge, _ := tt.Find("Resize row 1")
-	col1Edge, _ = tt.Find("Resize column 1")
+	row1Edge, ok := tt.Find("Resize row 1")
+	if !ok {
+		t.Fatal("missing Resize row 1 handle")
+	}
+	col1Edge, ok = tt.Find("Resize column 1")
+	if !ok {
+		t.Fatal("missing Resize column 1 handle")
+	}
 	tt.Move(col1Edge.X+col1Edge.W/2, row1Edge.Y+row1Edge.H/2)
 	tt.Frame()
 	if got := tt.Cursor(); got != ui.CursorResizeColumn {
@@ -471,20 +516,17 @@ func TestGR64ManualSizesSurviveEditsWrapRemapAndExternalReset(t *testing.T) {
 	if st.heights[1] != 110 {
 		t.Fatalf("manual row height=%v after widening, want 110", st.heights[1])
 	}
-	// Inserting a column at index 0 shifts manual width from col 0 to col 1.
-	st.resizeColumn(0, 260)
+	// Inserting a column via toolbar shifts manual width from col 1 to col 2.
+	st.resizeColumn(1, 260)
 	if err := tt.Click("Table cell 1,1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.table.InsertColumn(0); err != nil {
+	if err := tt.Click("Add column"); err != nil {
 		t.Fatal(err)
 	}
-	st.remapInsertCol(0)
-	st.rebuild()
-	st.emit(func(md string) { h.source = md })
 	tt.Frame()
-	if st.customWidths[0] != 0 || st.customWidths[1] != 260 {
-		t.Fatalf("insert col remap = %v, want [0 260 ...]", st.customWidths)
+	if st.customWidths[1] != 0 || st.customWidths[2] != 260 {
+		t.Fatalf("toolbar insert col remap = %v, want [.. 0 260]", st.customWidths)
 	}
 	// External column-count change clears customWidths while preserving customHeights
 	// when the row count is unchanged; an external row-count change clears customHeights.
@@ -503,14 +545,36 @@ func TestGR64ManualSizesSurviveEditsWrapRemapAndExternalReset(t *testing.T) {
 	}
 }
 
+func TestGR64TallRowContentMinBeatsMaxDragLimit(t *testing.T) {
+	long := strings.Repeat("长文本测试", 200)
+	src := "| A | B |\n| --- | --- |\n| " + long + " | y |"
+	_, tt, getState := newGR64TableHarness(t, src, 900, 600)
+	st := getState()
+	st.resizeColumn(0, docTableMinDragColWidth(&st.style))
+	tt.Frame()
+	minH := st.measureRowContentHeight(1)
+	limit := docTableMaxDragRowHeight(&st.style)
+	if minH <= limit {
+		t.Fatalf("fixture did not exceed max drag row height: minH=%v limit=%v", minH, limit)
+	}
+	st.resizeRow(1, 50)
+	if st.heights[1] != minH || st.customHeights[1] != minH {
+		t.Fatalf("resizeRow(50) clipped tall row: h=%v custom=%v want=%v", st.heights[1], st.customHeights[1], minH)
+	}
+	st.resizeRow(1, limit+10)
+	if st.heights[1] != minH || st.customHeights[1] != minH {
+		t.Fatalf("resizeRow(limit+10) clipped tall row: h=%v custom=%v want=%v", st.heights[1], st.customHeights[1], minH)
+	}
+}
+
 func TestGR64TwoTablesIsolatedAndHorizontalScrollAligned(t *testing.T) {
 	a, ps := openTestProject(t, "GR64 Two Tables")
 	src := "| a | b |\n| --- | --- |\n| 1 | 2 |\n\n| c | d |\n| --- | --- |\n| 3 | 4 |\n"
 	openDocForTest(t, ps, "docs/two.md", src)
 	tt := ui.NewTester(a.View, 1200, 820)
 	tt.Frame()
-	if !tt.HasText("Table cell 1,1") {
-		t.Fatalf("canvas table missing; texts=%v", tt.Texts())
+	if !tt.HasText(canvasBlockLabel(t, src, 0)) || !tt.HasText(canvasBlockLabel(t, src, 1)) {
+		t.Fatalf("both canvas tables missing; texts=%v", tt.Texts())
 	}
 	// Two tables on one view keep independent ui.Local resize state.
 	var firstW, secondW float32

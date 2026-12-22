@@ -46,8 +46,12 @@ type docTableDrag struct {
 	totalDY float32
 }
 
+func docTableFinite(v float32) bool {
+	return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+}
+
 func docTableFinitePositive(v float32) bool {
-	return v > 0 && !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+	return v > 0 && docTableFinite(v)
 }
 
 func docTableColPad(th *markdown.Theme) float32 {
@@ -82,6 +86,31 @@ func clampDocTableColWidth(w float32, th *markdown.Theme) float32 {
 	return min(max(w, docTableMinDragColWidth(th)), docTableMaxDragColWidth(th))
 }
 
+// clampDocTableRowHeight keeps contentMinH above limit so tall wrapped rows
+// are never clipped below their rendered text height.
+func clampDocTableRowHeight(height, contentMinH float32, th *markdown.Theme) float32 {
+	return max(contentMinH, min(height, docTableMaxDragRowHeight(th)))
+}
+
+func docTableClampDragColWidth(startW, totalDX float32, th *markdown.Theme) (float32, bool) {
+	target := startW + totalDX
+	if !docTableFinite(target) {
+		return 0, false
+	}
+	return clampDocTableColWidth(target, th), true
+}
+
+func (st *docTableState) clampDragRowHeight(row int, startH, totalDY float32) (float32, bool) {
+	if st == nil || st.table == nil || row < 0 || row >= st.table.RowCount() {
+		return 0, false
+	}
+	target := startH + totalDY
+	if !docTableFinite(target) {
+		return 0, false
+	}
+	return clampDocTableRowHeight(target, st.measureRowContentHeight(row), &st.style), true
+}
+
 func (st *docTableState) effectiveColumnWidth(col int, autoW float32) float32 {
 	if col >= 0 && col < len(st.customWidths) && docTableFinitePositive(st.customWidths[col]) {
 		return clampDocTableColWidth(st.customWidths[col], &st.style)
@@ -91,8 +120,7 @@ func (st *docTableState) effectiveColumnWidth(col int, autoW float32) float32 {
 
 func (st *docTableState) effectiveRowHeight(row int, contentMinH float32) float32 {
 	if row >= 0 && row < len(st.customHeights) && docTableFinitePositive(st.customHeights[row]) {
-		manual := min(st.customHeights[row], docTableMaxDragRowHeight(&st.style))
-		return max(contentMinH, manual)
+		return clampDocTableRowHeight(st.customHeights[row], contentMinH, &st.style)
 	}
 	return contentMinH
 }
@@ -160,7 +188,7 @@ func (st *docTableState) resizeRow(row int, height float32) {
 		st.updateRowHeights()
 	}
 	minH := st.measureRowContentHeight(row)
-	h := min(max(height, minH), docTableMaxDragRowHeight(&st.style))
+	h := clampDocTableRowHeight(height, minH, &st.style)
 	st.customHeights[row] = h
 	st.heights[row] = h
 }
@@ -342,7 +370,9 @@ func (st *docTableState) handleColDrag(h ui.Element, col int) bool {
 		}
 		if dx != 0 {
 			st.drag.totalDX += dx
-			st.resizeColumn(col, st.drag.startW+st.drag.totalDX)
+			if w, ok := docTableClampDragColWidth(st.drag.startW, st.drag.totalDX, &st.style); ok {
+				st.resizeColumn(col, w)
+			}
 		}
 		return true
 	}
@@ -364,7 +394,9 @@ func (st *docTableState) handleRowDrag(h ui.Element, row int) bool {
 		}
 		if dy != 0 {
 			st.drag.totalDY += dy
-			st.resizeRow(row, st.drag.startH+st.drag.totalDY)
+			if h, ok := st.clampDragRowHeight(row, st.drag.startH, st.drag.totalDY); ok {
+				st.resizeRow(row, h)
+			}
 		}
 		return true
 	}
@@ -386,11 +418,17 @@ func (st *docTableState) handleCornerDrag(h ui.Element, row, col int) bool {
 				startH: st.heights[row],
 			}
 		}
-		if dx != 0 || dy != 0 {
+		if dx != 0 {
 			st.drag.totalDX += dx
+			if w, ok := docTableClampDragColWidth(st.drag.startW, st.drag.totalDX, &st.style); ok {
+				st.resizeColumn(col, w)
+			}
+		}
+		if dy != 0 {
 			st.drag.totalDY += dy
-			st.resizeColumn(col, st.drag.startW+st.drag.totalDX)
-			st.resizeRow(row, st.drag.startH+st.drag.totalDY)
+			if h, ok := st.clampDragRowHeight(row, st.drag.startH, st.drag.totalDY); ok {
+				st.resizeRow(row, h)
+			}
 		}
 		return true
 	}
