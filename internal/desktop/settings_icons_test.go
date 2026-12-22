@@ -43,6 +43,9 @@ func TestSettingsIconsParse(t *testing.T) {
 			t.Errorf("settingsCategoryIcon(%v) = %p, want %p", cat, got, ic)
 		}
 	}
+	if settingsCategoryIcon(settingsCategoryCapture) != settingsIconCapture || settingsIconCapture == nil {
+		t.Errorf("settingsCategoryIcon(capture) = %p, settingsIconCapture = %p", settingsCategoryIcon(settingsCategoryCapture), settingsIconCapture)
+	}
 	if settingsCategoryIcon(settingsCategoryCount) != nil {
 		t.Error("out-of-range category returned an icon")
 	}

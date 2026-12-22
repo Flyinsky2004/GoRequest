@@ -168,17 +168,16 @@ func openGR53CaptureTestProject(t *testing.T, name string) (*App, *projectState,
 	return a, a.ps, last
 }
 
-// gr60OpenCaptureSettings opens the capture settings sheet through its visible
-// sidebar entry. Configuration controls moved there in GR60, so tests that used
-// to read them from the page open the sheet first.
+// gr60OpenCaptureSettings opens the unified Settings sheet through the capture
+// page's gear entry, which targets the Capture category once.
 func gr60OpenCaptureSettings(t *testing.T, tt *ui.Tester, a *App, m *gr53CaptureMessages) *gr53CaptureController {
 	t.Helper()
-	if err := tt.Click(m.SettingsLabel); err != nil {
+	if err := tt.Click(a.msg().Settings); err != nil {
 		t.Fatalf("open capture settings: %v", err)
 	}
 	tt.Frame()
 	ctrl := a.gr53Capture(false)
-	if ctrl == nil || !ctrl.settingsOpen {
+	if ctrl == nil || !a.showSettings {
 		t.Fatal("capture settings sheet did not open")
 	}
 	return ctrl

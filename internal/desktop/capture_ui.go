@@ -34,6 +34,7 @@ func (a *App) captureWorkspace(c *ui.Context, p uikit.Palette) {
 	ctrl, m := a.capture, a.gr53CaptureMsg()
 	width, _ := c.Size()
 	ui.Column(c).Key("capture-workspace").FillWidth().Grow(1).MinHeight(0).Background(p.BG).Children(func() {
+		a.gr64ObserveHelperStartError(ctrl)
 		// Narrow windows stack title and the four header actions on separate
 		// rows so Start/Stop/Clear/Copy Diagnostics stay inside the viewport.
 		a.gr53RenderCaptureHeader(c, p, m, ctrl, width < 680)
@@ -70,16 +71,10 @@ func (a *App) gr53RenderCaptureHeader(c *ui.Context, p uikit.Palette, m *gr53Cap
 	title := func() {
 		ui.Text(c, m.Title).FontSize(16).FontWeight(700).TextColor(p.Text).SingleLine().MinWidth(0).Ellipsis("…")
 	}
-	// The access mode is always visible beside the title. The listen address
-	// only appears while a proxy session actually runs (UX10).
-	modeChip := func() {
-		ui.Row(c).Padding(2, 8).Radius(4).Background(p.Hover).Shrink(0).Children(func() {
-			ui.Text(c, gr62cModeLabel(m, ctrl.selectedMode())).FontSize(11).FontWeight(700).TextColor(p.Text).SingleLine()
-		})
-	}
 	actions := func() {
 		if uikit.ActionCursor(uikit.PrimaryButton(c, m.Start).Disabled(!canStart)).Clicked() {
 			a.GR53CaptureStart()
+			a.gr64AfterCaptureStart(ctrl)
 		}
 		if uikit.ActionCursor(ui.Button(c, m.Stop).Disabled(!canStop)).Clicked() {
 			a.GR53CaptureStop()
@@ -91,10 +86,12 @@ func (a *App) gr53RenderCaptureHeader(c *ui.Context, p uikit.Palette, m *gr53Cap
 			a.GR53CaptureCopyDiagnostics(c)
 		}
 	}
+	width, _ := c.Size()
+	needsIface := ctrl.archive == nil && ctrl.selectedMode() == capture.ModePassive && !ctrl.passiveReady()
 	ui.Column(c).FillWidth().Shrink(0).Padding(10, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(p.Hairline).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			title()
-			modeChip()
+			a.gr64RenderHeaderModeSelect(c, p, m, ctrl)
 			gr53RenderCaptureStateBadge(c, p, m, ctrl.displayState())
 			if compact {
 				// Mode and state stay on the title row; the access text and the
@@ -103,12 +100,24 @@ func (a *App) gr53RenderCaptureHeader(c *ui.Context, p uikit.Palette, m *gr53Cap
 				return
 			}
 			a.gr62cRenderAccessInline(c, p, m, ctrl)
+			if needsIface && width >= 920 {
+				a.gr64RenderPassiveMissingAction(c, p, m, ctrl)
+			}
 			ui.Box(c).Grow(1)
 			actions()
 		})
 		if compact {
 			a.gr62cRenderAccessRow(c, p, m, ctrl)
+			if needsIface {
+				ui.Row(c).FillWidth().Children(func() {
+					a.gr64RenderPassiveMissingAction(c, p, m, ctrl)
+				})
+			}
 			ui.Row(c).Gap(8).Children(actions)
+		} else if needsIface && width < 920 {
+			ui.Row(c).FillWidth().Children(func() {
+				a.gr64RenderPassiveMissingAction(c, p, m, ctrl)
+			})
 		}
 	})
 }
@@ -130,6 +139,10 @@ func gr53RenderCaptureStateBadge(c *ui.Context, p uikit.Palette, m *gr53CaptureM
 }
 
 func (a *App) gr53RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController) {
+	a.gr64RenderCaptureConfigCard(c, p, m, ctrl, false)
+}
+
+func (a *App) gr64RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, narrow bool) {
 	frozen := ctrl.isFrozen()
 	mode, exit := ctrl.selectedMode(), ctrl.selectedExit()
 	field := func(label string, control func()) {
@@ -150,6 +163,12 @@ func (a *App) gr53RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr5
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
 		field(m.ModeLabel, func() {
 			idx := ctrl.modeIndex
+			if narrow {
+				if gr64StackedChoices(c, p, &idx, []string{m.ModeProxy, m.ModeTUN, m.ModePassive}, frozen) {
+					a.GR53CaptureSetMode([]capture.Mode{capture.ModeProxy, capture.ModeTUN, capture.ModePassive}[idx])
+				}
+				return
+			}
 			seg, changed := uikit.Segments(c, p, &idx, []uikit.TabEntry{
 				{Label: m.ModeProxy, Disabled: frozen},
 				{Label: m.ModeTUN, Disabled: frozen},
@@ -183,6 +202,12 @@ func (a *App) gr53RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr5
 		case capture.ModeTUN:
 			field(m.ScopeLabel, func() {
 				idx := ctrl.selectedScopeIndex()
+				if narrow {
+					if gr64StackedChoices(c, p, &idx, []string{m.ScopeSingleLabel, m.ScopeAllPublicLabel}, frozen) {
+						a.GR53CaptureSetScope([]capture.Scope{capture.ScopeSingleIPv4, capture.ScopeAllPublicIPv4}[idx])
+					}
+					return
+				}
 				seg, changed := uikit.Segments(c, p, &idx, []uikit.TabEntry{
 					{Label: m.ScopeSingleLabel, Disabled: frozen},
 					{Label: m.ScopeAllPublicLabel, Disabled: frozen},
@@ -212,6 +237,12 @@ func (a *App) gr53RenderCaptureConfigCard(c *ui.Context, p uikit.Palette, m *gr5
 		if mode != capture.ModePassive {
 			field(m.ExitLabel, func() {
 				idx := ctrl.exitIndex
+				if narrow {
+					if gr64StackedChoices(c, p, &idx, []string{m.ExitDirect, m.ExitHTTPProxy, m.ExitSOCKS5}, frozen) {
+						a.GR53CaptureSetExit([]capture.Exit{capture.Direct, capture.HTTPProxy, capture.SOCKS5}[idx])
+					}
+					return
+				}
 				seg, changed := uikit.Segments(c, p, &idx, []uikit.TabEntry{
 					{Label: m.ExitDirect, Disabled: frozen}, {Label: m.ExitHTTPProxy, Disabled: frozen},
 					{Label: m.ExitSOCKS5, Disabled: frozen},

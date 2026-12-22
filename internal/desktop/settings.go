@@ -141,12 +141,21 @@ func settingsGeometryFor(winW, winH float32) settingsGeometry {
 // independently and Done lives outside them, always visible.
 func settingsBody(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *workspacePrefsStore,
 	up *updateController, host window, open *bool, setStatus func(string)) {
+	settingsBodyForApp(c, t, cfg, prefs, up, host, nil, open, setStatus)
+}
+
+func settingsBodyForApp(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *workspacePrefsStore,
+	up *updateController, host window, app *App, open *bool, setStatus func(string)) {
 	m := messagesFor(cfg.language())
 	p := uikit.PaletteFor(t)
-	titles := settingsCategoryTitles(cfg.language())
+	cats := settingsCategoriesFor(app)
+	titles := settingsCategoryTitlesFor(cfg.language(), app)
 
 	winW, winH := c.Size()
 	g := settingsGeometryFor(winW, winH)
+	// Account for the 12-DIP gap between panes plus 2-DIP horizontal padding
+	// on each side of the right pane's inner column.
+	rightPaneW := g.width - g.leftW - 16
 
 	root := ui.Column(c).Gap(12).Width(g.width).Height(g.height)
 	selected := ui.Local(root, settingsSelectionKey{}, func() int { return int(settingsCategoryAppearance) })
@@ -154,16 +163,28 @@ func settingsBody(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *workspace
 	if up != nil && host != nil && up.aboutHost == host {
 		up.aboutHost = nil
 		*selected = int(settingsCategoryAbout)
+	} else if app != nil && app.consumeCaptureSettingsTarget() {
+		*selected = int(settingsCategoryCapture)
+	}
+	if app == nil && settingsCategory(*selected) == settingsCategoryCapture {
+		*selected = int(settingsCategoryAppearance)
+	}
+	if app != nil {
+		if settingsCategory(*selected) == settingsCategoryCapture {
+			app.gr64EnterCaptureSettings()
+		} else {
+			app.gr64ExitCaptureSettings()
+		}
 	}
 	root.Children(func() {
 		ui.Text(c, m.SettingsTitle).FontSize(17).FontWeight(700).TextColor(p.Text).Shrink(0)
 
 		ui.Row(c).Gap(12).FillWidth().Grow(1).Clip().Children(func() {
-			settingsCategoryRail(c, p, titles, selected, g.leftW)
+			settingsCategoryRailFor(c, p, cats, titles, selected, g.leftW)
 			ui.Scroll(c).Grow(1).FillHeight().Children(func() {
 				uikit.TabContent(c, *selected, func(int) {
 					ui.Column(c).Gap(10).FillWidth().Padding(0, 2).Children(func() {
-						settingsCategoryContentWithUpdates(c, p, m, settingsCategory(*selected), cfg, prefs, up, host, setStatus)
+						settingsCategoryContentForApp(c, p, m, settingsCategory(*selected), cfg, prefs, up, host, app, rightPaneW, setStatus)
 					})
 				})
 			})
@@ -192,6 +213,10 @@ func settingsBody(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *workspace
 // ButtonBase, so Tab reaches the categories and Enter/Space chooses one; its
 // icon and label share the selected, hover and pressed colors.
 func settingsCategoryRail(c *ui.Context, p uikit.Palette, titles []string, selected *int, width float32) {
+	settingsCategoryRailFor(c, p, settingsCategoriesFor(nil), titles, selected, width)
+}
+
+func settingsCategoryRailFor(c *ui.Context, p uikit.Palette, cats []settingsCategory, titles []string, selected *int, width float32) {
 	rail := ui.Column(c).Width(width).FillHeight().Radius(10).Background(p.Sidebar).
 		BorderWidth(1).BorderColor(p.Hairline).Padding(6).Clip()
 	rail.Children(func() {
@@ -199,6 +224,10 @@ func settingsCategoryRail(c *ui.Context, p uikit.Palette, titles []string, selec
 			ui.Column(c).Gap(4).FillWidth().Children(func() {
 				for i, title := range titles {
 					i := i
+					cat := settingsCategory(i)
+					if i < len(cats) {
+						cat = cats[i]
+					}
 					row := uikit.ActionCursor(ui.ButtonBase(c).FillWidth().Height(30).Radius(7).
 						AlignItems(ui.Center).Padding(0, 8).Gap(7))
 					row.Label(title)
@@ -206,7 +235,7 @@ func settingsCategoryRail(c *ui.Context, p uikit.Palette, titles []string, selec
 					textColor := p.Text
 					iconColor := p.Muted
 					switch {
-					case i == *selected:
+					case int(cat) == *selected:
 						bg = p.Accent
 						textColor = p.OnAccent
 						iconColor = p.OnAccent
@@ -219,13 +248,13 @@ func settingsCategoryRail(c *ui.Context, p uikit.Palette, titles []string, selec
 					}
 					row.Background(bg)
 					row.Children(func() {
-						if ic := settingsCategoryIcon(settingsCategory(i)); ic != nil {
+						if ic := settingsCategoryIcon(cat); ic != nil {
 							ui.Icon(c, ic).FontSize(14).TextColor(iconColor).Shrink(0)
 						}
 						ui.Text(c, title).FontSize(13).TextColor(textColor).SingleLine().Grow(1)
 					})
 					if row.Clicked() {
-						*selected = i
+						*selected = int(cat)
 					}
 				}
 			})
@@ -243,6 +272,13 @@ func settingsCategoryContent(c *ui.Context, p uikit.Palette, m *messages, cat se
 
 func settingsCategoryContentWithUpdates(c *ui.Context, p uikit.Palette, m *messages, cat settingsCategory,
 	cfg *configStore, prefs *workspacePrefsStore, up *updateController, host window, setStatus func(string)) {
+	winW, winH := c.Size()
+	g := settingsGeometryFor(winW, winH)
+	settingsCategoryContentForApp(c, p, m, cat, cfg, prefs, up, host, nil, g.width-g.leftW-16, setStatus)
+}
+
+func settingsCategoryContentForApp(c *ui.Context, p uikit.Palette, m *messages, cat settingsCategory,
+	cfg *configStore, prefs *workspacePrefsStore, up *updateController, host window, app *App, rightPaneW float32, setStatus func(string)) {
 	switch cat {
 	case settingsCategoryAppearance:
 		settingsGroup(c, p, m.AppearanceLabel, func() {
@@ -338,6 +374,13 @@ func settingsCategoryContentWithUpdates(c *ui.Context, p uikit.Palette, m *messa
 				ui.Text(c, m.HistorySettingsNote).FontSize(11).TextColor(p.Faint)
 			})
 		})
+
+	case settingsCategoryCapture:
+		if app != nil {
+			if ctrl := app.gr53Capture(true); ctrl != nil && !ctrl.destroyed {
+				app.renderCaptureSettingsContent(c, p, ctrl, rightPaneW)
+			}
+		}
 
 	case settingsCategoryAbout:
 		settingsAbout(c, p, m, cfg, host, up, setStatus)

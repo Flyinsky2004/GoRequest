@@ -249,7 +249,7 @@ func (a *App) gr62nModalBlocksSend() bool {
 			return true
 		}
 	}
-	if ctrl := a.gr53Capture(false); ctrl != nil && (ctrl.inspectModalOpen || ctrl.settingsOpen) {
+	if ctrl := a.gr53Capture(false); ctrl != nil && ctrl.inspectModalOpen {
 		return true
 	}
 	if ctrl := peekFileSync(a.ps); ctrl != nil && ctrl.modalOpen {

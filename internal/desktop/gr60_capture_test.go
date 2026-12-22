@@ -992,7 +992,7 @@ func TestGR60SwitchToProxyEndsHelperVisit(t *testing.T) {
 		a.GR53OpenCapture()
 		ctrl := a.gr53Capture(false)
 		// Start a pending visit without contacting the platform helper.
-		ctrl.settingsOpen = true
+		a.openCaptureSettings()
 		ctrl.modeIndex = 1
 		ctx, req := ctrl.helper.begin(capture.HelperInspect)
 		if req == nil {
@@ -1000,7 +1000,7 @@ func TestGR60SwitchToProxyEndsHelperVisit(t *testing.T) {
 		}
 		defer req.cancel()
 		a.GR53CaptureSetMode(capture.ModeProxy)
-		if ctx.Err() != context.Canceled || ctrl.helper.pending != nil || !ctrl.settingsOpen {
+		if ctx.Err() != context.Canceled || ctrl.helper.pending != nil || !a.showSettings {
 			t.Fatal("switching to proxy must cancel the helper and keep settings open")
 		}
 		ctrl.helper.finish(req, capture.HelperEnabled, nil)

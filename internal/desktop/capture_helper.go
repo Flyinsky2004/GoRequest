@@ -18,6 +18,13 @@ type captureHelper struct {
 	state   capture.HelperState
 	err     error
 	pending *captureHelperRequest
+
+	// GR64 UI-thread-only lifecycle state for the unified Settings sheet's
+	// Capture category and one-shot Helper recovery prompts.
+	settingsActive   bool
+	prompted         bool
+	promptedStartErr bool
+	promptedAsyncGen uint64
 }
 
 type captureHelperRequest struct {
@@ -26,10 +33,11 @@ type captureHelperRequest struct {
 }
 
 func (h *captureHelper) leave() {
+	active := h.settingsActive
 	if h.pending != nil {
 		h.pending.cancel()
 	}
-	*h = captureHelper{}
+	*h = captureHelper{settingsActive: active}
 }
 
 func (h *captureHelper) allows(action capture.HelperAction) bool {
@@ -58,22 +66,27 @@ func (h *captureHelper) begin(action capture.HelperAction) (context.Context, *ca
 	return ctx, h.pending
 }
 
-func (h *captureHelper) finish(req *captureHelperRequest, state capture.HelperState, err error) {
+func (h *captureHelper) finish(req *captureHelperRequest, state capture.HelperState, err error) bool {
 	if req == nil || req != h.pending {
-		return
+		return false
 	}
 	req.cancel()
 	h.pending = nil
 	h.state, h.err = state, err
+	return true
 }
 
 // Check once per entry into the TUN page, never on a periodic repaint. Entering
 // the capture page also refreshes the history sidebar and makes the one
-// asynchronous attempt to load the installed IP database.
+// asynchronous attempt to load the installed IP database. When Capture settings
+// are opened from the Requests page, helper checks and passive interface scans
+// run without switching the main page or reloading the capture history sidebar.
 func (a *App) capturePageChanged() {
-	if a.captureSelected() {
+	if a.captureSelected() || a.captureSettingsActive() {
 		a.gr60EnsureGeoLoaded()
-		a.gr59CaptureReloadHistory()
+		if a.captureSelected() {
+			a.gr59CaptureReloadHistory()
+		}
 		mode := a.capture.selectedMode()
 		if mode == capture.ModePassive && !a.capture.isFrozen() {
 			// Entering the passive draft re-scans selectable interfaces; a
@@ -90,16 +103,17 @@ func (a *App) capturePageChanged() {
 		return
 	}
 	if a.capture != nil {
+		a.capture.helper.settingsActive = false
 		a.capture.helper.leave()
-		// Window-level sheets belong to the capture page; close them on the
-		// way out so returning does not resurrect a stale settings dialog.
+		// Window-level capture sheets belong to the capture page; close them
+		// on the way out so returning does not resurrect a stale dialog.
 		a.capture.settingsOpen = false
 		a.capture.inspectModalOpen = false
 	}
 }
 
 func (a *App) manageCaptureHelper(action capture.HelperAction) {
-	if runtime.GOOS != "darwin" || a.closed || !a.captureSelected() || a.win == nil || a.win.IsDestroyed() {
+	if runtime.GOOS != "darwin" || a.closed || !a.captureHelperSurfaceActive() || a.win == nil || a.win.IsDestroyed() {
 		return
 	}
 	ctrl := a.capture
@@ -123,10 +137,13 @@ func (a *App) manageCaptureHelper(action capture.HelperAction) {
 		}
 		win.Update(func() {
 			owner := key.Value()
-			if owner == nil || owner.closed || owner.win != win || win.IsDestroyed() || !owner.captureSelected() {
+			if owner == nil || owner.closed || owner.win != win || win.IsDestroyed() || !owner.captureHelperSurfaceActive() {
 				return
 			}
-			owner.capture.helper.finish(req, state, err)
+			if !owner.capture.helper.finish(req, state, err) {
+				return
+			}
+			owner.gr64HandleHelperFinished(action)
 		})
 	}()
 }
@@ -174,6 +191,11 @@ func (h *captureHelper) message(m *gr53CaptureMessages) string {
 }
 
 func (a *App) captureHelperPanel(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController) {
+	w, _ := c.Size()
+	a.captureHelperPanelForWidth(c, p, m, ctrl, w < gr64CaptureConfigNarrowWidth)
+}
+
+func (a *App) captureHelperPanelForWidth(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController, narrow bool) {
 	h := &ctrl.helper
 	ui.Column(c).FillWidth().Gap(7).Padding(12).Background(p.Sidebar).Radius(8).Children(func() {
 		ui.Text(c, m.HelperTitle).TextColor(p.Text).FontSize(13).FontWeight(600)
@@ -183,12 +205,16 @@ func (a *App) captureHelperPanel(c *ui.Context, p uikit.Palette, m *gr53CaptureM
 		}
 		button := func(label string, action capture.HelperAction) {
 			disabled := !h.allows(action) || (ctrl.isFrozen() && action != capture.HelperInspect)
-			b := uikit.ActionCursor(ui.Button(c, label).Disabled(disabled))
+			btn := ui.Button(c, label)
+			if narrow {
+				btn.FillWidth()
+			}
+			b := uikit.ActionCursor(btn.Disabled(disabled))
 			if b.Clicked() {
 				a.manageCaptureHelper(action)
 			}
 		}
-		ui.Row(c).Gap(6).Children(func() {
+		actions := func() {
 			// Wait for an in-app registration state before showing Install.
 			// macOS 12 uses only the administrator-provisioned helper.
 			switch h.state {
@@ -197,7 +223,12 @@ func (a *App) captureHelperPanel(c *ui.Context, p uikit.Palette, m *gr53CaptureM
 				button(m.InstallHelper, capture.HelperInstall)
 			}
 			button(m.RefreshHelper, capture.HelperInspect)
-		})
+		}
+		if narrow {
+			ui.Column(c).FillWidth().Gap(6).Children(actions)
+		} else {
+			ui.Row(c).Gap(6).Children(actions)
+		}
 		if h.state == capture.HelperNeedsApproval || h.state == capture.HelperLocalInactive {
 			ui.Text(c, m.HelperSteps).FontSize(12).TextColor(p.Muted)
 			button(m.OpenSettings, capture.HelperOpenSettings)

@@ -185,10 +185,10 @@
 - Seen 1× (2026-11-10).
 
 **调用已有接口前也要核实参数类型，不能凭变量名猜测签名。**
-- 本次集成未提交编辑中，将Plan误传给buildExecuteOptionsForTab的AuthScheme参数，编译立即失败；没有进入来源或功能提交。 2026-12-21 GR63-UI 工作区编写 `gr63_ui_test.go` 时按 Ref 的用法把 MyGo `Element.Bounds` 写成 `Bounds(c)`，测试源码编译立即报 `too many arguments in call to ...Bounds`，未进入历史提交。 2026-12-21 GR63-Search 返修在 `TestGR63SearchInputKeepsFocusAcrossMetaTransitions` 中把 `float32` 传入 `ui.NewTester`/`tt.SetSize`（签名为 `int`），`go vet -p 2 ./...` 当场报错。
-- 修复 commit：`bd1978d`（改为解析并传入实际有效AuthScheme）。 GR63-UI 在同一工作区提交前改为无参 `Bounds()`，未进入历史提交（哈希见 result.txt）。 GR63-Search 在工作区提交前将 `startW`/`nextW` 改为 `int`（无独立修复 commit，哈希见 result.txt）。
+- 本次集成未提交编辑中，将Plan误传给buildExecuteOptionsForTab的AuthScheme参数，编译立即失败；没有进入来源或功能提交。 2026-12-21 GR63-UI 工作区编写 `gr63_ui_test.go` 时按 Ref 的用法把 MyGo `Element.Bounds` 写成 `Bounds(c)`，测试源码编译立即报 `too many arguments in call to ...Bounds`，未进入历史提交。 2026-12-21 GR63-Search 返修在 `TestGR63SearchInputKeepsFocusAcrossMetaTransitions` 中把 `float32` 传入 `ui.NewTester`/`tt.SetSize`（签名为 `int`），`go vet -p 2 ./...` 当场报错。 2026-12-22 GR64-settings 工作区编写 `gr64_settings_test.go` 时未核对 `config.go:317` 的声明，把无返回值的 `a.mgr.cfg.setCaptureInspectModal(true)` 写成 `if err := ...; err != nil`，`go vet -p 2 ./...` 与测试编译当场报错，未进入提交。
+- 修复 commit：`bd1978d`（改为解析并传入实际有效AuthScheme）。 GR63-UI 在同一工作区提交前改为无参 `Bounds()`，未进入历史提交（哈希见 result.txt）。 GR63-Search 在工作区提交前将 `startW`/`nextW` 改为 `int`（无独立修复 commit，哈希见 result.txt）。 GR64-settings 在工作区提交前去掉返回值判断（无独立修复 commit，哈希见 result.txt）。
 - Done right: 修改调用前读取声明与相邻调用点，随后立即编译最小相关包；静态类型错误在继续组合验证前解决，不把失败输出掩盖为通过。 Element 与 Ref 的几何读取方式不同，测试读取控件矩形前先核对 MyGo `api_gen.go` 的方法签名（`Element.Bounds()` 无参，`Ref.Bounds(c)` 需要上下文），再用测试源码编译确认。
-- Seen 3× (2026-11-10, 2026-12-21, 2026-12-21).
+- Seen 4× (2026-11-10, 2026-12-21, 2026-12-21, 2026-12-22).
 
 **HTTP取消测试的服务端必须先消费请求体，再观察断连，并在失败时清理连接。**
 - 本次集成临时TestFormal4CloseCancelsIntrospection的handler未读POST正文就等待Context.Done，出现取消断言失败并在Server.Close阻塞，最终30秒测试超时；这是测试夹具错误，不是据此证明产品取消失败。

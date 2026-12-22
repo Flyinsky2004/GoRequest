@@ -78,6 +78,7 @@ type gr53CaptureMessages struct {
 	PassiveInterfaceLabel    string
 	PassiveInterfaceNone     string
 	PassiveRefresh           string
+	SelectInterface          string
 	PassiveInterfaceHint     string
 	PassiveInterfaceIPv4Fmt  string
 	PassiveTargetLabel       string
@@ -360,6 +361,7 @@ var gr53CaptureMessagesEn = gr53CaptureMessages{
 	PassiveInterfaceLabel:    "Capture Interface",
 	PassiveInterfaceNone:     "No interface with an IPv4 address is available. Connect Ethernet or Wi-Fi, then refresh.",
 	PassiveRefresh:           "Refresh Interfaces",
+	SelectInterface:          "Select interface",
 	PassiveInterfaceHint:     "Select the interface whose local IPv4 traffic should be observed.",
 	PassiveInterfaceIPv4Fmt:  "Local IPv4: %s",
 	PassiveTargetLabel:       "Target IPv4 (optional)",
@@ -640,6 +642,7 @@ var gr53CaptureMessagesZh = gr53CaptureMessages{
 	PassiveInterfaceLabel:    "抓包网卡",
 	PassiveInterfaceNone:     "没有可用的 IPv4 网卡。请连接以太网或 Wi-Fi 后刷新。",
 	PassiveRefresh:           "刷新网卡",
+	SelectInterface:          "选择网卡",
 	PassiveInterfaceHint:     "选择要观察其本机 IPv4 流量的网卡。",
 	PassiveInterfaceIPv4Fmt:  "本机 IPv4：%s",
 	PassiveTargetLabel:       "目标 IPv4（可选）",

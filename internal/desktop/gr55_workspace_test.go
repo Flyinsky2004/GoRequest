@@ -253,10 +253,10 @@ func TestGR55HelperOnlyInDarwinTUN(t *testing.T) {
 	if tt.HasText(m.HelperTitle) || hasExactLabel(tt, m.InstallHelper) {
 		t.Fatal("proxy should not offer Helper installation")
 	}
-	// The Helper panel lives inside the capture settings sheet in GR60.
+	// The Helper panel lives inside the unified Settings sheet's Capture category.
 	w.do(func() {
 		a.GR53CaptureSetMode(capture.ModeTUN)
-		a.capture.settingsOpen = true
+		a.openCaptureSettings()
 	})
 	if runtime.GOOS == "darwin" {
 		gr53CaptureWaitCond(t, w, "read-only inspection", func() bool {

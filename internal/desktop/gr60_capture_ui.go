@@ -1,22 +1,17 @@
 package desktop
 
 import (
-	"runtime"
-
 	"github.com/egoist/mygo/ui"
 
-	"gorequest/internal/capture"
 	"gorequest/internal/desktop/uikit"
 )
 
-// GR60 capture workspace chrome: the settings sheet, the history sidebar, the
-// auto-save preference row and the large flow-detail window. The page itself
-// keeps the primary session actions pinned in its header.
+// GR60 capture workspace chrome: the unified Settings entry, the history
+// sidebar, the auto-save preference row and the large flow-detail window. The
+// page itself keeps the primary session actions pinned in its header.
 
 const (
 	gr60CaptureHistorySidebarWidth float32 = 304
-	gr60SettingsSheetWidth         float32 = 680
-	gr60SettingsSheetHeight        float32 = 640
 	gr60InspectSheetWidth          float32 = 980
 	gr60InspectSheetHeight         float32 = 760
 )
@@ -38,13 +33,14 @@ func (a *App) gr60RenderCaptureAutoSaveRow(c *ui.Context, p uikit.Palette, m *gr
 }
 
 func (a *App) gr60SettingsButton(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController) ui.Element {
-	b := uikit.ActionCursor(ui.Button(c, "")).FillWidth().Tooltip(m.SettingsTitle)
+	sm := a.msg()
+	b := uikit.ActionCursor(ui.Button(c, "")).FillWidth().Tooltip(sm.OpenSettingsTip)
 	b.Children(func() {
-		ui.Icon(c, iconSettings).FontSize(14).TextColor(p.Muted)
-		ui.Text(c, m.SettingsLabel).SingleLine().Grow(1)
+		ui.Icon(c, iconSettings).FontSize(15).TextColor(p.Muted)
+		ui.Text(c, sm.Settings).SingleLine().Grow(1)
 	})
 	if b.Clicked() && ctrl != nil {
-		ctrl.settingsOpen = true
+		a.openCaptureSettings()
 	}
 	return b
 }
@@ -73,13 +69,14 @@ func (a *App) gr60RenderCaptureHistorySidebar(c *ui.Context, p uikit.Palette, m 
 func (a *App) gr60RenderCaptureNarrowPanel(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages, ctrl *gr53CaptureController) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			b := uikit.ActionCursor(ui.Button(c, "")).Grow(1).Tooltip(m.SettingsTitle)
+			sm := a.msg()
+			b := uikit.ActionCursor(ui.Button(c, "")).Grow(1).Tooltip(sm.OpenSettingsTip)
 			b.Children(func() {
-				ui.Icon(c, iconSettings).FontSize(14).TextColor(p.Muted)
-				ui.Text(c, m.SettingsLabel).SingleLine().Grow(1)
+				ui.Icon(c, iconSettings).FontSize(15).TextColor(p.Muted)
+				ui.Text(c, sm.Settings).SingleLine().Grow(1)
 			})
 			if b.Clicked() && ctrl != nil {
-				ctrl.settingsOpen = true
+				a.openCaptureSettings()
 			}
 			if uikit.ActionCursor(ui.Button(c, m.HistoryButton)).Clicked() {
 				a.GR59CaptureToggleHistory()
@@ -95,25 +92,11 @@ func (a *App) gr60RenderCaptureNarrowPanel(c *ui.Context, p uikit.Palette, m *gr
 // location from the settings sheet; the same switch also lives in the detail
 // panel title.
 func (a *App) gr60RenderCaptureInspectLayoutPref(c *ui.Context, p uikit.Palette, m *gr53CaptureMessages) {
-	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, m.InspectDefaultLabel).FontSize(12).FontWeight(600).TextColor(p.Text)
-		idx := 0
-		if a.gr60InspectModalPref() {
-			idx = 1
-		}
-		seg, changed := uikit.Segments(c, p, &idx, []uikit.TabEntry{
-			{Label: m.InspectDockLabel},
-			{Label: m.InspectModalLabel},
-		})
-		seg.FillWidth()
-		if changed {
-			a.GR60CaptureSetInspectModal(idx == 1)
-		}
-	})
+	a.gr64RenderCaptureInspectLayoutPref(c, p, m, false)
 }
 
-// gr60CaptureModals renders the capture page's window-level sheets. It is
-// called from App.View after the page so overlays cover the whole window.
+// gr60CaptureModals renders the capture page's window-level flow-detail sheet.
+// Capture configuration now lives inside the unified Settings modal.
 func (a *App) gr60CaptureModals(c *ui.Context, t *ui.Theme) {
 	if a == nil || !a.captureSelected() {
 		return
@@ -122,53 +105,7 @@ func (a *App) gr60CaptureModals(c *ui.Context, t *ui.Theme) {
 	if ctrl == nil || ctrl.destroyed {
 		return
 	}
-	a.gr60CaptureSettingsModal(c, t, ctrl)
 	a.gr60CaptureInspectModal(c, t, ctrl)
-}
-
-func (a *App) gr60CaptureSettingsModal(c *ui.Context, t *ui.Theme, ctrl *gr53CaptureController) {
-	if ctrl == nil || ctrl.destroyed || !ctrl.settingsOpen {
-		return
-	}
-	m := a.gr53CaptureMsg()
-	p := uikit.PaletteFor(t)
-	width, height := c.Size()
-	panelW := min(gr60SettingsSheetWidth, width-80)
-	if panelW < 320 {
-		panelW = max(width-40, 280)
-	}
-	panelH := min(gr60SettingsSheetHeight, height-90)
-	if panelH < 300 {
-		panelH = max(height-60, 260)
-	}
-	ui.Modal(c, &ctrl.settingsOpen, func() {
-		ui.Column(c).Width(panelW).Height(panelH).Gap(10).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, m.SettingsTitle).FontSize(16).FontWeight(700).TextColor(p.Text).Grow(1).MinWidth(0)
-				if uikit.ActionCursor(ui.Button(c, a.msg().Close)).Clicked() {
-					ctrl.settingsOpen = false
-				}
-			})
-			// The sheet is scrollable: the mode/target/scope/upstream fields,
-			// Helper state, risk notices and IP database controls all fit.
-			ui.Scroll(c).Key("capture-settings-scroll").Grow(1).MinHeight(0).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Gap(12).Children(func() {
-					a.gr53RenderCaptureBanners(c, p, m, ctrl)
-					a.gr53RenderCaptureConfigCard(c, p, m, ctrl)
-					if runtime.GOOS == "darwin" &&
-						(ctrl.selectedMode() == capture.ModeTUN || ctrl.selectedMode() == capture.ModePassive) {
-						a.captureHelperPanel(c, p, m, ctrl)
-					}
-					if runtime.GOOS == "windows" {
-						uikit.NoticeBanner(c, p, uikit.NoticeWarning, m.WindowsTrustNotice)
-					}
-					a.gr53RenderCaptureScopeCard(c, p, m, ctrl)
-					a.gr60RenderCaptureInspectLayoutPref(c, p, m)
-					a.gr60RenderCaptureGeoSection(c, p, m, ctrl)
-				})
-			})
-		})
-	})
 }
 
 // gr60CaptureInspectModal hosts the same detail panel as the docked view but in
@@ -176,7 +113,7 @@ func (a *App) gr60CaptureSettingsModal(c *ui.Context, t *ui.Theme, ctrl *gr53Cap
 // Closing it keeps the selection; re-selecting the record reopens it in the
 // preferred location. It is never re-opened implicitly on the next frame.
 func (a *App) gr60CaptureInspectModal(c *ui.Context, t *ui.Theme, ctrl *gr53CaptureController) {
-	if ctrl == nil || ctrl.destroyed || ctrl.settingsOpen ||
+	if ctrl == nil || ctrl.destroyed || a.showSettings || ctrl.settingsOpen ||
 		!ctrl.hasSelFlow || !ctrl.inspectModalOpen || !a.gr60InspectModalPref() {
 		return
 	}
