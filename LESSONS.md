@@ -665,10 +665,10 @@
 - Seen 1× (2026-12-14).
 
 **并行卡的公开接缝符号必须用本卡独占前缀命名，不能占用通用名。**
-- 2026-12-14 GR61-K 首轮 `2e9df9f` 在 `internal/capture/passive.go` 定义 `passiveOpenError` 与 `passiveService`，与 M 的平台实现同名，四路真实组合编译失败；K 独立 overlay 编译无法发现。
-- 修复 commit：本轮返修提交（哈希见 result.txt），改为 `passiveSessionOpenError`/`passiveSessionService` 并同步测试。
+- 2026-12-14 GR61-K 首轮 `2e9df9f` 在 `internal/capture/passive.go` 定义 `passiveOpenError` 与 `passiveService`，与 M 的平台实现同名，四路真实组合编译失败；K 独立 overlay 编译无法发现。2026-12-22 GR64-code 的 `45dd44f` 与 GR64-table 的 `7ed5a7d` 都定义 docBlockComposing，组合 overlay 构建在 doc_live_edit.go:55、doc_code.go:149 报重复定义。
+- 修复 commit：本轮返修提交（哈希见 result.txt），改为 `passiveSessionOpenError`/`passiveSessionService` 并同步测试。GR64 集成复核时移除 code 分支重复的包级声明，保留两类组字保护，见任务账本 §64。
 - Done right: 平台卡只共享 SPEC 约定的 `openPassiveSource`，其余泛型符号统一加本卡/会话前缀；交付前列出新包级符号与并行卡声明对照，组合验收必须用真实实现而非只有 overlay 占位。
-- Seen 1× (2026-12-14).
+- Seen 2× (2026-12-14, 2026-12-22).
 
 **抓包 Clear 推进代次后，被动流表必须在下一次可观测帧上换组，否则同一长连接永远不再显示。**
 - `2e9df9f` 的 `passiveRunner` 只按 tuple 复用条目；`Session.Clear` 重建设备存储并递增 generation 后，旧 flow 的 `captureIP` 被代次守卫丢弃，runner 仍持续喂旧条目，长连接直到重连都不再产生可见记录。用户退回指出。
@@ -871,7 +871,7 @@
 **判断输入法组字是否未完成时，必须同时检查该输入实际使用的标记来源（原生 editor 与富文本 marked），不能只看其中一个。**
 - 2026-12-22 GR64-code 返修：事务只查 `docCodeComposing(active.ed)`，普通富文本活动块的组字状态在 `docRichInput.marked/preedit` 中，切换语言时提交会把未完成 preedit 写入文档；主会话退回指出。
 - 修复 commit：随本卡返修提交交付（哈希见 result.txt）。
-- Done right: 封装 `docBlockComposing` 同时检查 rich.marked 与 editor 的 markedActive，目标块和活动块都查，并用富文本 Compose 夹具断言文档不变。
+- Done right: 切换前同时检查 rich.marked 与 editor 的 markedActive，目标块和活动块都查，并用富文本 Compose 夹具断言文档不变。
 - Seen 1× (2026-12-22).
 
 **事务编辑前必须核对候选块源码与选择器建立时的源码一致，不能只按 Start/Kind 认定同一个块。**

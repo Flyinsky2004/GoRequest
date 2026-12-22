@@ -141,21 +141,6 @@ func (a *App) docCodeLanguagePicker(c *ui.Context, t *ui.Theme, tab *Tab, st *do
 	}
 }
 
-// docBlockComposing reports whether a block's editor is in the middle of an
-// input method composition. The native code editor keeps its preedit in the
-// editor's buffer, while the rich document input tracks its own marked text;
-// both must refuse a language switch, since committing either would write the
-// unfinished preedit into the document.
-func docBlockComposing(be *docBlockEdit) bool {
-	if be == nil {
-		return false
-	}
-	if be.rich != nil && be.rich.marked {
-		return true
-	}
-	return be.ed != nil && docCodeComposing(be.ed)
-}
-
 // docCodeSetLanguage rewrites one code block's opening fence language as a
 // single canonical-buffer edit, so the document keeps one history and saving
 // needs no extra path. Pending text of the active block is committed first
@@ -165,7 +150,7 @@ func docBlockComposing(be *docBlockEdit) bool {
 // block's body, fences, indentation, line endings and extra info are kept.
 // Languages outside the picker's catalog are never written.
 func (a *App) docCodeSetLanguage(tab *Tab, st *docViewState, be *docBlockEdit, lang string) bool {
-	if tab == nil || be == nil || be.kind != docmd.CodeBlock || be.ed == nil {
+	if tab == nil || tab.DocEditor == nil || st == nil || be == nil || be.kind != docmd.CodeBlock || be.ed == nil {
 		return false
 	}
 	if lang != "" {
@@ -174,7 +159,7 @@ func (a *App) docCodeSetLanguage(tab *Tab, st *docViewState, be *docBlockEdit, l
 		}
 	}
 	lv := docLiveFor(st)
-	if docBlockComposing(be) {
+	if docCodeComposing(be.ed) {
 		return false
 	}
 	frameSrc := tab.DocEditor.Buffer.String()
@@ -185,7 +170,8 @@ func (a *App) docCodeSetLanguage(tab *Tab, st *docViewState, be *docBlockEdit, l
 		return false
 	}
 	active := lv.block
-	if active != nil && active != be && docBlockComposing(active) {
+	if active != nil && active != be && ((active.rich != nil && active.rich.marked) ||
+		(active.ed != nil && docCodeComposing(active.ed))) {
 		// Committing a block in the middle of an input method composition
 		// would write its unfinished preedit; refuse until it finishes.
 		return false
