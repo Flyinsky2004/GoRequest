@@ -9,6 +9,7 @@ import (
 
 	"gorequest/internal/desktop/uikit"
 	"gorequest/internal/docedit"
+	"gorequest/internal/doctable"
 	docmd "gorequest/internal/markdown"
 )
 
@@ -49,6 +50,48 @@ func (be *docBlockEdit) adopt(b docedit.Block) {
 	be.srcBase = b.EditText()
 	be.terminator = b.Terminator()
 	be.kind, be.level = b.Kind, b.Level
+}
+
+func docBlockComposing(be *docBlockEdit) bool {
+	if be == nil {
+		return false
+	}
+	if be.rich != nil && be.rich.marked {
+		return true
+	}
+	return be.ed != nil && docCodeComposing(be.ed)
+}
+
+// releaseDocTableBlock hands a committed, renderable GFM table back to the
+// table component before rendering so the generic block editor and table cells
+// never hold input at the same time. Invalid, oversized, composing, or
+// uncommitted blocks stay on the existing block editor path.
+func (a *App) releaseDocTableBlock(tab *Tab, st *docViewState, blocks []docedit.Block) {
+	if st == nil || st.live == nil || st.live.block == nil || docTableRenderer == nil {
+		return
+	}
+	lv := st.live
+	be := lv.block
+	if be.synthetic || docBlockComposing(be) {
+		return
+	}
+	if be.ed != nil && be.ed.Buffer.String() != be.base {
+		return
+	}
+	b, ok := docedit.BlockAt(blocks, be.start)
+	if !ok || b.Kind != docmd.Table || b.Start != be.start {
+		return
+	}
+	if _, err := doctable.Parse(b.Source); err != nil {
+		return
+	}
+	delete(lv.textBlocks, b.Start)
+	lv.block = nil
+	lv.slashOpen = false
+	lv.slashMode = 0
+	lv.slashIndex = 0
+	lv.slashDismissed = ""
+	lv.slashDismissedSet = false
 }
 
 // syncDocBlock reconciles the active block's transient editor with the

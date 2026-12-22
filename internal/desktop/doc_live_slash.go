@@ -297,12 +297,14 @@ func (a *App) applyDocSlashText(tab *Tab, st *docViewState, text string, selStar
 		newText += "\n"
 	}
 	tab.DocEditor.Buffer.Edit(editor.Edit{Start: be.start, End: be.end, Text: newText})
+	tab.Dirty = tab.DocEditor.Buffer.Modified()
 	lv.slashOpen = false
 	lv.slashMode = 0
 	lv.slashIndex = 0
 	lv.slashDismissed = ""
 	lv.slashDismissedSet = false
 	a.relocateDocBlockSelection(tab, st, canonSelStart, canonSelEnd)
+	a.releaseDocTableBlock(tab, st, lv.blocksFor(tab.DocEditor.Buffer.String()))
 	if b := lv.block; b != nil {
 		b.focusPending = true
 	}

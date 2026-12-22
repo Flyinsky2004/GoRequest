@@ -34,6 +34,8 @@ type docRichInput struct {
 	width, height    float32
 	bounds           ui.Rect
 	align            ui.Align
+	cellFill         bool
+	padX, padY       float32
 	prefixes         []docedit.ListLine
 	literal          bool
 	viewLiteral      bool
@@ -228,6 +230,9 @@ func (w *docRichInput) caret(index int) ui.Rect {
 			b := r.layout.Caret(max(0, index-r.start))
 			b.X += r.x
 			b.Y += r.y
+			if b.H <= 0 {
+				b.H = w.font.Size * w.font.LineHeight
+			}
 			return b
 		}
 	}
@@ -361,6 +366,10 @@ func (w *docRichInput) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInpu
 			}
 		}
 	}
+	if w.cellFill {
+		bounds.X += w.padX
+		bounds.Y += w.padY
+	}
 	return bounds, actual, len(w.rows) > 0
 }
 func (w *docRichInput) IndexForPoint(p ui.Point) (int, bool) {
@@ -376,13 +385,18 @@ func (w *docRichInput) input(c ui.Services, ev ui.InputEvent) bool {
 		return false
 	} // candidate keys belong to native input services
 	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+		px, py := ev.X, ev.Y
+		if w.cellFill {
+			px -= w.padX
+			py -= w.padY
+		}
 		for _, row := range w.rows {
-			if row.task && ev.Y >= row.y && ev.Y < row.y+row.h && ev.X < row.x && w.toggleTask != nil {
+			if row.task && py >= row.y && py < row.y+row.h && px < row.x && w.toggleTask != nil {
 				w.toggleTask(row.sourceLine)
 				return true
 			}
 		}
-		at, _ := w.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y})
+		at, _ := w.IndexForPoint(ui.Point{X: px, Y: py})
 		if ev.Mods&(ui.Cmd|ui.Ctrl) != 0 && w.ed.OnDefinition != nil {
 			w.ed.OnDefinition(w.view.SourceOffset(ui.UTF16ByteOffset(w.view.Text, at)))
 			return true
@@ -408,7 +422,12 @@ func (w *docRichInput) input(c ui.Services, ev ui.InputEvent) bool {
 		return true
 	}
 	if ev.Kind == ui.InputPointerMove && w.dragging {
-		at, _ := w.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y})
+		px, py := ev.X, ev.Y
+		if w.cellFill {
+			px -= w.padX
+			py -= w.padY
+		}
+		at, _ := w.IndexForPoint(ui.Point{X: px, Y: py})
 		a, _ := w.selection()
 		w.selectVisible(a, at)
 		return true
@@ -572,12 +591,23 @@ func (w *docRichInput) boundary(at, dir int) int {
 // docRichLayoutObserve is a test-only observer of final paint geometry.
 var docRichLayoutObserve func(*docRichInput, ui.Rect)
 
+func (w *docRichInput) innerWidth(width float32) float32 {
+	if w.cellFill {
+		return max(1, width-2*w.padX-1)
+	}
+	return max(1, width)
+}
+
 func (w *docRichInput) element(c *ui.Context, label string) ui.Element {
 	paragraph := len(w.prefixes) == 0
 	var e ui.Element
 	if paragraph {
 		w.refresh()
-		e = ui.Column(c).FillWidth().Children(func() {
+		col := ui.Column(c).FillWidth()
+		if w.cellFill {
+			col.FillHeight().Padding(w.padY, w.padX)
+		}
+		e = col.Children(func() {
 			ui.RichText(c, w.styledSpans()...).FillWidth().MinHeight(w.font.Size * w.font.LineHeight).Font(w.font.Family).FontSize(w.font.Size).FontWeight(w.font.Weight).LineHeight(w.font.LineHeight).TextAlign(w.align).TextColor(w.theme.Text)
 		})
 	} else {
@@ -588,7 +618,9 @@ func (w *docRichInput) element(c *ui.Context, label string) ui.Element {
 		e = e.Focusable().Role(ui.RoleTextField)
 	}
 	width := e.Bounds().W
-	if width <= 0 {
+	if width > 0 {
+		width = w.innerWidth(width)
+	} else {
 		width = w.width
 	}
 	if width <= 0 {
@@ -622,10 +654,15 @@ func (w *docRichInput) element(c *ui.Context, label string) ui.Element {
 		e.HandleTextInput(w).HandleInput(func(ev ui.InputEvent) bool { return w.input(services, ev) })
 	}
 	e.Draw(func(p *ui.Painter, b ui.Rect) {
-		w.layout(b.W)
+		w.layout(w.innerWidth(b.W))
 		w.bounds = b
 		if docRichLayoutObserve != nil {
 			docRichLayoutObserve(w, b)
+		}
+		ox, oy := b.X, b.Y
+		if w.cellFill {
+			ox += w.padX
+			oy += w.padY
 		}
 		a, z := w.selection()
 		if w.idle {
@@ -635,19 +672,19 @@ func (w *docRichInput) element(c *ui.Context, label string) ui.Element {
 		for _, r := range w.rows {
 			for _, rect := range r.layout.SelectionRects(ui.TextInputRange{Start: max(0, rg.Start-r.start), End: max(0, min(r.end-r.start, rg.End-r.start))}) {
 				if rg.End > r.start && rg.Start < r.end {
-					rect.X += b.X + r.x
-					rect.Y += b.Y + r.y
+					rect.X += ox + r.x
+					rect.Y += oy + r.y
 					p.Fill(rect, w.ed.Theme.Selection, 0)
 				}
 			}
 			if r.markerLayout != nil {
-				p.TextLayout(r.markerLayout, b.X+max(0, r.markerX), b.Y+r.y, w.theme.Muted)
+				p.TextLayout(r.markerLayout, ox+max(0, r.markerX), oy+r.y, w.theme.Muted)
 			}
 		}
 		if !w.idle && e.Focused() {
 			caret := w.caret(z)
-			caret.X += b.X
-			caret.Y += b.Y
+			caret.X += ox
+			caret.Y += oy
 			caret.W = 1.5
 			p.Fill(caret, w.ed.Theme.Cursor, 0)
 		}

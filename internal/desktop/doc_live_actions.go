@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"gorequest/internal/docedit"
+	"gorequest/internal/doctable"
 	docmd "gorequest/internal/markdown"
 )
 
@@ -62,18 +63,129 @@ func (a *App) docInsertLink(tab *Tab, st *docViewState) {
 	be.ed.Select(start+len(prefix), start+len(prefix)+3)
 }
 
+func docTableTemplateBody(before, after string) (string, bool) {
+	if before != "" {
+		return "", false
+	}
+	body := strings.TrimPrefix(after, "\r\n")
+	if body == after {
+		body = strings.TrimPrefix(after, "\n")
+	}
+	if !strings.HasPrefix(body, "|") {
+		return "", false
+	}
+	if _, err := doctable.Parse(body); err != nil {
+		return "", false
+	}
+	return body, true
+}
+
+func docTableTrailingSep(src string, at int, body string) string {
+	if at >= len(src) || !strings.HasSuffix(body, "\n") {
+		return ""
+	}
+	nextEnd := docedit.LineEnd(src, at)
+	if strings.TrimSpace(src[at:nextEnd]) != "" {
+		return "\n"
+	}
+	return ""
+}
+
 // docInsertTemplate routes the Insert menu's code/table templates to the
 // active block. When the active block projects away heading, quote or list
 // markers, a block-level template opens a new block directly after it instead
 // of embedding fences or table pipes inside the projected prefix.
 func (a *App) docInsertTemplate(tab *Tab, st *docViewState, before, after string) {
+	tableBody, isTable := docTableTemplateBody(before, after)
 	if st == nil || st.live == nil || st.live.block == nil {
+		if isTable && tab != nil && tab.DocEditor != nil && tab.Section == docSectionCanvas {
+			src := tab.DocEditor.Buffer.String()
+			cur := max(0, min(tab.DocEditor.Cursor(), len(src)))
+			prefix := ""
+			if cur > 0 {
+				if src[cur-1] == '\n' {
+					prefix = "\n"
+				} else {
+					prefix = "\n\n"
+				}
+			}
+			suffix := docTableTrailingSep(src, cur, tableBody)
+			if cur < len(src) && src[cur] != '\n' {
+				suffix = "\n"
+			}
+			tab.DocEditor.Buffer.Edit(editor.Edit{Start: cur, End: cur, Text: prefix + tableBody + suffix})
+			tab.DocEditor.Select(cur+len(prefix), cur+len(prefix))
+			tab.Dirty = tab.DocEditor.Buffer.Modified()
+			return
+		}
 		insertDocTemplate(tab, before, after)
 		return
 	}
 	be := st.live.block
 	if be.kind == docmd.CodeBlock {
 		return
+	}
+	if isTable && be.kind != docmd.Table {
+		if docBlockComposing(be) {
+			return
+		}
+		a.commitDocBlock(tab, st)
+		be = st.live.block
+		if be == nil {
+			a.docInsertTemplate(tab, st, before, after)
+			return
+		}
+		if be.kind == docmd.CodeBlock {
+			return
+		}
+		if be.kind != docmd.Table {
+			src := tab.DocEditor.Buffer.String()
+			if be.synthetic {
+				prefix := ""
+				if be.start > 0 && src[be.start-1] != '\n' {
+					prefix = "\n"
+				}
+				suffix := docTableTrailingSep(src, be.start, tableBody)
+				tab.DocEditor.Buffer.Edit(editor.Edit{Start: be.start, End: be.start, Text: prefix + tableBody + suffix})
+				tab.Dirty = tab.DocEditor.Buffer.Modified()
+				a.relocateDocBlock(tab, st, be.start+len(prefix))
+				a.releaseDocTableBlock(tab, st, docLiveFor(st).blocksFor(tab.DocEditor.Buffer.String()))
+				return
+			}
+			if be.proj.Active() || be.ed == nil || be.ed.Cursor() >= be.ed.Buffer.Len() {
+				sep := "\n"
+				if be.terminator == "" {
+					sep = "\n\n"
+				}
+				insertAt := be.end
+				suffix := docTableTrailingSep(src, insertAt, tableBody)
+				tab.DocEditor.Buffer.Edit(editor.Edit{Start: insertAt, End: insertAt, Text: sep + tableBody + suffix})
+				tab.Dirty = tab.DocEditor.Buffer.Modified()
+				a.relocateDocBlock(tab, st, insertAt+len(sep))
+				a.releaseDocTableBlock(tab, st, docLiveFor(st).blocksFor(tab.DocEditor.Buffer.String()))
+				return
+			}
+			local := be.ed.Buffer.String()
+			cur := max(0, min(be.ed.Cursor(), len(local)))
+			pos := be.start + be.proj.SourceOffset(local, cur)
+			prefix := ""
+			if cur > 0 {
+				if local[cur-1] == '\n' {
+					prefix = "\n"
+				} else {
+					prefix = "\n\n"
+				}
+			}
+			suffix := ""
+			if local[cur] != '\n' {
+				suffix = "\n"
+			}
+			tab.DocEditor.Buffer.Edit(editor.Edit{Start: pos, End: pos, Text: prefix + tableBody + suffix})
+			tab.Dirty = tab.DocEditor.Buffer.Modified()
+			a.relocateDocBlock(tab, st, pos+len(prefix))
+			a.releaseDocTableBlock(tab, st, docLiveFor(st).blocksFor(tab.DocEditor.Buffer.String()))
+			return
+		}
 	}
 	if be.proj.Active() {
 		a.commitDocBlock(tab, st)
@@ -90,6 +202,7 @@ func (a *App) docInsertTemplate(tab *Tab, st *docViewState, before, after string
 		text := sep + lead + after
 		insertAt := be.end
 		tab.DocEditor.Buffer.Edit(editor.Edit{Start: insertAt, End: insertAt, Text: text})
+		tab.Dirty = tab.DocEditor.Buffer.Modified()
 		a.relocateDocBlock(tab, st, insertAt+len(sep)+len(lead))
 		return
 	}

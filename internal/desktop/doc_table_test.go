@@ -289,15 +289,16 @@ func newDocTableHarnessSize(t *testing.T, source string, w, h int) (*docTableHar
 }
 
 func TestDocTableColumnWidthMeasuresCJKAndClamps(t *testing.T) {
-	ascii := docTableColumnWidth([]string{"abcdefghij", "x"})
-	cjk := docTableColumnWidth([]string{"用户名密码登录", "x"})
+	ascii := docTableColumnWidth([]string{"abcdefghijklmnopqr", "x"})
+	cjk := docTableColumnWidth([]string{"用户名密码登录系统确认", "x"})
 	if cjk <= ascii {
 		t.Fatalf("a CJK column (%v) is not wider than an ASCII one (%v)", cjk, ascii)
 	}
 	th := markdown.DefaultTheme(ui.LightTheme())
 	pad := 2*th.FontSize*th.TableCellPadding[0] + 1
-	if got := docTableColumnWidth([]string{""}); got != pad {
-		t.Fatalf("empty column=%v, padding=%v", got, pad)
+	wantEmpty := docTableMinAutoColWidth(th)
+	if got := docTableColumnWidth([]string{""}); got != wantEmpty {
+		t.Fatalf("empty column=%v, want min auto width=%v", got, wantEmpty)
 	}
 	long := strings.Repeat("很长的中文内容", 40)
 	if got := docTableColumnWidth([]string{long}); got != th.FontSize*th.TableMaxColumn+pad {

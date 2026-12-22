@@ -1,0 +1,566 @@
+package desktop
+
+import (
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+
+	"gorequest/internal/doctable"
+)
+
+const gr64TableTemplate = "\n| Column | Column |\n| --- | --- |\n| Cell | Cell |\n"
+
+func newGR64TableHarness(t *testing.T, source string, w, h int) (*docTableHarness, *ui.Tester, func() *docTableState) {
+	t.Helper()
+	harness := &docTableHarness{source: source}
+	var state *docTableState
+	view := func(c *ui.Context) {
+		root := ui.Column(c).FillWidth().Label("table-block")
+		renderDocTable(c, c.Theme(), root, harness.source, func(md string) {
+			harness.history = append(harness.history, harness.source)
+			harness.source = md
+			harness.emitted = append(harness.emitted, md)
+		})
+		state = ui.Local(root, docTableKey{}, func() docTableState { return docTableState{} })
+	}
+	tt := ui.NewTester(view, w, h)
+	tt.Frame()
+	tt.Frame()
+	return harness, tt, func() *docTableState { return state }
+}
+
+func TestGR64SlashTableRendersImmediatelyAndUndoRedo(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lang  string
+		hint  string
+		query string
+	}{
+		{name: "en", lang: string(langEnglish), hint: "Type / to insert content, @ to reference a request", query: "/table"},
+		{name: "zh", lang: string(langSimplifiedChinese), hint: "输入 / 插入内容，输入 @ 引用接口", query: "/表格"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			observed := observeDocStates(t)
+			a, ps := openTestProject(t, "GR64 Slash "+tc.name)
+			a.mgr.cfg.cfg.Language = tc.lang
+			tab := openDocForTest(t, ps, "docs/slash-table.md", "")
+			tt := ui.NewTester(a.View, 1200, 820)
+			tt.Frame()
+			if err := tt.Click(tc.hint); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			tt.Type(tc.query)
+			tt.Frame()
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			if st := observed[tab]; st != nil && st.live != nil {
+				if st.live.block != nil {
+					t.Fatalf("active block was not released after %s", tc.query)
+				}
+				if st.live.slashOpen {
+					t.Fatalf("slash menu stayed open after %s", tc.query)
+				}
+			}
+			if !tt.HasText("Table grid") || !tt.HasText("Table cell 1,1") {
+				t.Fatalf("table grid did not render immediately; texts=%v", tt.Texts())
+			}
+			if tt.HasText("doc-canvas-editor") {
+				t.Fatalf("generic canvas editor remained active; texts=%v", tt.Texts())
+			}
+			tt.Key(ui.Cmd, ui.KeyZ)
+			tt.Frame()
+			if got := tab.DocEditor.Buffer.String(); got != tc.query {
+				t.Fatalf("undo after slash table = %q, want %q", got, tc.query)
+			}
+			tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+			tt.Frame()
+			if !tt.HasText("Table grid") {
+				t.Fatalf("redo did not restore table grid; texts=%v", tt.Texts())
+			}
+		})
+	}
+}
+
+func TestGR64MenuTableInsertReleasesBlockAndKeepsNeighbors(t *testing.T) {
+	t.Run("synthetic empty", func(t *testing.T) {
+		observed := observeDocStates(t)
+		a, ps := openTestProject(t, "GR64 Menu Empty")
+		tab := openDocForTest(t, ps, "docs/menu-empty.md", "")
+		tt := ui.NewTester(a.View, 1200, 820)
+		tt.Frame()
+		if err := tt.Click(a.docLiveMsg().EmptyHint); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		a.docInsertTemplate(tab, observed[tab], "", gr64TableTemplate)
+		tt.Frame()
+		if observed[tab].live.block != nil {
+			t.Fatal("active block was not released after menu table insert")
+		}
+		if !tt.HasText("Table grid") {
+			t.Fatalf("table grid missing after menu insert; texts=%v", tt.Texts())
+		}
+		if strings.HasPrefix(tab.DocEditor.Buffer.String(), "\n") {
+			t.Fatalf("unexpected leading blank line: %q", tab.DocEditor.Buffer.String())
+		}
+	})
+
+	t.Run("projected heading", func(t *testing.T) {
+		observed := observeDocStates(t)
+		a, ps := openTestProject(t, "GR64 Menu Heading")
+		src := "# Title\n\nafter\n"
+		tab := openDocForTest(t, ps, "docs/menu-heading.md", src)
+		tt := ui.NewTester(a.View, 1200, 820)
+		tt.Frame()
+		if err := tt.Click(canvasBlockLabel(t, src, 0)); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		a.docInsertTemplate(tab, observed[tab], "", gr64TableTemplate)
+		tt.Frame()
+		got := tab.DocEditor.Buffer.String()
+		if !strings.HasPrefix(got, "# Title\n") || !strings.HasSuffix(got, "\nafter\n") {
+			t.Fatalf("surrounding blocks changed: %q", got)
+		}
+		if observed[tab].live.block != nil || !tt.HasText("Table grid") {
+			t.Fatalf("heading insert did not hand off to table: block=%v texts=%v", observed[tab].live.block, tt.Texts())
+		}
+	})
+
+	t.Run("middle of paragraph", func(t *testing.T) {
+		observed := observeDocStates(t)
+		a, ps := openTestProject(t, "GR64 Menu Mid")
+		src := "hello world\n"
+		tab := openDocForTest(t, ps, "docs/menu-mid.md", src)
+		tt := ui.NewTester(a.View, 1200, 820)
+		tt.Frame()
+		if err := tt.Click(canvasBlockLabel(t, src, 0)); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		observed[tab].live.block.ed.Select(5, 5)
+		a.docInsertTemplate(tab, observed[tab], "", gr64TableTemplate)
+		tt.Frame()
+		got := tab.DocEditor.Buffer.String()
+		if !strings.HasPrefix(got, "hello\n\n| Column | Column |") || !strings.HasSuffix(got, "\n\n world\n") {
+			t.Fatalf("mid-paragraph insert = %q", got)
+		}
+		if observed[tab].live.block != nil || !tt.HasText("Table grid") {
+			t.Fatalf("mid-paragraph insert did not render table immediately")
+		}
+	})
+
+	t.Run("no active block", func(t *testing.T) {
+		a, ps := openTestProject(t, "GR64 Menu Idle")
+		src := "hello"
+		tab := openDocForTest(t, ps, "docs/menu-idle.md", src)
+		tab.DocEditor.Select(0, 0)
+		tt := ui.NewTester(a.View, 1200, 820)
+		tt.Frame()
+		a.docInsertTemplate(tab, nil, "", gr64TableTemplate)
+		tt.Frame()
+		got := tab.DocEditor.Buffer.String()
+		if !strings.HasPrefix(got, "| Column | Column |") || !strings.HasSuffix(got, "\n\nhello") {
+			t.Fatalf("idle insert merged neighbor into table: %q", got)
+		}
+		if !tt.HasText("Table grid") {
+			t.Fatalf("idle insert did not render table: texts=%v", tt.Texts())
+		}
+	})
+}
+
+func TestGR64HandTypedTableHandsOffAndKeepsExceptionsOnEditor(t *testing.T) {
+	t.Run("complete hand-typed table", func(t *testing.T) {
+		observed := observeDocStates(t)
+		a, ps := openTestProject(t, "GR64 Typed Table")
+		tab := openDocForTest(t, ps, "docs/typed.md", "")
+		tt := ui.NewTester(a.View, 1200, 820)
+		tt.Frame()
+		if err := tt.Click(a.docLiveMsg().EmptyHint); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Type("| A | B |")
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if observed[tab].live.block == nil {
+			t.Fatal("incomplete header alone released active block")
+		}
+		tt.Type("| --- | --- |")
+		tt.Frame()
+		if observed[tab].live.block != nil {
+			t.Fatal("complete hand-typed table did not release active block")
+		}
+		if !tt.HasText("Table grid") || !tt.HasText("Table cell 1,1") {
+			t.Fatalf("hand-typed table did not render immediately; texts=%v", tt.Texts())
+		}
+	})
+
+	t.Run("composing blocks hand-off", func(t *testing.T) {
+		observed := observeDocStates(t)
+		a, ps := openTestProject(t, "GR64 Composing")
+		src := "| A | B |\n| --- | --- |\n| c | d |\n"
+		tab := openDocForTest(t, ps, "docs/compose.md", src)
+		tt := ui.NewTester(a.View, 1200, 820)
+		tt.Frame()
+		st := observed[tab]
+		a.activateDocBlock(ui.LightTheme(), tab, st, st.live.blocksFor(src)[0], 0)
+		st.live.block.rich = &docRichInput{ed: st.live.block.ed, marked: true, preedit: "拼音"}
+		a.releaseDocTableBlock(tab, st, st.live.blocksFor(src))
+		if st.live.block == nil {
+			t.Fatal("composing table block was prematurely released")
+		}
+	})
+
+	t.Run("oversized table stays on source editor", func(t *testing.T) {
+		observed := observeDocStates(t)
+		a, ps := openTestProject(t, "GR64 Oversized")
+		cols := doctable.MaxColumns + 1
+		header := "| " + strings.Repeat("c | ", cols) + "\n"
+		sep := "| " + strings.Repeat("--- | ", cols) + "\n"
+		src := header + sep
+		tab := openDocForTest(t, ps, "docs/oversized.md", src)
+		tt := ui.NewTester(a.View, 1200, 820)
+		tt.Frame()
+		st := observed[tab]
+		a.activateDocBlock(ui.LightTheme(), tab, st, st.live.blocksFor(src)[0], 0)
+		a.releaseDocTableBlock(tab, st, st.live.blocksFor(src))
+		if st.live.block == nil {
+			t.Fatal("oversized table should stay on raw source editor")
+		}
+	})
+}
+
+func TestGR64EmptyCellFullClickPaddingAndTyping(t *testing.T) {
+	h, tt, getState := newGR64TableHarness(t, "| a | b |\n| --- | --- |\n|  |  |", 900, 600)
+	cell, ok := tt.Find("Table cell 2,1")
+	if !ok {
+		t.Fatal("empty cell missing")
+	}
+	st := getState()
+	if math.Abs(float64(cell.W-st.widths[0])) > 1 || math.Abs(float64(cell.H-st.heights[0+1])) > 1 {
+		t.Fatalf("empty cell rect=%+v does not fill (%v x %v)", cell, st.widths[0], st.heights[1])
+	}
+	// Click inside the outer cell padding near the top-left corner.
+	tt.ClickAt(cell.X+2, cell.Y+2)
+	tt.Frame()
+	if !tt.Focused("Table cell 2,1") {
+		t.Fatal("clicking cell padding did not focus empty cell")
+	}
+	tt.Type("hello世界")
+	tt.Frame()
+	if got := h.last(t); got != "| a | b |\n| --- | --- |\n| hello世界 |  |" {
+		t.Fatalf("edited empty cell = %q", got)
+	}
+	// Enlarge row height manually and click in the empty vertical area below text.
+	st.resizeRow(1, 96)
+	tt.Frame()
+	tall, _ := tt.Find("Table cell 2,2")
+	tt.ClickAt(tall.X+tall.W/2, tall.Y+tall.H-8)
+	tt.Frame()
+	if !tt.Focused("Table cell 2,2") {
+		t.Fatal("clicking lower area of tall empty cell did not focus it")
+	}
+	tt.Type("ok")
+	tt.Frame()
+	if got := h.last(t); got != "| a | b |\n| --- | --- |\n| hello世界 | ok |" {
+		t.Fatalf("edited tall empty cell = %q", got)
+	}
+}
+
+func TestGR64NewColumnWidthAndFocusAcrossAddColumn(t *testing.T) {
+	h, tt, getState := newGR64TableHarness(t, "| A | B |\n| --- | --- |\n| 1 | 2 |", 900, 600)
+	if err := tt.Click("Table cell 2,1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Add column"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	st := getState()
+	minAuto := docTableMinAutoColWidth(&st.style)
+	if st.widths[1] < minAuto {
+		t.Fatalf("new empty column width=%v, want >= %v", st.widths[1], minAuto)
+	}
+	if !tt.Focused("Table cell 2,2") {
+		t.Fatal("new empty column cell did not receive focus")
+	}
+	for _, s := range []string{"ab", "cd", "中文"} {
+		tt.Type(s)
+		tt.Frame()
+		if !tt.Focused("Table cell 2,2") {
+			t.Fatalf("lost focus while typing %q into new column", s)
+		}
+	}
+	if got := h.last(t); got != "| A |  | B |\n| --- | --- | --- |\n| 1 | abcd中文 | 2 |" {
+		t.Fatalf("new column text = %q", got)
+	}
+
+	// Column minimums scale with font size and horizontal cell padding.
+	th14 := markdown.DefaultTheme(ui.LightTheme())
+	th21 := markdown.DefaultTheme(ui.LightTheme())
+	th21.FontSize = 21
+	if docTableStyledColumnWidth([]string{""}, th21) <= docTableStyledColumnWidth([]string{""}, th14) {
+		t.Fatal("empty column width did not scale with font size")
+	}
+	thPad := markdown.DefaultTheme(ui.LightTheme())
+	thPad.TableCellPadding[0] = 1.2
+	if docTableStyledColumnWidth([]string{""}, thPad) <= docTableStyledColumnWidth([]string{""}, th14) {
+		t.Fatal("empty column width did not scale with padding")
+	}
+}
+
+func TestGR64DragResizeColumnsRowsCornerAndBounds(t *testing.T) {
+	h, tt, getState := newGR64TableHarness(t, "| a | b |\n| --- | --- |\n| c | d |", 900, 600)
+	st := getState()
+	startCol0 := st.widths[0]
+	startTotal := st.totalWidth()
+	if err := tt.Click("Table cell 1,1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Frame()
+
+	// Column handle cursor and drag beyond the 6 DIP grip.
+	col1Edge, ok := tt.Find("Resize column 1")
+	if !ok {
+		t.Fatal("missing Resize column 1 handle")
+	}
+	tt.Move(col1Edge.X+col1Edge.W/2, col1Edge.Y+8)
+	tt.Frame()
+	if got := tt.Cursor(); got != ui.CursorResizeColumn {
+		t.Fatalf("column edge cursor = %v, want CursorResizeColumn", got)
+	}
+	tt.Press(col1Edge.X+col1Edge.W/2, col1Edge.Y+8)
+	tt.Move(col1Edge.X+col1Edge.W/2+60, col1Edge.Y+48)
+	tt.Frame()
+	if got := st.widths[0]; math.Abs(float64(got-(startCol0+60))) > 0.5 {
+		t.Fatalf("col 0 width after +60 drag = %v, want %v", got, startCol0+60)
+	}
+	if got := st.totalWidth(); math.Abs(float64(got-(startTotal+60))) > 0.5 {
+		t.Fatalf("total width after +60 drag = %v, want %v", got, startTotal+60)
+	}
+	if !tt.Focused("Table cell 1,1") {
+		t.Fatal("resizing lost cell focus")
+	}
+	if sel := st.rich[0][0].ed.Selection(); sel.Start() != 0 || sel.End() != 1 {
+		t.Fatalf("resizing lost cell selection: %+v", sel)
+	}
+	tt.Release(col1Edge.X+col1Edge.W/2+60, col1Edge.Y+48)
+	tt.Frame()
+	afterRelease := st.widths[0]
+	tt.Move(col1Edge.X+col1Edge.W/2+120, col1Edge.Y+48)
+	tt.Frame()
+	if st.widths[0] != afterRelease {
+		t.Fatalf("width kept changing after release: %v -> %v", afterRelease, st.widths[0])
+	}
+
+	// Narrow clamp and overshoot recovery without drift.
+	minCol := docTableMinDragColWidth(&st.style)
+	col1Edge, _ = tt.Find("Resize column 1")
+	tt.Press(col1Edge.X+col1Edge.W/2, col1Edge.Y+col1Edge.H/2)
+	tt.Move(col1Edge.X+col1Edge.W/2-300, col1Edge.Y+col1Edge.H/2)
+	tt.Frame()
+	if st.widths[0] != minCol {
+		t.Fatalf("narrow clamp = %v, want %v", st.widths[0], minCol)
+	}
+	tt.Move(col1Edge.X+col1Edge.W/2-280, col1Edge.Y+col1Edge.H/2)
+	tt.Frame()
+	if st.widths[0] != minCol {
+		t.Fatalf("overshoot recovery moved width prematurely: %v (min %v)", st.widths[0], minCol)
+	}
+	tt.Release(col1Edge.X+col1Edge.W/2-280, col1Edge.Y+col1Edge.H/2)
+	tt.Frame()
+
+	// Outer last row handle cursor and drag.
+	row2Edge, ok := tt.Find("Resize row 2")
+	if !ok {
+		t.Fatal("missing Resize row 2 handle")
+	}
+	startRow1 := st.heights[1]
+	tt.Move(row2Edge.X+12, row2Edge.Y+row2Edge.H/2)
+	tt.Frame()
+	if got := tt.Cursor(); got != ui.CursorResizeRow {
+		t.Fatalf("row edge cursor = %v, want CursorResizeRow", got)
+	}
+	tt.Press(row2Edge.X+12, row2Edge.Y+row2Edge.H/2)
+	tt.Move(row2Edge.X+12, row2Edge.Y+row2Edge.H/2+45)
+	tt.Frame()
+	if got := st.heights[1]; math.Abs(float64(got-(startRow1+45))) > 0.5 {
+		t.Fatalf("row 1 height after +45 drag = %v, want %v", got, startRow1+45)
+	}
+	tt.Release(row2Edge.X+12, row2Edge.Y+row2Edge.H/2+45)
+	tt.Frame()
+
+	// Corner priority over both outer edges.
+	corner, ok := tt.Find("Resize table corner")
+	if !ok {
+		t.Fatal("missing Resize table corner handle")
+	}
+	preW, preH := st.widths[1], st.heights[1]
+	tt.Move(corner.X+corner.W/2, corner.Y+corner.H/2)
+	tt.Frame()
+	if got := tt.Cursor(); got != ui.CursorResizeNWSE {
+		t.Fatalf("corner cursor = %v, want CursorResizeNWSE", got)
+	}
+	tt.Press(corner.X+corner.W/2, corner.Y+corner.H/2)
+	tt.Move(corner.X+corner.W/2+30, corner.Y+corner.H/2+20)
+	tt.Frame()
+	tt.Release(corner.X+corner.W/2+30, corner.Y+corner.H/2+20)
+	tt.Frame()
+	if math.Abs(float64(st.widths[1]-(preW+30))) > 0.5 || math.Abs(float64(st.heights[1]-(preH+20))) > 0.5 {
+		t.Fatalf("corner drag got (%v, %v), want (%v, %v)", st.widths[1], st.heights[1], preW+30, preH+20)
+	}
+
+	// Internal intersection prioritizes column resize deterministically.
+	row1Edge, _ := tt.Find("Resize row 1")
+	col1Edge, _ = tt.Find("Resize column 1")
+	tt.Move(col1Edge.X+col1Edge.W/2, row1Edge.Y+row1Edge.H/2)
+	tt.Frame()
+	if got := tt.Cursor(); got != ui.CursorResizeColumn {
+		t.Fatalf("internal intersection cursor = %v, want CursorResizeColumn", got)
+	}
+
+	// Resizing is view-only: never modifies Markdown or pushes Undo.
+	if len(h.emitted) != 0 {
+		t.Fatalf("resizing emitted Markdown edits: %v", h.emitted)
+	}
+
+	// Invalid indices and non-finite / non-positive inputs are ignored.
+	snapW, snapH := st.widths[0], st.heights[1]
+	for _, bad := range []float32{0, -10, float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1))} {
+		st.resizeColumn(0, bad)
+		st.resizeRow(1, bad)
+	}
+	st.resizeColumn(-1, 200)
+	st.resizeColumn(99, 200)
+	st.resizeRow(-1, 200)
+	st.resizeRow(99, 200)
+	if st.widths[0] != snapW || st.heights[1] != snapH {
+		t.Fatalf("invalid resize input mutated dimensions: (%v,%v) != (%v,%v)", st.widths[0], st.heights[1], snapW, snapH)
+	}
+}
+
+func TestGR64ManualSizesSurviveEditsWrapRemapAndExternalReset(t *testing.T) {
+	src := "| A | B |\n| --- | --- |\n| " + strings.Repeat("长文本换行测试", 10) + " | y |"
+	h, tt, getState := newGR64TableHarness(t, src, 900, 600)
+	st := getState()
+	st.resizeRow(1, 110)
+	st.resizeColumn(0, docTableMinDragColWidth(&st.style))
+	tt.Frame()
+	contentMin := st.measureRowContentHeight(1)
+	if st.heights[1] < max(contentMin, 110) {
+		t.Fatalf("row height=%v below max(content=%v, manual=110)", st.heights[1], contentMin)
+	}
+	// Editing text in another cell keeps manual width and height.
+	if err := tt.Click("Table cell 2,2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("!")
+	tt.Frame()
+	if st.customHeights[1] != 110 || st.heights[1] < 110 {
+		t.Fatalf("manual row height lost after edit: custom=%v actual=%v", st.customHeights[1], st.heights[1])
+	}
+	// Widening col 0 restores manual height 110 even when content shrinks.
+	st.resizeColumn(0, 360)
+	tt.Frame()
+	if st.heights[1] != 110 {
+		t.Fatalf("manual row height=%v after widening, want 110", st.heights[1])
+	}
+	// Inserting a column at index 0 shifts manual width from col 0 to col 1.
+	st.resizeColumn(0, 260)
+	if err := tt.Click("Table cell 1,1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.table.InsertColumn(0); err != nil {
+		t.Fatal(err)
+	}
+	st.remapInsertCol(0)
+	st.rebuild()
+	st.emit(func(md string) { h.source = md })
+	tt.Frame()
+	if st.customWidths[0] != 0 || st.customWidths[1] != 260 {
+		t.Fatalf("insert col remap = %v, want [0 260 ...]", st.customWidths)
+	}
+	// External column-count change clears customWidths while preserving customHeights
+	// when the row count is unchanged; an external row-count change clears customHeights.
+	h.source = "| only | two |\n| --- | --- |\n| 1 | 2 |"
+	tt.Frame()
+	if st.customWidths != nil {
+		t.Fatalf("external col count change kept stale customWidths: %v", st.customWidths)
+	}
+	if len(st.customHeights) != 2 || st.customHeights[1] != 110 {
+		t.Fatalf("same row count lost customHeights: %v", st.customHeights)
+	}
+	h.source = "| only | two |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |"
+	tt.Frame()
+	if st.customHeights != nil {
+		t.Fatalf("external row count change kept stale customHeights: %v", st.customHeights)
+	}
+}
+
+func TestGR64TwoTablesIsolatedAndHorizontalScrollAligned(t *testing.T) {
+	a, ps := openTestProject(t, "GR64 Two Tables")
+	src := "| a | b |\n| --- | --- |\n| 1 | 2 |\n\n| c | d |\n| --- | --- |\n| 3 | 4 |\n"
+	openDocForTest(t, ps, "docs/two.md", src)
+	tt := ui.NewTester(a.View, 1200, 820)
+	tt.Frame()
+	if !tt.HasText("Table cell 1,1") {
+		t.Fatalf("canvas table missing; texts=%v", tt.Texts())
+	}
+	// Two tables on one view keep independent ui.Local resize state.
+	var firstW, secondW float32
+	t1 := "| h1 | h2 |\n| --- | --- |\n| 1 | 2 |"
+	t2 := "| k1 | k2 |\n| --- | --- |\n| 3 | 4 |"
+	var s1, s2 *docTableState
+	iso := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).FillWidth().Children(func() {
+			r1 := ui.Column(c).Key("tbl-1").FillWidth()
+			renderDocTable(c, c.Theme(), r1, t1, func(md string) { t1 = md })
+			s1 = ui.Local(r1, docTableKey{}, func() docTableState { return docTableState{} })
+			r2 := ui.Column(c).Key("tbl-2").FillWidth()
+			renderDocTable(c, c.Theme(), r2, t2, func(md string) { t2 = md })
+			s2 = ui.Local(r2, docTableKey{}, func() docTableState { return docTableState{} })
+		})
+	}, 900, 700)
+	iso.Frame()
+	iso.Frame()
+	firstW, secondW = s1.widths[0], s2.widths[0]
+	secondH := s2.heights[0]
+	s1.resizeColumn(0, firstW+80)
+	s1.resizeRow(0, s1.heights[0]+40)
+	iso.Frame()
+	if s2.widths[0] != secondW || s2.heights[0] != secondH {
+		t.Fatalf("resizing table 1 mutated table 2: (%v,%v) -> (%v,%v)", secondW, secondH, s2.widths[0], s2.heights[0])
+	}
+
+	// Horizontal scroll keeps each column handle aligned with its cell border.
+	wide := "| c1 | c2 | c3 | c4 | c5 |\n| --- | --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 |"
+	_, wt, _ := newGR64TableHarness(t, wide, 360, 400)
+	grid, ok := wt.Find("Table grid")
+	if !ok {
+		t.Fatal("missing wide table grid")
+	}
+	wt.Scroll(grid.X+grid.W/2, grid.Y+grid.H/2, -160, 0)
+	wt.Frame()
+	cell3, ok := wt.Find("Table cell 1,3")
+	if !ok {
+		t.Fatal("missing Table cell 1,3")
+	}
+	edge3, ok := wt.Find("Resize column 3")
+	if !ok {
+		t.Fatal("missing Resize column 3")
+	}
+	wantCenter := cell3.X + cell3.W + 0.5
+	gotCenter := edge3.X + edge3.W/2
+	if math.Abs(float64(gotCenter-wantCenter)) > 1.0 {
+		t.Fatalf("handle center=%v misaligned with cell 1,3 right border=%v after scroll", gotCenter, wantCenter)
+	}
+	if !wt.HasText("横向滚动") {
+		t.Fatalf("wide table missing scroll hint: %v", wt.Texts())
+	}
+}

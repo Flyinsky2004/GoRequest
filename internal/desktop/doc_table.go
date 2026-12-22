@@ -58,6 +58,9 @@ type docTableState struct {
 	rich          [][]*docRichInput
 	measuredStyle string
 	heights       []float32
+	customWidths  []float32
+	customHeights []float32
+	drag          docTableDrag
 }
 
 // renderDocTable renders a complete GFM table block as an editable table
@@ -100,6 +103,11 @@ func renderDocTableStyled(c *ui.Context, t *ui.Theme, root ui.Element, source st
 		if err != nil {
 			return false
 		}
+		oldRows, oldCols := 0, 0
+		if st.table != nil {
+			oldRows, oldCols = st.table.RowCount(), st.table.Columns()
+		}
+		st.syncCustomSizesOnExternalChange(oldRows, oldCols, tb.RowCount(), tb.Columns())
 		st.table = tb
 		st.src = source
 		if !st.valid(st.focus) {
@@ -158,12 +166,9 @@ func (st *docTableState) measureWidths() {
 		for r := 0; r < rows; r++ {
 			column[r] = st.values[r][col]
 		}
-		st.widths[col] = docTableStyledColumnWidth(column, &st.style)
+		st.widths[col] = st.effectiveColumnWidth(col, docTableStyledColumnWidth(column, &st.style))
 	}
-	st.heights = make([]float32, rows)
-	for row := range st.heights {
-		st.heights[row] = st.measureRowHeight(row)
-	}
+	st.updateRowHeights()
 }
 
 // docTableColumnWidth picks a column's width from its widest cell. The
@@ -173,14 +178,15 @@ func docTableColumnWidth(column []string) float32 {
 	return docTableStyledColumnWidth(column, markdown.DefaultTheme(ui.LightTheme()))
 }
 func docTableStyledColumnWidth(column []string, th *markdown.Theme) float32 {
-	var width float32
+	width := docTableMinAutoColWidth(th)
+	pad := docTableColPad(th)
 	for row, src := range column {
 		font := ui.Font{Family: th.Font, Size: th.FontSize, Weight: 400, LineHeight: th.LineHeight}
 		if row == 0 {
 			font.Weight = th.StrongWeight
 		}
 		w, _ := ui.ShapeRichText(docInlineSpans(docedit.NewInlineView(src), th), font, 0).Size()
-		width = max(width, min(w, th.FontSize*th.TableMaxColumn)+2*th.FontSize*th.TableCellPadding[0]+1)
+		width = max(width, min(w, th.FontSize*th.TableMaxColumn)+pad)
 	}
 	return max(1, width)
 }
@@ -199,8 +205,16 @@ func docTableTextAlign(a doctable.Align) ui.Align {
 }
 
 // rowHeight uses retained measurements shared by focused and idle cells.
-func (st *docTableState) rowHeight(r int) float32 { return st.heights[r] }
+func (st *docTableState) rowHeight(r int) float32 {
+	if r < 0 || r >= len(st.heights) {
+		return 0
+	}
+	return st.heights[r]
+}
 func (st *docTableState) measureRowHeight(r int) float32 {
+	return st.effectiveRowHeight(r, st.measureRowContentHeight(r))
+}
+func (st *docTableState) measureRowContentHeight(r int) float32 {
 	th := &st.style
 	h := th.FontSize * th.LineHeight
 	for col, src := range st.values[r] {
@@ -211,7 +225,7 @@ func (st *docTableState) measureRowHeight(r int) float32 {
 		_, height := ui.ShapeRichText(docInlineSpans(docedit.NewInlineView(src), th), f, max(1, st.widths[col]-2*th.FontSize*th.TableCellPadding[0]-1)).Size()
 		h = max(h, height)
 	}
-	return h + 2*th.FontSize*th.TableCellPadding[1]
+	return max(h+2*th.FontSize*th.TableCellPadding[1], docTableMinRowDIP)
 }
 
 // totalWidth is the width of the whole grid, separators included.
@@ -280,6 +294,7 @@ func (st *docTableState) toolbar(c *ui.Context, p uikit.Palette, active docTable
 				st.notice = docTableNotice(err)
 				return
 			}
+			st.remapInsertRow(at)
 			st.rebuild()
 			st.focus = docTableCell{Row: at, Col: 0, Active: true}
 			st.emit(replace)
@@ -292,6 +307,7 @@ func (st *docTableState) toolbar(c *ui.Context, p uikit.Palette, active docTable
 				st.notice = docTableNotice(err)
 				return
 			}
+			st.remapDeleteRow(row)
 			st.rebuild()
 			if row >= st.table.RowCount() {
 				row = st.table.RowCount() - 1
@@ -311,6 +327,7 @@ func (st *docTableState) toolbar(c *ui.Context, p uikit.Palette, active docTable
 				st.notice = docTableNotice(err)
 				return
 			}
+			st.remapInsertCol(at)
 			st.rebuild()
 			focusRow := 0
 			if hasCell {
@@ -327,6 +344,7 @@ func (st *docTableState) toolbar(c *ui.Context, p uikit.Palette, active docTable
 				st.notice = docTableNotice(err)
 				return
 			}
+			st.remapDeleteCol(col)
 			st.rebuild()
 			if col >= st.table.Columns() {
 				col = st.table.Columns() - 1
@@ -380,16 +398,26 @@ func (st *docTableState) toolbar(c *ui.Context, p uikit.Palette, active docTable
 // table's outer border; the rows draw only the inner hairlines.
 func (st *docTableState) grid(c *ui.Context, p uikit.Palette, active docTableCell, replace func(string)) {
 	total := st.totalWidth()
+	totalH := st.totalHeight()
+	overflow := st.gridWidth > 0 && total > st.gridWidth-2
+	bottomPad := docTableResizeHalf
+	if overflow {
+		bottomPad += docTableScrollGutter
+	}
 	frame := ui.Box(c).FillWidth().MarginY(4)
 	frame.Children(func() {
 		ui.ScrollHorizontal(c).FillWidth().Scrollbars(true).ScrollbarInsets(0, 2, 2, 0).Label("Table grid").Children(func() {
-			ui.Column(c).Width(total).Border(1, st.style.TableBorder).Radius(st.style.FontSize * 0.3).Clip().Shrink(0).Children(func() {
-				for r := 0; r < st.table.RowCount(); r++ {
-					if r > 0 {
-						ui.Box(c).FillWidth().Height(1).Background(st.style.TableBorder)
+			tableHost := ui.Box(c).Width(total+2+docTableResizeHalf).Height(totalH+2+bottomPad).Padding(0, docTableResizeHalf, bottomPad, 0).Shrink(0)
+			tableHost.Children(func() {
+				ui.Column(c).Width(total+2).Height(totalH+2).Border(1, st.style.TableBorder).Radius(st.style.FontSize * 0.3).Clip().Shrink(0).Children(func() {
+					for r := 0; r < st.table.RowCount(); r++ {
+						if r > 0 {
+							ui.Box(c).FillWidth().Height(1).Background(st.style.TableBorder)
+						}
+						st.row(c, p, r, active, replace)
 					}
-					st.row(c, p, r, active, replace)
-				}
+				})
+				st.renderResizeHandles(c, p, total, totalH)
 			})
 		})
 	})
@@ -403,7 +431,7 @@ func (st *docTableState) grid(c *ui.Context, p uikit.Palette, active docTableCel
 
 // row draws one row: its cells and the hairlines between them.
 func (st *docTableState) row(c *ui.Context, p uikit.Palette, r int, active docTableCell, replace func(string)) {
-	ui.Row(c).Children(func() {
+	ui.Row(c).Key(fmt.Sprintf("doc-table-row:%d", r)).Children(func() {
 		for col := 0; col < st.table.Columns(); col++ {
 			if col > 0 {
 				ui.Box(c).Width(1).Height(st.rowHeight(r)).Background(st.style.TableBorder)
@@ -419,7 +447,7 @@ func (st *docTableState) cell(c *ui.Context, p uikit.Palette, row, col int, acti
 	th := &st.style
 	isActive := active.Active && active.Row == row && active.Col == col
 	padX, padY := th.FontSize*th.TableCellPadding[0], th.FontSize*th.TableCellPadding[1]
-	box := ui.Box(c).Width(st.widths[col]).Height(st.rowHeight(row)).Padding(padY, padX)
+	box := ui.Box(c).Key(fmt.Sprintf("doc-table-cell:%d:%d", row, col)).Width(st.widths[col]).Height(st.rowHeight(row))
 	if row == 0 {
 		box.Background(th.TableHeader)
 	} else if row%2 == 1 {
@@ -438,6 +466,9 @@ func (st *docTableState) cell(c *ui.Context, p uikit.Palette, row, col int, acti
 		w.ed.Theme = editor.DefaultTheme(c.Theme())
 		w.theme = th
 		w.align = docTableTextAlign(st.table.Align(col))
+		w.cellFill = true
+		w.padX = padX
+		w.padY = padY
 		w.width = max(1, st.widths[col]-2*padX-1)
 		w.changed = func() { st.values[row][col] = w.ed.Buffer.String(); st.setCell(row, col, replace) }
 		services := c.Services()
@@ -524,6 +555,7 @@ func (st *docTableState) tabFrom(row, col, dir int, replace func(string)) {
 			st.notice = docTableNotice(err)
 			return
 		}
+		st.remapInsertRow(st.table.RowCount() - 1)
 		st.rebuild()
 		st.focus = docTableCell{Row: st.table.RowCount() - 1, Col: 0, Active: true}
 		st.emit(replace)
@@ -545,6 +577,7 @@ func (st *docTableState) paste(text string, row, col int, replace func(string)) 
 		st.notice = docTableNotice(err)
 		return true
 	}
+	st.remapGrowTo(st.table.RowCount(), st.table.Columns())
 	st.rebuild()
 	st.emit(replace)
 	return true

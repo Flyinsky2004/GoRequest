@@ -156,6 +156,7 @@ func (a *App) docCanvasView(c *ui.Context, t *ui.Theme, root ui.Element, tab *Ta
 	a.syncDocBlock(tab, st)
 	src := tab.DocEditor.Buffer.String()
 	blocks := lv.blocksFor(src)
+	a.releaseDocTableBlock(tab, st, blocks)
 	a.refreshDocSlash(tab, st, blocks)
 
 	opts := a.docCanvasMarkdownOptions(c, root, tab, st)
