@@ -125,9 +125,30 @@ func TestU21U22U23ProjectMenuGenericImportSourceSwitchAndRepeatedCURLChinese(t *
 		assertHasText(t, tt, "cURL 导入：POST https://api.example.com/v1/orders")
 		assertHasText(t, tt, "curl-flag-unsupported")
 		assertNoText(t, tt, "tok_secret_u21_25")
-		if i > 0 {
-			assertHasText(t, tt, "[已重命名]")
+		// The single cURL preview keeps file/ID rows collapsed, so the repeat
+		// strategy is asserted on the staged plan and on the summary line that
+		// renders the concrete target path; the localized rename tag comes from
+		// the mapping renderer the expanded details would use.
+		if st.StagedPlan == nil {
+			t.Fatalf("import %d staged no plan (err=%q)", i, st.ImportErr)
 		}
+		pm := st.StagedPlan.Preview().IDMappings
+		if len(pm) != 1 || pm[0].EntityKind != "request" {
+			t.Fatalf("import %d mappings = %+v", i, pm)
+		}
+		if i == 0 {
+			if pm[0].Action != "create" || pm[0].Renamed {
+				t.Fatalf("import %d mapping = %+v, want the first create", i, pm[0])
+			}
+		} else {
+			if pm[0].Action != "rename" || !pm[0].Renamed {
+				t.Fatalf("import %d mapping = %+v, want a renamed copy", i, pm[0])
+			}
+			if line := a.displayIDMappingLine(pm[0]); !strings.Contains(line, "[已重命名]") {
+				t.Fatalf("import %d mapping line = %q, want the Chinese rename tag", i, line)
+			}
+		}
+		assertHasText(t, tt, pm[0].TargetPath)
 
 		id := st.StagedPlan.ImportedRequestIDs()[0]
 		if slices.Contains(ids, id) {
@@ -220,7 +241,16 @@ func TestU21U22U23ProjectMenuGenericImportSourceSwitchAndRepeatedCURLChinese(t *
 	a.mgr.cfg.cfg.Language = string(langEnglish)
 	tt.Frame()
 	assertHasText(t, tt, "The target changed after the preview; a fresh preview was generated. Review it and confirm again.")
-	assertHasText(t, tt, "[RENAMED]")
+	// The re-staged copy is asserted on the plan for the same reason as the
+	// Chinese loop: the English file/ID rows stay collapsed until expanded.
+	replanned := st.StagedPlan.Preview().IDMappings
+	if len(replanned) != 1 || replanned[0].Action != "rename" || !replanned[0].Renamed {
+		t.Fatalf("re-staged mappings = %+v, want a renamed copy", replanned)
+	}
+	if line := a.displayIDMappingLine(replanned[0]); !strings.Contains(line, "[RENAMED]") {
+		t.Fatalf("mapping line = %q, want the English rename tag", line)
+	}
+	assertHasText(t, tt, replanned[0].TargetPath)
 	assertNoText(t, tt, "目标在预览后发生变化")
 }
 

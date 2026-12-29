@@ -64,8 +64,23 @@ func TestGR62ICURLSummaryShowsSafeFacts(t *testing.T) {
 	if !strings.Contains(joinedHeaders, "Content-Type") {
 		t.Fatalf("header names must stay visible, got %q", joinedHeaders)
 	}
-	if !strings.Contains(joinedHeaders, "sid=***") {
-		t.Fatalf("cookie value must be masked, got %q", joinedHeaders)
+	// Staging replaces the raw Cookie value with a secret reference, so the
+	// summary has no cookie name left to keep: it must mask the whole value.
+	var cookieItem *CURLSummaryItem
+	for i := range sum.Headers {
+		if strings.EqualFold(sum.Headers[i].Name, "Cookie") {
+			cookieItem = &sum.Headers[i]
+			break
+		}
+	}
+	if cookieItem == nil {
+		t.Fatalf("cookie header missing from %q", joinedHeaders)
+	}
+	if !cookieItem.Masked || cookieItem.Value != "***" {
+		t.Fatalf("cookie header must be masked as a whole, got %+v", *cookieItem)
+	}
+	if strings.Contains(joinedHeaders, "sid") {
+		t.Fatalf("cookie name leaked into headers: %q", joinedHeaders)
 	}
 	if !strings.Contains(joinedHeaders, "X-Trace: ***") {
 		t.Fatalf("unknown header value must be masked, got %q", joinedHeaders)

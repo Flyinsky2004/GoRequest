@@ -61,8 +61,9 @@ func TestInteropMessagesCoverEveryField(t *testing.T) {
 }
 
 // TestInteropChineseCURLPreviewFromRealParse drives a real cURL parse through
-// the rendered import modal and checks the summary, changes, variables and loss
-// diagnostics are Chinese while technical codes/paths remain verbatim.
+// the rendered import modal and checks the summary, collapsed change counts,
+// variables and loss diagnostics are Chinese while technical codes/paths remain
+// verbatim.
 func TestInteropChineseCURLPreviewFromRealParse(t *testing.T) {
 	a, _ := openTestProject(t, "Interop ZH cURL")
 	setInteropTestLanguage(t, a, langSimplifiedChinese)
@@ -81,9 +82,43 @@ func TestInteropChineseCURLPreviewFromRealParse(t *testing.T) {
 	tt.Frame()
 
 	assertHasText(t, tt, "可应用")
+	assertHasText(t, tt, "导入摘要")
+	// The single cURL preview leads with the safe summary; file/ID rows stay
+	// collapsed, so the summary's concrete target path comes from the staged
+	// plan instead of the hidden change/mapping rows.
+	st := a.Interop()
+	if st.StagedPlan == nil {
+		t.Fatalf("expected a staged cURL plan, err=%q", st.ImportErr)
+	}
+	if st.ImportDetailsOpen {
+		t.Fatal("single cURL preview must default to collapsed file/ID details")
+	}
+	prev := st.StagedPlan.Preview()
+	if len(prev.IDMappings) != 1 {
+		t.Fatalf("id mappings = %+v", prev.IDMappings)
+	}
+	mp := prev.IDMappings[0]
+	if mp.EntityKind != "request" || mp.Action != "create" || mp.Renamed || mp.TargetPath == "" {
+		t.Fatalf("staged mapping = %+v, want an unrenamed create", mp)
+	}
+	var reqChange *core.ChangePreview
+	for i := range prev.Changes {
+		if prev.Changes[i].RelPath == mp.TargetPath {
+			reqChange = &prev.Changes[i]
+			break
+		}
+	}
+	if reqChange == nil || reqChange.Kind != core.ChangeCreate || reqChange.AfterBytes <= 0 {
+		t.Fatalf("staged changes %+v do not stage %q as a create", prev.Changes, mp.TargetPath)
+	}
+	if a.ps.project.Store.Exists(mp.TargetPath) {
+		t.Fatalf("preview wrote %q before confirmation", mp.TargetPath)
+	}
 	assertHasText(t, tt, "cURL 导入：POST https://api.example.com/v1/charges")
-	assertHasText(t, tt, "待写入文件变更")
-	assertHasText(t, tt, "[新建]")
+	assertHasText(t, tt, mp.TargetPath)
+	assertHasText(t, tt, "（已收起）")
+	assertNoText(t, tt, "待写入文件变更")
+	assertHasText(t, tt, "展开文件与 ID 明细")
 	assertHasText(t, tt, "转换损失")
 	assertHasText(t, tt, "不支持")                   // severity label
 	assertHasText(t, tt, "curl-flag-unsupported") // stable machine code
