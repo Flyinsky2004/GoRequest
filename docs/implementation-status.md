@@ -1,10 +1,10 @@
 # 实现状态与运行说明
 
-状态日期：2026-12-29（上一版 2026-11-10）。本文记录**已实现的可运行代码**，与设计基线文档（`README`、`docs/*.md`）中的未来规划分开。设计文档仍描述完整目标；本文只写实际存在、已通过验证的能力。
+本文记录截至 2026-12-29 的主线实现与验证范围。当前缺口见第 5 节，历史分段保留当时结论。
 
-## GR65 文档校正（2026-12-29，基线 0.2.1）
+## GR65 集成（尚未发布）
 
-本版只做文档校正：按 [任务账本 §51–64](parallel-work-plan.md)、实际生产入口与同名测试重写 §5，并新增 [发布验收矩阵](gr65-release-matrix.md)。基线为 `0.2.1`（`57d4348`，本卡开工时 HEAD）；该提交之后没有新的功能合入证据进入本文。本轮未运行测试或实机验收，构建级结论见矩阵末节。历史分段保留原文，不改写当时状态。
+本地 `main` 在 0.2.1（`57d4348`）之后合入 16 路改动，集成提交 `b1f9396`。**构建级通过，测试未跑**。版本范围、验证方法与后续事项见 [GR65 集成报告](task-results/GR65.md)和 [0.2.1 基线矩阵](gr65-release-matrix.md)。
 
 ## 历史状态（F01–F04 集成更新，2026-11-10 当时状态）
 
@@ -187,23 +187,25 @@ FIX10与BRAND01已合并：Mock复选框参数顺序与性能诊断相关编译�
 
 已实现、不再列为缺失：
 
-- GraphQL Subscription、SDL Explorer 与 Introspection：`internal/desktop/graphql_subscription.go`、`internal/desktop/graphql_schema_ui.go`；订阅按 [F02 契约](contracts/F02-protocols.md) 不进入 Runner。
+- GraphQL 文档编辑器支持本地 Schema 字段补全。手工订阅仍可用，Suite 和 Runner 可对[已保存的订阅](contracts/GR65-subscription.md)等待第一条 next。
 - 有界 WebSocket 脚本与 Runner 接线：`internal/protocolrun`、`internal/protocolrun/runneradapter`，桌面 `internal/desktop/runner_snapshot.go` 使用该适配器。
 - Mermaid flowchart/sequence 子集：`internal/diagram`、`internal/desktop/doc_diagram.go`，范围见 [F03 契约](contracts/F03-mermaid-subset.md)。
 - TypeScript HTTP SDK：`internal/sdkgen` 的 `LanguageTypeScript`，范围见 [F04 支持矩阵](contracts/F04-sdk-support-matrix.md)。
-- Runner 结果分页与筛选：`runner.QueryResult`（`internal/runner/resultview.go`），桌面入口 `internal/desktop/runner_ui.go`。
+- Runner 结果分页与筛选见 `runner.QueryResult`。Suite 编辑器支持保存过的步骤 ID 更名及引用迁移，CSV/JSON 的已有单元格可独立编辑和保存。
+- [Python 3.11+ HTTP SDK](contracts/GR65-python.md) 已接入 OpenAPI 快照预览和写入。
+- [gRPC 调试器](contracts/GR65-grpc.md)从项目菜单打开，支持本地 Proto、Reflection 和四种 RPC。
 
 仍缺或未验证：
 
-- gRPC 四种模式：`go.mod` 与 `internal/` 均无实现或依赖，AC-12 保持计划。
-- Python SDK：生成器只支持 Go 与 TypeScript；Python 目前只有请求 Snippet。
-- Suite 数据源：支持 none/CSV/JSON 文本配置、行数与字节上限及脱敏预览；逐单元格编辑未实现（N02 保留边界）。
+- gRPC 尚未接入 Runner 和请求持久化，缺自定义 CA、mTLS 与压缩配置。AC-12 待验收。
+- Python SDK 的生成物与回环请求待运行验证。Proto SDK 仍未实现。
+- Suite 数据编辑仅限现有单元格，JSON null 只读。更名遇到无法安全迁移的共享引用时拒绝操作。
 - 文件夹与请求顺序：按相对路径排序，可拖入文件夹，但不能拖动排序或保存自定义顺序。
 - Git：可显示当前分支、状态/Diff、选择性提交与 Pull/Push；分支切换、提交历史浏览与冲突解决 UI 未实现。
 - 实机验收：真实窗口、输入法、系统凭据与浏览器 OAuth、系统证书/代理、原生保存对话框、三平台与 Helper 批准/撤销。
-- 抓包与打包：实机缺口见[发布验收矩阵](gr65-release-matrix.md)的签名与抓包矩阵；Windows 公开发行包只保证本机代理。
+- 抓包与打包的实机缺口见[基线矩阵](gr65-release-matrix.md)。Windows TUN 需要同批配对或受信签名及 Wintun，网卡抓包需要 Npcap。未配对且不受信的普通构建只提供本机代理。
 - 字节级原始排版保真与全部实体的统一保真保存仍需完善；请求/环境的注释保留及基础鉴权 ref/继承往返已补齐。
-- 基线测试：上一轮记录 1857 通过、21 失败、1 跳过，其中 20 个可复现；本轮未复跑，不判定原因，也不宣称修复。
+- 0.2.1 基线有 1857 个顶层通过、21 个失败、1 个跳过，失败组中 20 个复现。GR65 修改了实现与夹具，未复跑，当前失败数未知。
 
 上述限制在进入 Beta/1.0 前按[路线图](roadmap.md)与[设计决策](decisions.md)的待决策项处理，不因本文存在而改变其计划状态。
 

@@ -39,6 +39,8 @@
 
 ## 核心功能
 
+以下按主线源码列出。[GR65 新增功能](docs/task-results/GR65.md)尚未发布，0.2.1 的功能范围见[版本矩阵](docs/gr65-release-matrix.md)。
+
 ### 请求调试
 
 - 常用与自定义 HTTP 方法，有序 Query / Headers，结构化编辑与自动补全
@@ -79,21 +81,21 @@
 
 ### 测试、Mock 与性能
 
-- 集合 / Suite Runner，断言与提取，JSON / JUnit 报告导出
+- 集合 / Suite Runner，断言与提取，JSON / JUnit 报告导出。Suite 编辑器支持步骤 ID 更名和 CSV / JSON 单元格编辑
 - 本地 Mock 规则、场景与访问记录
 - 性能诊断：阶段耗时、分位数与 JSON / CSV 导出
 
 ### 多协议
 
-- GraphQL：Query / Mutation / Subscription，SDL、Introspection 与 Explorer 在桌面内可用
+- GraphQL 支持 Query / Mutation / Subscription、SDL、Introspection、Explorer 与本地字段补全。Runner 可对[已保存的订阅](docs/contracts/GR65-subscription.md)等候首条消息
 - WebSocket：手工会话与有界脚本计划；已保存的 WS 计划可与 GraphQL 请求一起进入 Suite / Runner
-- gRPC 四模式尚未提供；GraphQL 与 WebSocket 之外的高级协议仍按 [开发路线图](docs/roadmap.md) 列在计划中
+- [gRPC 调试器](docs/contracts/GR65-grpc.md)支持本地 Proto、服务端 Reflection、单次调用和三种流式调用。调试数据仅保留在内存中，暂未接入 Runner
 
 ### 互操作与 Git
 
 - OpenAPI 3.1 / 3.2 导入导出与 JSON Schema 校验
 - cURL、Postman Collection / Environment 导入导出，原生便携包与五种语言 Snippet
-- 代码生成：OpenAPI 快照生成 Go 与 TypeScript HTTP SDK（范围见 [SDK 支持矩阵](docs/contracts/F04-sdk-support-matrix.md)）；Python SDK 尚未提供，Python 目前只有请求 Snippet
+- OpenAPI 快照可生成 [Go 与 TypeScript SDK](docs/contracts/F04-sdk-support-matrix.md) 和 [Python 3.11+ HTTP SDK](docs/contracts/GR65-python.md)
 - Git 状态、Diff、选择性提交、Pull / Push；外部修改刷新与冲突保护
 - 脱敏的本地请求历史与恢复
 

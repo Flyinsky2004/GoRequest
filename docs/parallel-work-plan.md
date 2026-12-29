@@ -103,7 +103,7 @@
 
 ### GR65 发布前并行批次（见 §65）
 
-- [ ] GR65 回归、协议、编辑、格式和发行准备。构建与功能验收分开登记。
+- [ ] GR65 回归、协议、编辑、格式和发行准备。16 路已合入，构建级通过，测试未跑。功能验收见[集成报告](task-results/GR65.md)。
 
 ## 4. 推荐派工顺序与公共文件规则
 
@@ -153,22 +153,22 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
-| GR65-assert | cc | `../.worktrees/gr65-assert` / `claude/gr65-assert` | 已领取 | `57d4348` | Herdr `t6f`，见 §65 |
-| GR65-import | cc | `../.worktrees/gr65-import` / `claude/gr65-import` | 已领取 | `57d4348` | Herdr `t6j`，见 §65 |
-| GR65-menu | cc | `../.worktrees/gr65-menu` / `claude/gr65-menu` | 已领取 | `57d4348` | Herdr `t6g`，见 §65 |
-| GR65-ci | cc | `../.worktrees/gr65-ci` / `claude/gr65-ci` | 已领取 | `57d4348` | Herdr `t6h`，见 §65 |
-| GR65-docs | cc | `../.worktrees/gr65-docs` / `claude/gr65-docs` | 已领取 | `57d4348` | Herdr `t6k`，见 §65 |
-| GR65-stream | codex | `../.worktrees/gr65-stream` / `codex/gr65-stream` | 已领取 | `57d4348` | Herdr `t6m`，见 §65 |
-| GR65-ws | agy | `../.worktrees/gr65-ws` / `agy/gr65-ws` | 已领取 | `57d4348` | Herdr `t6n`，见 §65 |
-| GR65-inspect | agy | `../.worktrees/gr65-inspect` / `agy/gr65-inspect` | 已领取 | `57d4348` | Herdr `t6p`，见 §65 |
-| GR65-settings | codex | `../.worktrees/gr65-settings` / `codex/gr65-settings` | 已领取 | `57d4348` | Herdr `t6q`，见 §65 |
-| GR65-table | codex | `../.worktrees/gr65-table` / `codex/gr65-table` | 已领取 | `57d4348` | Herdr `t6r`，见 §65 |
-| GR65-grpc | codex | `../.worktrees/gr65-grpc` / `codex/gr65-grpc` | 已领取 | `57d4348` | Herdr `t6s`，见 §65 |
-| GR65-gql | agy | `../.worktrees/gr65-gql` / `agy/gr65-gql` | 已领取 | `57d4348` | Herdr `t6t`，见 §65 |
-| GR65-suite | codex | `../.worktrees/gr65-suite` / `codex/gr65-suite` | 已领取 | `57d4348` | Herdr `t6v`，见 §65 |
-| GR65-python | agy | `../.worktrees/gr65-python` / `agy/gr65-python` | 已领取 | `57d4348` | Herdr `t6w`，见 §65 |
-| GR65-format | cc | `../.worktrees/gr65-format` / `claude/gr65-format` | 已领取 | `57d4348` | Herdr `t6x`，见 §65 |
-| GR65-sub | codex | `../.worktrees/gr65-sub` / `codex/gr65-sub` | 已领取 | `57d4348` | Herdr `t6y`，见 §65 |
+| GR65-assert | cc | `../.worktrees/gr65-assert` / `claude/gr65-assert` | 待验收 | `15b07d3` / `4b2d7c6` | Herdr `t6f` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-import | cc | `../.worktrees/gr65-import` / `claude/gr65-import` | 待验收 | `ecaaa2f` / `5c40d1f` | Herdr `t6j` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-menu | cc | `../.worktrees/gr65-menu` / `claude/gr65-menu` | 待验收 | `1c5990c` / `89b3b08` | Herdr `t6g` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-ci | cc | `../.worktrees/gr65-ci` / `claude/gr65-ci` | 待验收 | `7ca4bff` / `b23403a` | Herdr `t6h` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-docs | cc | `../.worktrees/gr65-docs` / `claude/gr65-docs` | 待验收 | `65da025` / `b5447c2` | Herdr `t6k` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-stream | codex | `../.worktrees/gr65-stream` / `codex/gr65-stream` | 待验收 | `5da4f53` / `99f434f` | Herdr `t6m` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-ws | agy | `../.worktrees/gr65-ws` / `agy/gr65-ws` | 待验收 | `ed4972c` / `70d8d6a` | Herdr `t6n` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-inspect | agy | `../.worktrees/gr65-inspect` / `agy/gr65-inspect` | 待验收 | `3920e3b` / `2363287` | Herdr `t6p` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-settings | codex | `../.worktrees/gr65-settings` / `codex/gr65-settings` | 待验收 | `730b2c0` / `9baf38c` | Herdr `t6q` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-table | codex | `../.worktrees/gr65-table` / `codex/gr65-table` | 待验收 | `38ce03a` / `b4b2915` | Herdr `t6r` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-grpc | codex | `../.worktrees/gr65-grpc` / `codex/gr65-grpc` | 待验收 | `5aa3e8f` / `507f510` | Herdr `t6s` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-gql | agy | `../.worktrees/gr65-gql` / `agy/gr65-gql` | 待验收 | `fe9ee15` / `deb9dd8` | Herdr `t6t` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-suite | codex | `../.worktrees/gr65-suite` / `codex/gr65-suite` | 待验收 | `0ba2fd4` / `d7fb75d` | Herdr `t6v` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-python | agy | `../.worktrees/gr65-python` / `agy/gr65-python` | 待验收 | `6d4027b` / `a8b2ce8` | Herdr `t6w` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-format | cc | `../.worktrees/gr65-format` / `claude/gr65-format` | 待验收 | `b241667` / `d80900d` | Herdr `t6x` 已清理，构建级通过，测试未跑，见 §65 |
+| GR65-sub | codex | `../.worktrees/gr65-sub` / `codex/gr65-sub` | 待验收 | `478f37d` / `833020f` | Herdr `t6y` 已清理，构建级通过，测试未跑，见 §65 |
 | GR64-Mode | Claude Code | `../.worktrees/gr64-mode` / `claude/gr64-mode`（已清理） | 待验收（已合入，构建级通过） | `0441616` / `b60b9a6` | Herdr `t1rq` 已关闭，见 §64.2 |
 | GR64-Settings | agy | `../.worktrees/gr64-settings` / `agy/gr64-settings`（已清理） | 待验收（已合入，构建级通过） | `62f6175` / `77e9af9` | Herdr `t1rs` 已关闭，见 §64.2 |
 | GR64-Code | Claude Code | `../.worktrees/gr64-code` / `claude/gr64-code`（已清理） | 待验收（已合入，构建级通过） | `bac1e3b` / `24c3262` | Herdr `t1rt` 已关闭，见 §64.2 |
@@ -2070,3 +2070,9 @@ go test -p 2 -exec=/usr/bin/true -run '^$' ./...
 | GR65-python | 0.4 Python SDK | 扩展 SDK 至 Python，接入真实预览与写入界面。 |
 | GR65-format | 1.0 项目兼容 | 发布可离线使用的项目 YAML v1 字段 Schema 及迁移恢复指引。 |
 | GR65-sub | 0.3 GraphQL 订阅自动化 | 让已保存 GraphQL subscription 在 Runner 有界自动运行，保留手工订阅和普通 GraphQL 查询行为。 |
+
+### 集成结果
+
+16 路已逐路变基、快进合入本地 `main`。原提交和合入提交见 §6 与[集成报告](task-results/GR65.md)。6 个 Codex 会话遇到限额，第一次恢复后 settings 提交，第二次恢复后其余 5 路提交。调度时扩展 stream 的文件范围，允许新增携带序号的帧回调并兼容原回调。集成提交 `b1f9396` 补齐 WebSocket 帧序号、Suite 订阅选择与 gRPC 弹窗快捷键保护。
+
+**构建级通过，测试未跑**。逐路合入后复核构建、vet、格式与测试包编译，集成后另做 macOS 和 Windows 各 amd64、arm64 构建。§3 保持未勾选。已关闭本批 Herdr 空间，清理 39 个终端、16 个实现和 3 个校准工作树及对应分支。未推送或发布。
