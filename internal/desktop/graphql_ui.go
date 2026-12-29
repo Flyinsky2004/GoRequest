@@ -236,7 +236,11 @@ func (a *App) gqlDocumentSection(c *ui.Context, t *ui.Theme, tab *Tab, st *gqlTa
 		st.document = got
 		tab.Dirty = true
 	}
-	editor.View(c, st.docEditor).Grow(1).FillWidth()
+	a.gr65GqlInstallCompletionHooks(tab, st)
+	a.gr65GqlSyncCompletion(tab, st)
+	a.gr65GqlRenderCompletionBar(c, t, tab, st, m, p)
+	edElem := editor.View(c, st.docEditor).Grow(1).FillWidth()
+	a.gr65GqlFinishEditorFocus(st, edElem)
 	ui.Text(c, m.DocumentHint).FontSize(11).TextColor(p.Faint)
 }
 

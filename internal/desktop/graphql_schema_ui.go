@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -134,11 +133,17 @@ func (a *App) gqlSchemaExplorer(c *ui.Context, tab *Tab, st *gqlTabState, m *gql
 				return
 			}
 			ui.Column(c).Gap(8).Padding(0, 4).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 					ui.Text(c, sel.Name).FontSize(15).Bold().TextColor(p.Text).SingleLine()
 					ui.Text(c, sel.Kind).FontSize(11).TextColor(p.Muted)
 					if sel.Deprecated {
 						ui.Text(c, fmt.Sprintf(m.SchemaDeprecatedFmt, sel.DeprecationReason)).FontSize(11).TextColor(p.Warning)
+					}
+					openBtn := ui.Button(c, m.CompletionOpenInDoc).Key("gr65-gql-explorer-complete-btn").
+						Label(m.CompletionOpenInDoc).Margin(0, 0, 0, ui.Auto)
+					if uikit.ActionCursor(openBtn).Clicked() {
+						st.section = 0
+						a.gr65GqlTriggerCompletion(tab)
 					}
 				})
 				if sel.Description != "" {
@@ -179,15 +184,7 @@ func (a *App) gqlSchemaExplorer(c *ui.Context, tab *Tab, st *gqlTabState, m *gql
 }
 
 func (a *App) gqlSchemaFieldRow(c *ui.Context, tab *Tab, f core.GraphQLSchemaFieldInfo, m *gqlMessages, p uikit.Palette) {
-	signature := f.Name
-	if len(f.Args) > 0 {
-		args := make([]string, 0, len(f.Args))
-		for _, arg := range f.Args {
-			args = append(args, arg.Name+": "+arg.Type+schemaDefault(arg.DefaultValue))
-		}
-		signature += "(" + strings.Join(args, ", ") + ")"
-	}
-	signature += ": " + f.Type
+	signature := gr65GqlFormatFieldSignature(f)
 	row := ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center)
 	col := p.Text
 	if f.Deprecated {

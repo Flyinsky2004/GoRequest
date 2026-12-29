@@ -344,11 +344,19 @@ func (a *App) gqlInsertField(tab *Tab, snippet string) {
 	if st.docEditor == nil {
 		st.docEditor = &editor.State{Buffer: editor.NewBuffer(st.document)}
 	}
+	if st.docEditor.ReadOnly {
+		st.schemaNotice = a.gqlMsg().CompletionReadOnly
+		return
+	}
+	before := st.docEditor.Buffer.String()
 	st.docEditor.Insert(snippet)
-	st.document = st.docEditor.Buffer.String()
-	st.parsedDoc = ""
+	after := st.docEditor.Buffer.String()
+	if after != before {
+		st.document = after
+		st.parsedDoc = ""
+		tab.Dirty = true
+	}
 	st.schemaNotice = fmt.Sprintf(a.gqlMsg().SchemaInsertedFmt, snippet)
-	tab.Dirty = true
 }
 
 // filteredSchemaTypes returns the explorer types matching the search text.

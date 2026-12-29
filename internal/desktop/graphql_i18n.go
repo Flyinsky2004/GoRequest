@@ -73,6 +73,39 @@ type gqlMessages struct {
 	SchemaDiagnosticsFmt      string
 	SchemaInsertField         string
 
+	// Document field completion (local SDL only).
+	CompletionTrigger            string
+	CompletionOpenInDoc          string
+	CompletionClose              string
+	CompletionNoSchema           string
+	CompletionInString           string
+	CompletionInComment          string
+	CompletionInvalidSelection   string
+	CompletionTooLarge           string
+	CompletionNoContext          string
+	CompletionNoContextFmt       string
+	CompletionHeaderFmt          string
+	CompletionTruncatedFmt       string
+	CompletionNoMatchFmt         string
+	CompletionParentTruncated    string
+	CompletionAppliedFmt         string
+	CompletionDeprecated         string
+	CompletionShortcutHint       string
+	CompletionReadOnly           string
+	CompletionReasonRootMissing  string
+	CompletionReasonUnion        string
+	CompletionReasonScalar       string
+	CompletionReasonUnknownField string
+	CompletionReasonUnknownType  string
+	CompletionReasonArgs         string
+	CompletionReasonVarDefs      string
+	CompletionReasonDirective    string
+	CompletionReasonFragment     string
+	CompletionReasonAlias        string
+	CompletionReasonSpan         string
+	CompletionReasonOutside      string
+	CompletionReasonInvalidToken string
+
 	// graphql-transport-ws subscription.
 	SubNoProject          string
 	SubSelectSubscription string
@@ -164,6 +197,38 @@ var gqlMessagesEn = gqlMessages{
 	SchemaDiagnosticsFmt:      "%d schema diagnostic(s)",
 	SchemaInsertField:         "Insert",
 
+	CompletionTrigger:            "Complete fields",
+	CompletionOpenInDoc:          "Complete in Document",
+	CompletionClose:              "Close",
+	CompletionNoSchema:           "Load a local SDL schema first for field completion.",
+	CompletionInString:           "Cursor is inside a string literal; completion is skipped.",
+	CompletionInComment:          "Cursor is inside a comment; completion is skipped.",
+	CompletionInvalidSelection:   "Selection is invalid or outside the document.",
+	CompletionTooLarge:           "Document exceeds the completion size or token limit.",
+	CompletionNoContext:          "Cannot determine a GraphQL object or interface type at the cursor.",
+	CompletionNoContextFmt:       "Cannot complete here: %s.",
+	CompletionHeaderFmt:          "%s · %d field(s)",
+	CompletionTruncatedFmt:       "%s · showing %d of %d",
+	CompletionNoMatchFmt:         "%s · no fields match %q",
+	CompletionParentTruncated:    "Schema type fields were truncated at the loader limit.",
+	CompletionAppliedFmt:         "Completed field %s",
+	CompletionDeprecated:         "deprecated",
+	CompletionShortcutHint:       "↑↓ select · Enter/Tab insert · Esc close",
+	CompletionReadOnly:           "Editor is read-only; completion cannot modify the document.",
+	CompletionReasonRootMissing:  "root operation type is not defined in schema",
+	CompletionReasonUnion:        "union type requires an inline fragment (... on Type)",
+	CompletionReasonScalar:       "scalar or enum field cannot have a selection set",
+	CompletionReasonUnknownField: "enclosing field was not found in schema",
+	CompletionReasonUnknownType:  "enclosing type was not found in schema",
+	CompletionReasonArgs:         "cursor is inside an argument list",
+	CompletionReasonVarDefs:      "cursor is inside variable definitions",
+	CompletionReasonDirective:    "cursor is inside a directive",
+	CompletionReasonFragment:     "cursor is inside a fragment header or spread",
+	CompletionReasonAlias:        "cursor is on an alias name before ':'",
+	CompletionReasonSpan:         "selection spans across multiple tokens or contexts",
+	CompletionReasonOutside:      "cursor is outside a selection set",
+	CompletionReasonInvalidToken: "cursor is on an invalid GraphQL token",
+
 	SubNoProject:          "No project is open.",
 	SubSelectSubscription: "Select a subscription operation before sending.",
 	SubNoDocument:         "The GraphQL document is empty.",
@@ -253,6 +318,38 @@ var gqlMessagesZh = gqlMessages{
 	SchemaDeprecatedFmt:       "已弃用：%s",
 	SchemaDiagnosticsFmt:      "%d 个 Schema 诊断",
 	SchemaInsertField:         "插入",
+
+	CompletionTrigger:            "补全字段",
+	CompletionOpenInDoc:          "在文档中补全",
+	CompletionClose:              "关闭",
+	CompletionNoSchema:           "请先加载本地 SDL Schema 后再补全字段。",
+	CompletionInString:           "光标位于字符串字面量内，已跳过补全。",
+	CompletionInComment:          "光标位于注释内，已跳过补全。",
+	CompletionInvalidSelection:   "选区无效或超出文档范围。",
+	CompletionTooLarge:           "文档超过补全大小或词法上限。",
+	CompletionNoContext:          "无法在当前光标处定位 GraphQL 对象或接口类型。",
+	CompletionNoContextFmt:       "此处无法补全：%s。",
+	CompletionHeaderFmt:          "%s · %d 个字段",
+	CompletionTruncatedFmt:       "%s · 显示前 %d / %d 项",
+	CompletionNoMatchFmt:         "%s · 没有匹配 %q 的字段",
+	CompletionParentTruncated:    "该类型字段在加载时已按上限截断。",
+	CompletionAppliedFmt:         "已补全字段 %s",
+	CompletionDeprecated:         "已弃用",
+	CompletionShortcutHint:       "↑↓ 选择 · Enter/Tab 插入 · Esc 关闭",
+	CompletionReadOnly:           "编辑器为只读状态，补全无法修改文档。",
+	CompletionReasonRootMissing:  "Schema 未定义该操作根类型",
+	CompletionReasonUnion:        "联合类型需要先使用内联片段（... on Type）",
+	CompletionReasonScalar:       "标量或枚举字段不能包含子选择集",
+	CompletionReasonUnknownField: "父级字段在 Schema 中不存在",
+	CompletionReasonUnknownType:  "父级类型在 Schema 中不存在",
+	CompletionReasonArgs:         "光标位于参数列表内",
+	CompletionReasonVarDefs:      "光标位于变量定义内",
+	CompletionReasonDirective:    "光标位于指令内",
+	CompletionReasonFragment:     "光标位于片段定义或展开处",
+	CompletionReasonAlias:        "光标位于冒号前的别名上",
+	CompletionReasonSpan:         "选区跨越了多个词法单元或上下文",
+	CompletionReasonOutside:      "光标不在选择集内",
+	CompletionReasonInvalidToken: "光标位于无效的 GraphQL 词法单元上",
 
 	SubNoProject:          "未打开项目。",
 	SubSelectSubscription: "发送前请选择 subscription 操作。",
