@@ -101,10 +101,10 @@
 - Seen 1× (2026-11-10).
 
 **测试和文档核对断言必须对照实际输出规则，不能凭“应该长这样”的直觉写期望值。**
-- F04（`cc/F04-sdk`，共同基线 `08eb3d66`）`model_test.go` 的 `TestCJKModelAndFieldNames` 对可选字段断言 `"类型 string"`，而 Go 后端对非必填字段渲染为 `Optional[string]`；测试首次运行即失败，需回头核对 `goPropertyType` 才定位，浪费一轮验证。详见 `docs/task-results/F04.md`。 2026-11-11 临时核对 Flova 故事板时用“请求在上”字面子串匹配实际的“请求编辑在上”，造成断言误报；这是核对脚本错误，不能据此判定故事板布局错误。 2026-12-13 GR59-P 的两个测试夹具同样凭直觉拼装：以太网帧把 ethertype 放到 16 字节偏移、读取合成包时把后续包算进首包长度，`TestPCAPMagicAndLinkTypes` 与 `TestPCAPWriteProxyPayloadSynthesis` 当场失败。 2026-12-13 GR59-F 自写 `packet_view_test.go` 初稿把非 IPv4 回退路径的载荷长度按 0 断言（实际应为整个 Raw）、UTF-8 截断少算 1 字节、深拷贝断言拿被修改后的副本与原文比较；TCP data offset 越界用例还因 helper 按 offset 分配头部而从未走到夹紧分支，首次运行 `go test -run TestGR59` 才暴露。 2026-12-14 GR61-M 编写 BPF 截断用例时只把 caplen 写大而记录仍按 caplen 分配完整缓冲，实际测到的是 caplen>datalen 分支而非截断分支，断言会错误通过；自审时按 rest-hdrlen 逐项推导后改为真实截短切片。 2026-12-15 GR62-I 工作区初稿把泄露断言写成与实际夹具不同的 secret 占位符，断言永远无法命中真实值；自审逐字对照夹具后修正，未进入提交，本轮仅编译也不能替代该核对。 2026-12-15 GR62-Q 的渲染用例在 `openRequestTabs` 之后直接对 `tabs[0]` 断言，而该辅助函数把最后一个标签设为活动页；首帧实际渲染的是未设置 URL 的第二个标签，投影必然为空。自审时改为在首帧前显式 `ps.active = 0`。 2026-12-21 GR63-UI 首轮 `b9d1201` 的 `TestGR63ImportPolicyDropdown` 在中文用例里硬编码 `[BLOCKED]`/`[READY TO APPLY]`，而中文渲染为 `[已阻止]`/`[可应用]`；同一轮 `TestGR63CompactRecordRowUsesOneKeyedRoot` 与 `TestGR63DensitySwitchBilingualWidth` 用 `openGR53CaptureTestProject` 后取 `gr53Capture(false)`，该夹具不进入抓包页而返回 nil，行测试必 panic。静态验收退回。 2026-12-22 GR64-code 返修首轮把清空语言写成 `" text"`+rest（多出空格），与同轮测试期望的 `"```text …"` 相矛盾；本轮仅编译不运行，主会话静态复核与测试字面值对照才发现，未进入修复提交（哈希见 result.txt）。
-- 修复 commit：`0859b95`（F04 本卡提交，修正与报告同次提交）。 2026-11-11 临时核对脚本按语义容纳等价描述，无独立修复 commit。 GR59-P 夹具修正随 `8f007da` 提交，未单独拆分修复 commit。 2026-12-13 GR59-F 在工作区逐条重算期望值并把越界夹具改为固定 20 字节 TCP 头后覆写 data offset，无独立提交，哈希见 result.txt。 GR61-M 在同一工作区提交前修正，未进入历史提交（哈希见 result.txt）。 GR62-I 在同一工作区提交前修正，未进入历史提交（哈希见 result.txt）。 GR63-UI 返修按语言目录读取徽标，单独构造抓包控制器，见账本 §63。
+- F04（`cc/F04-sdk`，共同基线 `08eb3d66`）`model_test.go` 的 `TestCJKModelAndFieldNames` 对可选字段断言 `"类型 string"`，而 Go 后端对非必填字段渲染为 `Optional[string]`；测试首次运行即失败，需回头核对 `goPropertyType` 才定位，浪费一轮验证。详见 `docs/task-results/F04.md`。 2026-11-11 临时核对 Flova 故事板时用“请求在上”字面子串匹配实际的“请求编辑在上”，造成断言误报；这是核对脚本错误，不能据此判定故事板布局错误。 2026-12-13 GR59-P 的两个测试夹具同样凭直觉拼装：以太网帧把 ethertype 放到 16 字节偏移、读取合成包时把后续包算进首包长度，`TestPCAPMagicAndLinkTypes` 与 `TestPCAPWriteProxyPayloadSynthesis` 当场失败。 2026-12-13 GR59-F 自写 `packet_view_test.go` 初稿把非 IPv4 回退路径的载荷长度按 0 断言（实际应为整个 Raw）、UTF-8 截断少算 1 字节、深拷贝断言拿被修改后的副本与原文比较；TCP data offset 越界用例还因 helper 按 offset 分配头部而从未走到夹紧分支，首次运行 `go test -run TestGR59` 才暴露。 2026-12-14 GR61-M 编写 BPF 截断用例时只把 caplen 写大而记录仍按 caplen 分配完整缓冲，实际测到的是 caplen>datalen 分支而非截断分支，断言会错误通过；自审时按 rest-hdrlen 逐项推导后改为真实截短切片。 2026-12-15 GR62-I 工作区初稿把泄露断言写成与实际夹具不同的 secret 占位符，断言永远无法命中真实值；自审逐字对照夹具后修正，未进入提交，本轮仅编译也不能替代该核对。 2026-12-15 GR62-Q 的渲染用例在 `openRequestTabs` 之后直接对 `tabs[0]` 断言，而该辅助函数把最后一个标签设为活动页；首帧实际渲染的是未设置 URL 的第二个标签，投影必然为空。自审时改为在首帧前显式 `ps.active = 0`。 2026-12-21 GR63-UI 首轮 `b9d1201` 的 `TestGR63ImportPolicyDropdown` 在中文用例里硬编码 `[BLOCKED]`/`[READY TO APPLY]`，而中文渲染为 `[已阻止]`/`[可应用]`；同一轮 `TestGR63CompactRecordRowUsesOneKeyedRoot` 与 `TestGR63DensitySwitchBilingualWidth` 用 `openGR53CaptureTestProject` 后取 `gr53Capture(false)`，该夹具不进入抓包页而返回 nil，行测试必 panic。静态验收退回。 2026-12-22 GR64-code 返修首轮把清空语言写成 `" text"`+rest（多出空格），与同轮测试期望的 `"```text …"` 相矛盾；本轮仅编译不运行，主会话静态复核与测试字面值对照才发现，未进入修复提交（哈希见 result.txt）。 2026-12-29 GR65-assert 同轮三处夹具按理想值写期望：TestGR62RSignatureTracksSendFields 把 ps.envSel 恢复成空串，而 newProjectState 默认选第一个环境 dev；TestPairRejectsWrongRoleAndArch 对 amd64 图片要求 ErrBadArch，而 Verify 先经 CheckImage 返回 ErrBadMachine；TestGR64CodeLanguagePickerTouchesOnlyItsBlock 在围栏 go→python 变长后仍用改写前的 docedit.Parse 偏移查第二块。按实际默认值、检查顺序与重新解析的偏移修正，随本卡提交（哈希见 result.txt）。
+- 修复 commit：`0859b95`（F04 本卡提交，修正与报告同次提交）。 2026-11-11 临时核对脚本按语义容纳等价描述，无独立修复 commit。 GR59-P 夹具修正随 `8f007da` 提交，未单独拆分修复 commit。 2026-12-13 GR59-F 在工作区逐条重算期望值并把越界夹具改为固定 20 字节 TCP 头后覆写 data offset，无独立提交，哈希见 result.txt。 GR61-M 在同一工作区提交前修正，未进入历史提交（哈希见 result.txt）。 GR62-I 在同一工作区提交前修正，未进入历史提交（哈希见 result.txt）。 GR63-UI 返修按语言目录读取徽标，单独构造抓包控制器，见账本 §63。 GR65-assert 在同一工作区按项目默认环境、Verify 的检查顺序与改写后重新解析的块偏移修正，随本卡提交（哈希见 result.txt）。
 - Done right: 写断言前先读后端映射函数（本例 `goPropertyType`/`tsType`），按必填/可空/可选三种组合各取一个真实样例；断言可执行的最小片段（`名称 string`、`类型 Optional[string]`、`fields["类型"]`）而不是整段文本。 自然语言文档核对必要事实和语义，避免无关措辞差异触发失败。 构造二进制夹具时按实际协议字段偏移逐字节核对，并从包头记录的 incl_len 切出单包，不假设后续字节属于同一包。 构造“截断/越界”夹具时改变的是缓冲区本身而不是头部声明，并确认修正后用例确实走到目标校验分支而不是相邻分支。 写泄露断言时把夹具里的真实字面量复制到断言列表并数一遍出现处，避免手抄占位符。 用辅助函数搭好夹具后先核对它留下的默认状态（活动标签、语言、渲染模式），需要其他状态时显式设置再断言首帧。 独立渲染子组件前，核对页面入口本来会初始化的状态。
-- Seen 9× (2026-11-10, 2026-11-11, 2026-12-13, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-15, 2026-12-21, 2026-12-22).
+- Seen 10× (2026-11-10, 2026-11-11, 2026-12-13, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-15, 2026-12-21, 2026-12-22, 2026-12-29).
 
 **判断记录是否已是某协议包时，不能只看版本半字节，必须校验首部长度、总长与受支持的上层协议。**
 - GR59-P 首版 `pcapEncodePacket` 以 `len >= 20 && Raw[0]>>4 == 4` 判定 IPv4；明文 HTTP 响应以 `H`（0x48）开头且长度满足条件，被原样写成 LINKTYPE_RAW，追加的响应包在重开时无法解析而丢失。本卡自测 `TestPCAPWriteProxyPayloadSynthesis` 在提交前暴露，未进入已交付版本。
@@ -293,10 +293,10 @@
 - Seen 2× (2026-12-12, 2026-12-22).
 
 **构建级验收的辅助检查也要核实依赖、转义和每条命令的退出状态。**
-- GR53 跨卡验收时 Python 环境没有 yaml 模块，临时文档统计又因 awk 竖线过度转义而报错，管道最后的 uniq 仍能返回 0。另一次临时清理命令因强制删除参数被执行环境拒绝。均未进入产品代码。2026-12-13 GR55-B 仅含打包脚本和文档，验收脚本在 pipefail 下用 grep 选取 Go 文件，空匹配导致提前返回 1。另一次 zsh 核对命令把未加引号的等号标签当作命令路径展开。2026-12-13 GR58-D 核对抓包 UI 时把 `rg -rn "…"` 当作带行号的递归查询，`-r` 实际把 `n` 当作替换文本，输出被整体改写，一度误判源码标签异常。 GR62 汇总交付再遇 zsh 等号展开，且按猜测的文件名查找 ExecuteWithOptions 和复盘校验器时遇到路径不存在。白名单脚本在 JavaScript 模板中丢失正则反斜线，首轮误报 4 个抓包文件。 2026-12-15 GR62-Q 首次 overlay 构建把输出经管道交给 head，再用 `${PIPESTATUS[0]}` 取首命令退出码；zsh 的变量名是全小写 `pipestatus`，输出为空，构建是否成功无法判断。改为重定向日志后 `$?` 为 0，未掩盖真实失败。
+- GR53 跨卡验收时 Python 环境没有 yaml 模块，临时文档统计又因 awk 竖线过度转义而报错，管道最后的 uniq 仍能返回 0。另一次临时清理命令因强制删除参数被执行环境拒绝。均未进入产品代码。2026-12-13 GR55-B 仅含打包脚本和文档，验收脚本在 pipefail 下用 grep 选取 Go 文件，空匹配导致提前返回 1。另一次 zsh 核对命令把未加引号的等号标签当作命令路径展开。2026-12-13 GR58-D 核对抓包 UI 时把 `rg -rn "…"` 当作带行号的递归查询，`-r` 实际把 `n` 当作替换文本，输出被整体改写，一度误判源码标签异常。 GR62 汇总交付再遇 zsh 等号展开，且按猜测的文件名查找 ExecuteWithOptions 和复盘校验器时遇到路径不存在。白名单脚本在 JavaScript 模板中丢失正则反斜线，首轮误报 4 个抓包文件。 2026-12-15 GR62-Q 首次 overlay 构建把输出经管道交给 head，再用 `${PIPESTATUS[0]}` 取首命令退出码；zsh 的变量名是全小写 `pipestatus`，输出为空，构建是否成功无法判断。改为重定向日志后 `$?` 为 0，未掩盖真实失败。 2026-12-29 GR65-assert 用 grep -Fc 给 LESSONS 锚点计数时把带反引号的哈希片段放进双引号，zsh 先执行命令替换并报 command not found: fd826a8，grep 实际匹配的是去掉反引号后的片段，计数仍返回 1；同日用 BSD cat -A 检查隐藏字符也因不支持该参数直接失败。
 - 修复 commit：无（验收命令当场修正）。改用 Ruby YAML 解析工作流，逐项确认表格列数分布为 50 行 9 列和 20 行 2 列，临时清理仅 unlink 单一临时映射并 rmdir 本次空目录。GR55 改用 sed 允许无 Go 文件，打印标签加引号，重新完成全部检查。 GR62 使用 lane- 前缀，按符号与 rg --files 定位到 internal/core/plan.go、internal/doccheck/doccheck_test.go。以原始字符串传递正则后复核六路实际文件，越界列表均为空。 GR62-Q 改为 `cmd > log 2>&1; echo EXIT:$?` 并保留日志尾部。
 - Done right: 优先使用已安装解析器，明确核对管道各阶段错误与预期非空输出，跨多层命令优先传字面字符串；清理只处理已知本次创建的文件与空目录。ripgrep 的 `-r` 需要替换文本参数，递归加行号应写 `rg -n`；发现输出被整体替换时先核对命令参数再判断结果。 读取管道中某一命令的退出码前先确认当前 shell 的变量名与语法，拿不到时退回无管道的重定向加 `$?`。
-- Seen 5× (2026-12-12, 2026-12-13, 2026-12-13, 2026-12-15, 2026-12-15).
+- Seen 6× (2026-12-12, 2026-12-13, 2026-12-13, 2026-12-15, 2026-12-15, 2026-12-29).
 
 **校验地址时先检查 IPv6 区域标识，再对映射地址做 Unmap。**
 - 2026-12-12 GR53-K 提交前静态审查发现，`internal/capture/config.go` 的 `endpoint` 先调 `netip.Addr.Unmap` 再检查 `Zone`。标准库对 IPv4 映射地址改用 IPv4 的无区域表示，导致带区域的映射地址可绕过拒绝规则。另有直接比较地址文本无法识别同一上游的等价 IP 写法。
@@ -431,10 +431,10 @@
 - Seen 1× (2026-12-13).
 
 **核对本地 API 和源码前，先按符号查找定义并核实文件名与手册格式。**
-- 2026-12-13 GR55-R 只读排查期间，按猜测指定了不存在的 SDK 头文件、压缩版 codesign.1.gz 和带 less 的 doccheck 文件名。部分查询报缺失或触发 zsh 的 no matches found，管道后续输出容易遮住前面的失败。 2026-12-13 GR55-U 查阅提示条、记录和标签控件时按名称猜测文件，读取 notice.go、record.go、tab_item.go 报文件不存在。组合命令的后续输出正常，不能据此判断每段源码都已读到。
+- 2026-12-13 GR55-R 只读排查期间，按猜测指定了不存在的 SDK 头文件、压缩版 codesign.1.gz 和带 less 的 doccheck 文件名。部分查询报缺失或触发 zsh 的 no matches found，管道后续输出容易遮住前面的失败。 2026-12-13 GR55-U 查阅提示条、记录和标签控件时按名称猜测文件，读取 notice.go、record.go、tab_item.go 报文件不存在。组合命令的后续输出正常，不能据此判断每段源码都已读到。 2026-12-29 GR65-assert 核对 GR62-R 与文档画布入口时按猜测执行 wc -l internal/desktop/gr62r.go、gr64_code*.go、view.go，其中 gr62r.go 与 view.go 并不存在（实际为 gr62r_state.go，欢迎页视图在 welcome.go），命令以退出码 1 结束；组合输出里没有报错行，若不看退出状态会误以为文件已读到。
 - 修复 commit：无，查询未进入产品。改读实际的 SecCode.h、未压缩的 codesign.1 和 internal/doccheck/doccheck_test.go。 GR55-U 使用 rg 核实 uikit/components.go、capture/records.go 和 uikit/tab.go 后完成查阅。
 - Done right: 先列目录或对目录执行 rg，再按找到的路径读取声明。遇到空结果，区分文件名未匹配、文件不可读和声明本身不存在。 组合查询逐项核对输出与错误。
-- Seen 2× (2026-12-13, 2026-12-13).
+- Seen 3× (2026-12-13, 2026-12-13, 2026-12-29).
 
 **镜像校验清理时，应确认挂载点确实切换到了新设备。**
 - GR55-B 提交前静态复核发现，`scripts/gr55-verify-macos.sh` 初稿在 attach 前就创建临时目录，退出时只按目录是否存在决定是否调用 detach。挂载失败时目录依然存在，会对普通目录尝试卸载并忽略错误。本轮未实际挂载。
@@ -461,10 +461,10 @@
 - Seen 2× (2026-12-13, 2026-12-22).
 
 **MyGo 的 HasText 会匹配子串，判断某个导航项是否存在时要匹配完整标签。**
-- 2026-12-13 GR55-U 静态核对发现，TestGR55WorkspaceSwitchAndShortcuts 初稿用 HasText 检查“文件”标签是否隐藏，抓包空态的“本地文件”也会命中。MyGo v0.7.4 的 headless.go 使用 strings.Contains，直接断言会误报侧栏仍在显示。 GR56 在 `d277b0e` 复现 U32 几何断言失败。GR55 增加工作区条后，路径已不在窗口顶部 46 DIP 内，中文 Find("请求") 还会先命中同名切页。
+- 2026-12-13 GR55-U 静态核对发现，TestGR55WorkspaceSwitchAndShortcuts 初稿用 HasText 检查“文件”标签是否隐藏，抓包空态的“本地文件”也会命中。MyGo v0.7.4 的 headless.go 使用 strings.Contains，直接断言会误报侧栏仍在显示。 GR56 在 `d277b0e` 复现 U32 几何断言失败。GR55 增加工作区条后，路径已不在窗口顶部 46 DIP 内，中文 Find("请求") 还会先命中同名切页。 2026-12-29 GR65-assert 的 TestWelcomeSeparatedFromWorkspace 用 tt.HasText("Send") 判断编辑区控件是否存在，欢迎页的 "Send a Request" 动作按钮同样命中，断言在控件本不存在的窗口里直接失败；本卡改用 i18n_test.go 的 hasExactLabel 逐字比较完整标签。
 - 修复 commit：无独立提交，本卡首次提交前改为使用 i18n_test.go 的 hasExactLabel。 `fd826a8` 将路径断言限定在请求工作区，以项目按钮为定位基准。
 - Done right: 将控件标签与说明文案分开判断，检查导航项时使用完整标签或可见几何，同时检查切回后控件确实出现。中英文用例仅编译，未运行。 同名项先隔离查找范围，再断言相对位置。U32 两个语言用例均已通过。
-- Seen 2× (2026-12-13, 2026-12-13).
+- Seen 3× (2026-12-13, 2026-12-13, 2026-12-29).
 
 **助手安装按钮的可见性和操作权限要分别检查。**
 - 2026-12-13 GR55-U 返修静态核对发现，captureHelperPanel 无条件绘制安装按钮，allows 只禁用了点击。macOS 12 的 HelperLegacy 仅支持管理员预部署，初次探测时也无法确定是否支持应用内安装。原测试对所有状态都要求显示按钮。

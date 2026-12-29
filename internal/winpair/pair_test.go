@@ -108,8 +108,22 @@ func TestPairRejectsWrongRoleAndArch(t *testing.T) {
 	if err := verifyPath(path, pub, RoleHelper, ArchAMD64); !errors.Is(err, ErrBadRole) {
 		t.Fatalf("wrong role: got %v, want %v", err, ErrBadRole)
 	}
-	if err := verifyPath(path, pub, RoleDesktop, ArchARM64); !errors.Is(err, ErrBadArch) {
-		t.Fatalf("wrong arch: got %v, want %v", err, ErrBadArch)
+	// Verify checks the PE machine before the tail, so asking for an arm64
+	// signature on an amd64 image fails on the machine first.
+	if err := verifyPath(path, pub, RoleDesktop, ArchARM64); !errors.Is(err, ErrBadMachine) {
+		t.Fatalf("wrong machine: got %v, want %v", err, ErrBadMachine)
+	}
+	// The tail-architecture branch is only reachable with a matching PE
+	// machine. Flip the arch byte inside the appended tail: the machine check
+	// still passes and Verify must reject the tail as the other architecture.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-TailSize+len(Magic)+3] = byte(ArchARM64)
+	mismatched := writeImage(t, data)
+	if err := verifyPath(mismatched, pub, RoleDesktop, ArchAMD64); !errors.Is(err, ErrBadArch) {
+		t.Fatalf("wrong tail arch: got %v, want %v", err, ErrBadArch)
 	}
 }
 

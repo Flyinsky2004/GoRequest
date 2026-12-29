@@ -54,8 +54,10 @@ func TestWelcomeSeparatedFromWorkspace(t *testing.T) {
 	}
 
 	tt := ui.NewTester(m.welcome.view, 720, 480)
-	// The chooser is a light window: no editor-only controls.
-	if tt.HasText("Params") || tt.HasText("Send") {
+	// The chooser is a light window: no editor-only controls. Compare whole
+	// labels, because HasText matches substrings and the welcome action
+	// "Send a Request" would otherwise read as the editor's "Send".
+	if hasExactLabel(tt, "Params") || hasExactLabel(tt, "Send") {
 		t.Fatalf("welcome window should not show editor controls; texts=%v", tt.Texts())
 	}
 	label := m.recentLabel(m.cfg.recent()[0])

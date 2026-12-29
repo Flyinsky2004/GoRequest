@@ -316,12 +316,26 @@ func TestGR64CodeLanguagePickerTouchesOnlyItsBlock(t *testing.T) {
 	if got := tab.DocEditor.Buffer.String(); got != want {
 		t.Fatalf("document = %q, want %q", got, want)
 	}
+	// "go" -> "python" lengthens the first fence, so the second block moved.
+	// Re-parse the live document instead of reusing the fixture offsets.
+	blocks = docedit.Parse(tab.DocEditor.Buffer.String())
+	if len(blocks) != 2 {
+		t.Fatalf("rewritten document parsed %d blocks, want 2", len(blocks))
+	}
 	st := observed[tab]
-	if b := st.live.codeBlocks[blocks[0].Start]; b == nil || b.ed.Buffer.Language() != editor.LanguageNamed("python") {
+	firstBlock := st.live.codeBlocks[blocks[0].Start]
+	if firstBlock == nil || firstBlock.ed.Buffer.Language() != editor.LanguageNamed("python") {
 		t.Fatal("first block did not switch lexer")
 	}
-	if b := st.live.codeBlocks[blocks[1].Start]; b == nil || b.ed.Buffer.Language() != editor.LanguageNamed("json") {
+	if got := firstBlock.ed.Buffer.String(); got != "A" {
+		t.Fatalf("first block content = %q, want %q", got, "A")
+	}
+	secondBlock := st.live.codeBlocks[blocks[1].Start]
+	if secondBlock == nil || secondBlock.ed.Buffer.Language() != editor.LanguageNamed("json") {
 		t.Fatal("second block changed with the first")
+	}
+	if got := secondBlock.ed.Buffer.String(); got != "B" {
+		t.Fatalf("second block content = %q, want %q", got, "B")
 	}
 }
 

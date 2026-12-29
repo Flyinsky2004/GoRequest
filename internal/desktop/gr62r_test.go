@@ -89,7 +89,14 @@ func TestGR62RSignatureTracksSendFields(t *testing.T) {
 	check("auth", func() { tab.AuthToken = "token-a" }, func() { tab.AuthToken = "draft-token" })
 	check("body", func() { bs.inlineText = "second body"; bs.markMutated(tab) },
 		func() { bs.inlineText = "first body"; bs.markMutated(tab) })
-	check("environment", func() { ps.envSel = "prod" }, func() { ps.envSel = "" })
+	// The seeded project starts on its first environment ("dev"), not "",
+	// so restore the captured selection instead of assuming an empty one.
+	origEnv := ps.envSel
+	otherEnv := "prod"
+	if origEnv == otherEnv {
+		otherEnv = "staging"
+	}
+	check("environment", func() { ps.envSel = otherEnv }, func() { ps.envSel = origEnv })
 
 	// View-only state must not masquerade as a request edit.
 	tab.Section = 3
