@@ -759,8 +759,7 @@ func (r *Runner) buildAttemptPlan(ctx context.Context, sp *StepPlan, rs *rowStat
 	if eff != nil {
 		auth = eff.Scheme
 	}
-	plan, red, err := core.BuildTrackedPlanWithOptions(ctx, sp.Entry.Request, vars, r.opts.Secrets,
-		auth, opts, r.opts.PlanOptions)
+	plan, red, err := r.buildStepPlan(ctx, sp.Entry.Request, vars, auth, opts)
 	if err != nil {
 		if red == nil {
 			red = core.NewRedactor()
@@ -930,6 +929,17 @@ func (r *Runner) backoff(ctx context.Context, p *RetryPolicy, attempt int, gen *
 
 func fillResponseFacts(attempt *AttemptResult, red *core.Redactor, res *core.ExecResult) {
 	if res == nil {
+		return
+	}
+	if res.Proto == "graphql-transport-ws" {
+		// Only the adapter-generated metadata goes into reports. The first
+		// GraphQL result may contain arbitrary private application data.
+		var body struct {
+			Subscription json.RawMessage `json:"subscription"`
+		}
+		if json.Unmarshal(res.Body, &body) == nil {
+			attempt.ProtocolFacts = body.Subscription
+		}
 		return
 	}
 	safe := red.SanitizeExecResult(res)

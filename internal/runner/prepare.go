@@ -403,8 +403,7 @@ func (r *Runner) prepare(ctx context.Context) error {
 		// Dry-build with placeholders: catches bad URLs, missing attachments,
 		// unbound secrets, auth errors and body encoding problems before any row
 		// runs.
-		plan, _, buildErr := core.BuildTrackedPlanWithOptions(ctx, sp.Entry.Request, vars, r.opts.Secrets,
-			auth, resolveOpts, r.opts.PlanOptions)
+		plan, protoRed, buildErr := r.buildStepPlan(ctx, sp.Entry.Request, vars, auth, resolveOpts)
 		if err := buildErr; err != nil {
 			kind := KindDefinition
 			if core.IsConfig(err) {
@@ -426,7 +425,6 @@ func (r *Runner) prepare(ctx context.Context) error {
 				return preflightf(KindProtocol, "step %q: injected protocol executor does not support protocol %q",
 					sp.Step.ID, sp.Entry.Request.Protocol)
 			}
-			protoRed := core.NewRedactor()
 			for _, s := range r.knownSecretSnapshot() {
 				protoRed.RegisterSecret(s)
 			}
@@ -448,7 +446,10 @@ func (r *Runner) prepare(ctx context.Context) error {
 		}
 		// A suite must not send earlier steps before discovering a static target
 		// requires confirmation. Real row/output URLs are checked again by Core.
-		if r.opts.ExecuteOptions.HasTargetPolicy && !strings.EqualFold(sp.Entry.Request.Protocol, core.ProtocolWebSocket) {
+		// The adapter evaluates subscriptions as mutating WEBSOCKET traffic,
+		// including ws(s) URLs which are not HTTP origins.
+		subscription := strings.EqualFold(strings.TrimSpace(sp.Entry.Request.Protocol), core.ProtocolGraphQL) && plan.Method == core.WebSocketMethod
+		if r.opts.ExecuteOptions.HasTargetPolicy && !subscription && !strings.EqualFold(sp.Entry.Request.Protocol, core.ProtocolWebSocket) {
 			hasCredentials := auth != nil && !strings.EqualFold(auth.Type, "none")
 			for _, h := range plan.Headers {
 				if strings.EqualFold(h[0], "Authorization") || strings.EqualFold(h[0], "Cookie") || strings.EqualFold(h[0], "Proxy-Authorization") {

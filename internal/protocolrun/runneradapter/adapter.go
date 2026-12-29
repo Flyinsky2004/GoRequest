@@ -1,7 +1,4 @@
-// Package runneradapter bridges bounded protocol execution to F01's
-// runner.ProtocolExecutor port. It is delivered as an integration patch and is
-// not compiled in the F02 branch, because the runner port lives in the tree
-// after F01 is merged.
+// Package runneradapter bridges bounded protocol execution to the Runner.
 package runneradapter
 
 import (
@@ -20,10 +17,8 @@ import (
 
 // Executor implements runner.ProtocolExecutor for:
 //   - WebSocket requests that carry a protocolrun.PlanRef (bounded action plans)
-//   - GraphQL requests (query/mutation), which reuse the tracked HTTP plan the
-//     runner already built (PlanOptions.AllowGraphQL must be enabled).
-//
-// GraphQL subscriptions are a live UI feature; the runner does not execute them.
+//   - GraphQL queries and mutations over HTTP, and single-result subscriptions
+//     over graphql-transport-ws (PlanOptions.AllowGraphQL must be enabled).
 type Executor struct{}
 
 // New returns a ready protocol executor.
@@ -55,8 +50,9 @@ func (e *Executor) PreflightProtocol(ctx context.Context, req runner.ProtocolReq
 	r := req.Entry.Request
 	switch strings.ToLower(strings.TrimSpace(r.Protocol)) {
 	case core.ProtocolGraphQL:
-		if req.Plan == nil {
-			return &core.ConfigError{Err: fmt.Errorf("graphql request has no plan")}
+		subscription, err := subscriptionSelected(req)
+		if err != nil {
+			return err
 		}
 		if ref, ok := core.GraphQLSchemaRefFromRequest(r); ok {
 			model, err := core.LoadGraphQLSchemaProjectFile(ctx, req.ExecuteOptions.ProjectFiles, ref.Path)
@@ -73,8 +69,13 @@ func (e *Executor) PreflightProtocol(ctx context.Context, req runner.ProtocolReq
 			if len(diagnostics) != 0 {
 				return &core.ConfigError{Err: fmt.Errorf("GraphQL schema: %s", diagnostics[0].String())}
 			}
+		} else if subscription && r.Extensions[core.GraphQLSchemaExtensionKey] != nil {
+			return &core.ConfigError{Err: fmt.Errorf("invalid GraphQL subscription schema reference")}
 		}
-		return nil
+		if subscription {
+			_, err = prepareSubscription(req)
+		}
+		return err
 	case core.ProtocolWebSocket:
 		_, _, _, err := e.compile(ctx, req, true)
 		return err
@@ -82,8 +83,7 @@ func (e *Executor) PreflightProtocol(ctx context.Context, req runner.ProtocolReq
 	return &core.ConfigError{Err: fmt.Errorf("protocol %q is not supported", r.Protocol)}
 }
 
-// ExecuteProtocol runs one bounded plan (WebSocket) or the tracked HTTP plan
-// (GraphQL). It never reconnects and never retries.
+// ExecuteProtocol runs one attempt. It never reconnects or retries.
 func (e *Executor) ExecuteProtocol(ctx context.Context, req runner.ProtocolRequest) (*core.ExecResult, error) {
 	if req.Entry == nil || req.Entry.Request == nil {
 		return nil, &core.ConfigError{Err: fmt.Errorf("protocol request has no request entry")}
@@ -91,8 +91,12 @@ func (e *Executor) ExecuteProtocol(ctx context.Context, req runner.ProtocolReque
 	r := req.Entry.Request
 	switch strings.ToLower(strings.TrimSpace(r.Protocol)) {
 	case core.ProtocolGraphQL:
-		if req.Plan == nil {
-			return nil, &core.ConfigError{Err: fmt.Errorf("graphql request has no plan")}
+		subscription, err := subscriptionSelected(req)
+		if err != nil {
+			return nil, err
+		}
+		if subscription {
+			return executeSubscription(ctx, req)
 		}
 		result, err := core.ExecuteWithOptions(ctx, req.Plan, req.ExecuteOptions)
 		if err != nil {

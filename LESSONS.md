@@ -431,10 +431,10 @@
 - Seen 1× (2026-12-13).
 
 **核对本地 API 和源码前，先按符号查找定义并核实文件名与手册格式。**
-- 2026-12-13 GR55-R 只读排查期间，按猜测指定了不存在的 SDK 头文件、压缩版 codesign.1.gz 和带 less 的 doccheck 文件名。部分查询报缺失或触发 zsh 的 no matches found，管道后续输出容易遮住前面的失败。 2026-12-13 GR55-U 查阅提示条、记录和标签控件时按名称猜测文件，读取 notice.go、record.go、tab_item.go 报文件不存在。组合命令的后续输出正常，不能据此判断每段源码都已读到。 2026-12-29 GR65-assert 核对 GR62-R 与文档画布入口时按猜测执行 wc -l internal/desktop/gr62r.go、gr64_code*.go、view.go，其中 gr62r.go 与 view.go 并不存在（实际为 gr62r_state.go，欢迎页视图在 welcome.go），命令以退出码 1 结束；组合输出里没有报错行，若不看退出状态会误以为文件已读到。 GR65-table 首次统计文件行数时将白名单 doc_canvas*.go 交给 zsh 展开，基线没有匹配项，导致整条 wc 未执行。
-- 修复 commit：无，查询未进入产品。改读实际的 SecCode.h、未压缩的 codesign.1 和 internal/doccheck/doccheck_test.go。 GR55-U 使用 rg 核实 uikit/components.go、capture/records.go 和 uikit/tab.go 后完成查阅。 本次只读查询改用 rg --files 及已核实路径重新统计，无产品改动。
+- 2026-12-13 GR55-R 只读排查期间，按猜测指定了不存在的 SDK 头文件、压缩版 codesign.1.gz 和带 less 的 doccheck 文件名。部分查询报缺失或触发 zsh 的 no matches found，管道后续输出容易遮住前面的失败。 2026-12-13 GR55-U 查阅提示条、记录和标签控件时按名称猜测文件，读取 notice.go、record.go、tab_item.go 报文件不存在。组合命令的后续输出正常，不能据此判断每段源码都已读到。 2026-12-29 GR65-assert 核对 GR62-R 与文档画布入口时按猜测执行 wc -l internal/desktop/gr62r.go、gr64_code*.go、view.go，其中 gr62r.go 与 view.go 并不存在（实际为 gr62r_state.go，欢迎页视图在 welcome.go），命令以退出码 1 结束；组合输出里没有报错行，若不看退出状态会误以为文件已读到。 GR65-table 首次统计文件行数时将白名单 doc_canvas*.go 交给 zsh 展开，基线没有匹配项，导致整条 wc 未执行。 2026-12-29 GR65-sub 核对流事件脱敏时误猜 internal/stream/log.go，rg 报路径不存在，组合查询后续仍有输出。
+- 修复 commit：无，查询未进入产品。改读实际的 SecCode.h、未压缩的 codesign.1 和 internal/doccheck/doccheck_test.go。 GR55-U 使用 rg 核实 uikit/components.go、capture/records.go 和 uikit/tab.go 后完成查阅。 本次只读查询改用 rg --files 及已核实路径重新统计，无产品改动。 GR65-sub 改为检索 internal/stream 目录，确认 Log.Append 与 applyRedactionLocked 在 stream.go。
 - Done right: 先列目录或对目录执行 rg，再按找到的路径读取声明。遇到空结果，区分文件名未匹配、文件不可读和声明本身不存在。 组合查询逐项核对输出与错误。 可选 glob 用 rg --files -g 传入字面量。
-- Seen 4× (2026-12-13, 2026-12-13, 2026-12-29, 2026-12-29).
+- Seen 5× (2026-12-13, 2026-12-13, 2026-12-29, 2026-12-29, 2026-12-29).
 
 **镜像校验清理时，应确认挂载点确实切换到了新设备。**
 - GR55-B 提交前静态复核发现，`scripts/gr55-verify-macos.sh` 初稿在 attach 前就创建临时目录，退出时只按目录是否存在决定是否调用 detach。挂载失败时目录依然存在，会对普通目录尝试卸载并忽略错误。本轮未实际挂载。
