@@ -891,3 +891,15 @@
 - 修复 commit：本轮返修提交（哈希见 result.txt）。
 - Done right: `IndexForPoint` 作为控件相对坐标入口统一处理 `cellFill` 内边距扣减，`input()` 指针分支传原始事件坐标，任务标记独立计算偏移；内容相对坐标（如 `KeyUp`/`KeyDown` 的 `caret`）走 `indexForContentPoint`；回归直接覆盖带内边距的 `IndexForPoint`（左上/右下留白与正文中间）。
 - Seen 1× (2026-12-22).
+
+**MyGo 无头测试中滚出可视区的元素仍会返回零宽高矩形，点击与间距断言前必须先滚入裁剪视口并校核宽高。**
+- 基线 `57d4348`（MyGo v0.7.4 `ui/runtime.go` `intersect(vis, clip)` 与 `ui/headless.go` `targetCenter`）：被滚动容器完全裁剪的元素仍以 `{X: vis.X, Y: vis.Y, W: 0, H: 0}` 进入 `rt.labels`；`targetCenter` 仅校验窗口边界而非裁剪边界，导致 `TestGR60CaptureInspectDockModalToggleAndCopy` 点击 `Copy Response` 静默落空（剪贴板仍为请求）、`TestGR60CaptureGeoStatesAndLookups` 在 GR64 统一设置固定 380 DIP 右栏里点击 `GeoDownload` 静默落空并超时，而 `TestGR61InspectCopyIconGeometryAndClipboard` 因 `respTitle.W` 坍缩为 0 误算间距 `100.7 DIP`。另 `download-success-updates-list-and-language-cache` 在安装 `geoDirFn`/`geoLoadFn` 前调用了 `GR53OpenCapture`，且 `GR60CaptureDownloadGeo` 成功分支未清 `c.geo.missing`。
+- 修复 commit：未修复（已在工作树完成构建级修正，测试未跑；提交哈希见 result.txt）。
+- Done right: 嵌套滚动面板（`gr62c-inspect-body-scroll` 与 `gr59-inspect-page`）及 GR64 设置右栏中的目标在点击或测距前先滚入视口（复用 `gr65InspectScrollTo`/`gr64ScrollSettingsRightTo`），在同一帧校核 `W > 0` 与足够 `H`，每次复制断言前清空 `copied`；所有 mock（`geoDirFn`/`geoLoadFn`/`geoDownloadFn`）必须在 `GR53OpenCapture()` 前安装，下载成功时同步清 `c.geo.missing = false`。
+- Seen 1× (2026-12-29).
+
+**`GR53OpenCapture` 派发的本地历史重载与 IP 库首次加载不受 `WaitCaptureWrites` 跟踪，测试收尾及关窗前必须先等其完成。**
+- 基线 `57d4348`：`TestGR53CaptureCancelStartEscapeWindowDestroyAndIsolation` 调用 `GR53OpenCapture()` 后异步执行 `gr59CaptureReloadHistory()`（在 `t.TempDir()/capture-history` 下 `os.MkdirAll`）与 `gr60EnsureGeoLoaded()`（读 `t.TempDir()/ipgeo`）；这些读取/建目录任务未计入 `Manager.WaitCaptureWrites`，且 `win.Close()` 后 `win.Update` 不再回写 `historyBusy`/`geo.loading`，返回时与 `t.TempDir()` 的 `RemoveAll` 竞态易触发临时目录非空偶发。此外切回 `CaptureTab` 会再触发一次历史重载，若与首次重载重叠，后发先至可能让 `historyBusy` 提前归零。
+- 修复 commit：未修复（已在工作树完成构建级修正，测试未跑；提交哈希见 result.txt）。
+- Done right: 首次 `GR53OpenCapture()` 后先用 `gr65InspectWaitLocalIO` 等 `!ctrl.historyBusy && !ctrl.geo.loading` 与 `WaitCaptureWrites` 再触发后续重载或关窗，并用 `t.Cleanup(gr65InspectDrainLocalIO)` 在 LIFO 顺序下先于 `t.TempDir()` 清理收尾；对 stub 会话同时等待 `parentCtx.Done()` 与 `Done()`，不使用 `time.Sleep`。
+- Seen 1× (2026-12-29).

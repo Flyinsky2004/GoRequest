@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -438,6 +439,8 @@ func TestGR60CaptureInspectDockModalToggleAndCopy(t *testing.T) {
 
 	// Packet field copy: the Src copy icon copies the field's full value.
 	tt.Frame()
+	copied = ""
+	gr65InspectScrollTo(t, tt, 1240, 900, m, m.InspectCopyValue+" Src", 24, 0, true)
 	if err := tt.Click(m.InspectCopyValue + " Src"); err != nil {
 		t.Fatalf("copy packet field: %v", err)
 	}
@@ -445,16 +448,22 @@ func TestGR60CaptureInspectDockModalToggleAndCopy(t *testing.T) {
 		t.Fatalf("copied packet field = %q", copied)
 	}
 	// Full packet Hex and payload text are explicit, separate actions.
+	gr65InspectScrollTo(t, tt, 1240, 900, m, m.InspectTabHex, 20, 0, false)
 	if err := tt.Click(m.InspectTabHex); err != nil {
 		t.Fatalf("open Hex tab: %v", err)
 	}
+	tt.Advance(2 * time.Second)
 	tt.Frame()
+	copied = ""
+	gr65InspectScrollTo(t, tt, 1240, 900, m, m.InspectCopyHex, 24, 0, false)
 	if err := tt.Click(m.InspectCopyHex); err != nil {
 		t.Fatalf("copy full packet hex: %v", err)
 	}
 	if !strings.Contains(copied, "48 54 54 50") {
 		t.Fatalf("full packet hex copy missing bytes: %q", copied)
 	}
+	copied = ""
+	gr65InspectScrollTo(t, tt, 1240, 900, m, m.InspectCopyText, 24, 0, false)
 	if err := tt.Click(m.InspectCopyText); err != nil {
 		t.Fatalf("copy payload text: %v", err)
 	}
@@ -463,16 +472,23 @@ func TestGR60CaptureInspectDockModalToggleAndCopy(t *testing.T) {
 	}
 
 	// HTTP request/response copies preserve headers, order and body newlines.
+	// Scroll each icon into the docked detail viewport before clicking so
+	// MyGo never dispatches the click outside the scroll container's clip.
 	w.do(func() { ctrl.packetTab = 2 })
+	tt.Advance(2 * time.Second)
 	tt.Frame()
+	copied = ""
+	gr65InspectScrollTo(t, tt, 1240, 900, m, m.InspectCopyRequest, 24, 0, true)
 	if err := tt.Click(m.InspectCopyRequest); err != nil {
 		t.Fatalf("copy request: %v", err)
 	}
 	// The separately stored Host is added because the header list omits it.
-	wantRequest := "GET /v1/items HTTP/1.1\r\nHost: api.example.com\r\nX-Demo: 1\r\n"
-	if !strings.HasPrefix(copied, wantRequest) {
-		t.Fatalf("request copy = %q", copied)
+	wantRequest := "GET /v1/items HTTP/1.1\r\nHost: api.example.com\r\nX-Demo: 1\r\n\r\n"
+	if copied != wantRequest {
+		t.Fatalf("request copy = %q, want %q", copied, wantRequest)
 	}
+	copied = ""
+	gr65InspectScrollTo(t, tt, 1240, 900, m, m.InspectCopyResponse, 24, 0, true)
 	if err := tt.Click(m.InspectCopyResponse); err != nil {
 		t.Fatalf("copy response: %v", err)
 	}
@@ -480,6 +496,8 @@ func TestGR60CaptureInspectDockModalToggleAndCopy(t *testing.T) {
 		t.Fatalf("response copy = %q", copied)
 	}
 	// The first header-value copy icon is the request X-Demo value.
+	copied = ""
+	gr65InspectScrollTo(t, tt, 1240, 900, m, m.InspectCopyValue+" X-Demo", 24, 0, true)
 	if err := tt.Click(m.InspectCopyValue + " X-Demo"); err != nil {
 		t.Fatalf("copy header value: %v", err)
 	}
@@ -489,6 +507,7 @@ func TestGR60CaptureInspectDockModalToggleAndCopy(t *testing.T) {
 	if !ctrl.hasSelFlow || ctrl.selFlow.ID != 7 {
 		t.Fatal("copy actions changed the selected flow")
 	}
+	gr65InspectWaitLocalIO(t, w, a, ctrl)
 }
 
 func TestGR60CaptureAutoSaveOffOnceAndAfterStopActions(t *testing.T) {
@@ -659,15 +678,24 @@ func TestGR60CaptureGeoStatesAndLookups(t *testing.T) {
 		a, _, w := openGR53CaptureTestProject(t, "GR60 Geo Missing")
 		ctrl := a.gr53Capture(true)
 		ctrl.geoDirFn = func() string { return t.TempDir() }
+		t.Cleanup(func() { gr65InspectDrainLocalIO(t, w, a, ctrl) })
 		a.GR53OpenCapture()
+		gr65InspectWaitLocalIO(t, w, a, ctrl)
+		// Re-entering capturePageChanged must not start a second load.
 		a.capturePageChanged()
 		gr53CaptureWaitCond(t, w, "geo load attempt", func() bool {
-			return !ctrl.geo.loading && ctrl.geo.attempted && ctrl.geo.missing
+			return !ctrl.geo.loading && ctrl.geo.attempted && ctrl.geo.missing && !ctrl.historyBusy
+		})
+		w.do(func() {
+			if ctrl.geo.loadGen != 1 {
+				t.Fatalf("duplicate geo load attempt: loadGen=%d", ctrl.geo.loadGen)
+			}
 		})
 		m := a.gr53CaptureMsg()
 		tt := ui.NewTester(w.view(a), 1240, 900)
 		tt.Frame()
 		gr60OpenCaptureSettings(t, tt, a, m)
+		gr64ScrollSettingsRightTo(t, tt, 1240, 900, m.GeoDownload)
 		for _, want := range []string{m.GeoMissing, m.GeoDownload, m.GeoAttribution, m.GeoLicense} {
 			if !tt.HasText(want) {
 				t.Fatalf("missing geo state %q; texts=%v", want, tt.Texts())
@@ -679,11 +707,26 @@ func TestGR60CaptureGeoStatesAndLookups(t *testing.T) {
 		a, _, w := openGR53CaptureTestProject(t, "GR60 Geo Loading")
 		ctrl := a.gr53Capture(true)
 		loadRelease := make(chan struct{})
+		loadDone := make(chan struct{})
+		var releaseOnce sync.Once
 		ctrl.geoDirFn = func() string { return t.TempDir() }
 		ctrl.geoLoadFn = func(string) (*ipgeo.Database, error) {
+			defer close(loadDone)
 			<-loadRelease
 			return nil, os.ErrNotExist
 		}
+		ctrl.geoDownloadFn = func(context.Context, string) (*ipgeo.Database, error) {
+			return nil, errors.New("network down")
+		}
+		t.Cleanup(func() {
+			releaseOnce.Do(func() { close(loadRelease) })
+			select {
+			case <-loadDone:
+			case <-time.After(2 * time.Second):
+				t.Errorf("timed out waiting for mock geo load goroutine")
+			}
+			gr65InspectDrainLocalIO(t, w, a, ctrl)
+		})
 		a.GR53OpenCapture()
 		m := a.gr53CaptureMsg()
 		gr53CaptureWaitCond(t, w, "geo loading", func() bool { return ctrl.geo.loading })
@@ -693,47 +736,70 @@ func TestGR60CaptureGeoStatesAndLookups(t *testing.T) {
 		if !tt.HasText(m.GeoLoading) {
 			t.Fatalf("missing loading state; texts=%v", tt.Texts())
 		}
-		close(loadRelease)
-		gr53CaptureWaitCond(t, w, "geo load failed", func() bool {
-			return !ctrl.geo.loading && (ctrl.geo.loadFailed || ctrl.geo.missing)
-		})
-		ctrl.geoDownloadFn = func(context.Context, string) (*ipgeo.Database, error) {
-			return nil, errors.New("network down")
+		releaseOnce.Do(func() { close(loadRelease) })
+		select {
+		case <-loadDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("mock geo load did not return after release")
 		}
+		gr53CaptureWaitCond(t, w, "geo load completed missing", func() bool {
+			return !ctrl.geo.loading && ctrl.geo.missing && !ctrl.geo.loadFailed && !ctrl.historyBusy
+		})
 		tt.Frame()
+		gr64ScrollSettingsRightTo(t, tt, 1240, 900, m.GeoDownload)
 		if err := tt.Click(m.GeoDownload); err != nil {
 			t.Fatalf("download geo database: %v", err)
 		}
 		gr53CaptureWaitCond(t, w, "geo download failed", func() bool {
-			return !ctrl.geo.downloading && ctrl.geo.loadFailed
+			return !ctrl.geo.downloading && ctrl.geo.loadFailed && !ctrl.geo.missing
 		})
 		tt.Frame()
 		if !tt.HasText(m.GeoDownloadFailed) {
 			t.Fatalf("download failure not visible: %v", tt.Texts())
+		}
+		if !tt.HasText(m.GeoLoadFailed) {
+			t.Fatalf("load/download failure state not visible: %v", tt.Texts())
 		}
 	})
 
 	t.Run("download-success-updates-list-and-language-cache", func(t *testing.T) {
 		db := gr60LoadTestGeoDB(t)
 		a, _, w := openGR53CaptureTestProject(t, "GR60 Geo Ready")
-		a.GR53OpenCapture()
-		ctrl := a.gr53Capture(false)
+		// Install all geo mocks before GR53OpenCapture so gr60EnsureGeoLoaded
+		// never triggers a real disk load.
+		ctrl := a.gr53Capture(true)
+		var loadCalls atomic.Int32
 		ctrl.geoDirFn = func() string { return t.TempDir() }
+		ctrl.geoLoadFn = func(string) (*ipgeo.Database, error) {
+			loadCalls.Add(1)
+			return nil, os.ErrNotExist
+		}
 		ctrl.geoDownloadFn = func(context.Context, string) (*ipgeo.Database, error) { return db, nil }
+		t.Cleanup(func() { gr65InspectDrainLocalIO(t, w, a, ctrl) })
+		a.GR53OpenCapture()
+		gr53CaptureWaitCond(t, w, "mock geo load attempt", func() bool {
+			return !ctrl.geo.loading && ctrl.geo.attempted && ctrl.geo.missing && !ctrl.historyBusy
+		})
+		if got := loadCalls.Load(); got != 1 {
+			t.Fatalf("mock geo load calls = %d, want 1", got)
+		}
 		m := a.gr53CaptureMsg()
 		now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
-		ctrl.snapshot.Records = []capture.Record{{
-			ID: 3, Started: now, Mode: capture.ModeProxy, Exit: capture.Direct,
-			Protocol: capture.HTTP, AppProto: capture.AppHTTP, Target: "8.8.8.8:80", StatusCode: 200,
-		}}
+		w.do(func() {
+			ctrl.snapshot.Records = []capture.Record{{
+				ID: 3, Started: now, Mode: capture.ModeProxy, Exit: capture.Direct,
+				Protocol: capture.HTTP, AppProto: capture.AppHTTP, Target: "8.8.8.8:80", StatusCode: 200,
+			}}
+		})
 		tt := ui.NewTester(w.view(a), 1240, 900)
 		tt.Frame()
 		gr60OpenCaptureSettings(t, tt, a, m)
+		gr64ScrollSettingsRightTo(t, tt, 1240, 900, m.GeoDownload)
 		if err := tt.Click(m.GeoDownload); err != nil {
 			t.Fatalf("download geo database: %v", err)
 		}
 		gr53CaptureWaitCond(t, w, "geo database installed", func() bool {
-			return !ctrl.geo.downloading && ctrl.geo.db != nil
+			return !ctrl.geo.downloading && ctrl.geo.db != nil && !ctrl.geo.missing && !ctrl.geo.loadFailed
 		})
 		geo := a.gr60GeoForTarget(ctrl, "8.8.8.8:80")
 		if geo == "" {
@@ -766,6 +832,146 @@ func TestGR60CaptureGeoStatesAndLookups(t *testing.T) {
 		if len(ctrl.geo.cache) > gr60GeoCacheMax {
 			t.Fatalf("geo cache grew to %d entries", len(ctrl.geo.cache))
 		}
+	})
+
+	t.Run("close-prevents-stale-writeback", func(t *testing.T) {
+		t.Run("in-flight-load", func(t *testing.T) {
+			a, _, w := openGR53CaptureTestProject(t, "GR60 Geo Close Load")
+			ctrl := a.gr53Capture(true)
+			loadStarted := make(chan struct{}, 1)
+			loadRelease := make(chan struct{})
+			loadDone := make(chan struct{})
+			var releaseOnce sync.Once
+			ctrl.geoDirFn = func() string { return t.TempDir() }
+			ctrl.geoLoadFn = func(string) (*ipgeo.Database, error) {
+				defer close(loadDone)
+				select {
+				case loadStarted <- struct{}{}:
+				default:
+				}
+				<-loadRelease
+				return &ipgeo.Database{}, nil
+			}
+			t.Cleanup(func() {
+				releaseOnce.Do(func() { close(loadRelease) })
+				select {
+				case <-loadDone:
+				case <-time.After(2 * time.Second):
+					t.Errorf("timed out waiting for closed geo load")
+				}
+				gr65InspectDrainLocalIO(t, w, a, ctrl)
+			})
+			a.GR53OpenCapture()
+			select {
+			case <-loadStarted:
+			case <-time.After(2 * time.Second):
+				t.Fatal("mock geo load did not start")
+			}
+			gr53CaptureWaitCond(t, w, "history idle before close", func() bool {
+				return ctrl.geo.loading && !ctrl.historyBusy
+			})
+			var loadGenBefore int
+			w.do(func() { loadGenBefore = ctrl.geo.loadGen })
+			w.Close()
+			w.do(func() {
+				if !ctrl.destroyed || ctrl.geo.loading || ctrl.geo.db != nil || ctrl.geo.loadGen <= loadGenBefore {
+					t.Fatalf("close did not invalidate in-flight load: destroyed=%v loading=%v db=%v gen=%d->%d",
+						ctrl.destroyed, ctrl.geo.loading, ctrl.geo.db != nil, loadGenBefore, ctrl.geo.loadGen)
+				}
+			})
+			releaseOnce.Do(func() { close(loadRelease) })
+			select {
+			case <-loadDone:
+			case <-time.After(2 * time.Second):
+				t.Fatal("closed geo load did not exit")
+			}
+			w.do(func() {
+				if ctrl.geo.db != nil || ctrl.geo.loadFailed || ctrl.geo.missing || ctrl.geo.loading || ctrl.geo.downloading || ctrl.geo.staleLoads != 0 {
+					t.Fatalf("stale load wrote back after close: db=%v failed=%v missing=%v loading=%v dl=%v stale=%d",
+						ctrl.geo.db != nil, ctrl.geo.loadFailed, ctrl.geo.missing, ctrl.geo.loading, ctrl.geo.downloading, ctrl.geo.staleLoads)
+				}
+			})
+		})
+
+		t.Run("in-flight-download", func(t *testing.T) {
+			a, _, w := openGR53CaptureTestProject(t, "GR60 Geo Close Download")
+			ctrl := a.gr53Capture(true)
+			dlStarted := make(chan struct{}, 1)
+			dlRelease := make(chan struct{})
+			dlDone := make(chan struct{})
+			var releaseOnce sync.Once
+			var dlCtx atomic.Pointer[context.Context]
+			ctrl.geoDirFn = func() string { return t.TempDir() }
+			ctrl.geoLoadFn = func(string) (*ipgeo.Database, error) { return nil, os.ErrNotExist }
+			ctrl.geoDownloadFn = func(ctx context.Context, _ string) (*ipgeo.Database, error) {
+				defer close(dlDone)
+				dlCtx.Store(&ctx)
+				select {
+				case dlStarted <- struct{}{}:
+				default:
+				}
+				// Ignore ctx cancellation intentionally to verify destroyed/generation
+				// guards still block stale success writebacks after close.
+				<-dlRelease
+				return &ipgeo.Database{}, nil
+			}
+			t.Cleanup(func() {
+				releaseOnce.Do(func() { close(dlRelease) })
+				select {
+				case <-dlDone:
+				case <-time.After(2 * time.Second):
+					t.Errorf("timed out waiting for closed geo download")
+				}
+				gr65InspectDrainLocalIO(t, w, a, ctrl)
+			})
+			a.GR53OpenCapture()
+			gr53CaptureWaitCond(t, w, "initial geo load finished", func() bool {
+				return !ctrl.geo.loading && ctrl.geo.missing && !ctrl.historyBusy
+			})
+			var prevStatus string
+			var dlGen int
+			w.do(func() {
+				prevStatus = a.status
+				a.GR60CaptureDownloadGeo()
+				dlGen = ctrl.geo.generation
+			})
+			select {
+			case <-dlStarted:
+			case <-time.After(2 * time.Second):
+				t.Fatal("mock geo download did not start")
+			}
+			w.Close()
+			if ptr := dlCtx.Load(); ptr == nil {
+				t.Fatal("download context not captured")
+			} else {
+				select {
+				case <-(*ptr).Done():
+				case <-time.After(2 * time.Second):
+					t.Fatal("closing window did not cancel in-flight geo download context")
+				}
+				if !errors.Is((*ptr).Err(), context.Canceled) {
+					t.Fatalf("download ctx err = %v, want context.Canceled", (*ptr).Err())
+				}
+			}
+			w.do(func() {
+				if !ctrl.destroyed || ctrl.geo.downloading || ctrl.geo.generation <= dlGen {
+					t.Fatalf("close did not invalidate download: destroyed=%v dl=%v gen=%d->%d",
+						ctrl.destroyed, ctrl.geo.downloading, dlGen, ctrl.geo.generation)
+				}
+			})
+			releaseOnce.Do(func() { close(dlRelease) })
+			select {
+			case <-dlDone:
+			case <-time.After(2 * time.Second):
+				t.Fatal("closed geo download did not exit")
+			}
+			w.do(func() {
+				if ctrl.geo.db != nil || ctrl.geo.downloading || ctrl.geo.loadFailed || a.status != prevStatus || a.feedbackPending != nil {
+					t.Fatalf("stale download wrote back after close: db=%v dl=%v failed=%v status=%q feedback=%+v",
+						ctrl.geo.db != nil, ctrl.geo.downloading, ctrl.geo.loadFailed, a.status, a.feedbackPending)
+				}
+			})
+		})
 	})
 }
 

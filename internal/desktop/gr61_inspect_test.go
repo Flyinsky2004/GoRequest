@@ -38,10 +38,10 @@ func TestGR61InspectCopyIconGeometryAndClipboard(t *testing.T) {
 
 	// The field copy icon hugs the value's real width (4–8 DIP) and keeps a
 	// 24–28 DIP hit target instead of a row of identical text buttons.
+	icon := gr65InspectScrollTo(t, tt, 1240, 900, m, m.InspectCopyValue+" Src", 24, 0, true)
 	value, okValue := tt.Find("10.0.0.2:52000")
-	icon, okIcon := tt.Find(m.InspectCopyValue + " Src")
-	if !okValue || !okIcon {
-		t.Fatalf("missing Src value (%v) or its copy icon (%v): %v", okValue, okIcon, tt.Texts())
+	if !okValue || value.W <= 0 || value.H < 10 {
+		t.Fatalf("missing or clipped Src value (%v rect=%+v): %v", okValue, value, tt.Texts())
 	}
 	if gap := icon.X - (value.X + value.W); gap < 4 || gap > 8 {
 		t.Fatalf("Src copy icon gap = %.1f DIP; want 4–8", gap)
@@ -49,6 +49,7 @@ func TestGR61InspectCopyIconGeometryAndClipboard(t *testing.T) {
 	if icon.W < 24 || icon.W > 28 {
 		t.Fatalf("copy hit target width = %.1f DIP; want 24–28", icon.W)
 	}
+	copied = ""
 	if err := tt.Click(m.InspectCopyValue + " Src"); err != nil {
 		t.Fatalf("copy Src: %v", err)
 	}
@@ -57,14 +58,15 @@ func TestGR61InspectCopyIconGeometryAndClipboard(t *testing.T) {
 	}
 
 	// Record and target copies stay separate actions beside their own lines.
-	if _, ok := tt.Find(m.InspectCopyRecord); !ok {
-		t.Fatal("record copy icon missing")
+	if recIcon, ok := tt.Find(m.InspectCopyRecord); !ok || recIcon.W < 24 || recIcon.H < 24 {
+		t.Fatalf("record copy icon missing or clipped: ok=%v rect=%+v", ok, recIcon)
 	}
 	sub := gr59RecordBadgeText(m, ctrl.selFlow) + " · " + ctrl.selFlow.Target
 	subRect, okSub := tt.Find(sub)
 	targetIcon, okTargetIcon := tt.Find(m.InspectCopyTarget)
-	if !okSub || !okTargetIcon {
-		t.Fatalf("missing target line (%v) or its copy icon (%v): %v", okSub, okTargetIcon, tt.Texts())
+	if !okSub || !okTargetIcon || subRect.W <= 0 || subRect.H < 10 || targetIcon.W < 24 || targetIcon.H < 24 {
+		t.Fatalf("missing or clipped target line (%v %+v) or copy icon (%v %+v): %v",
+			okSub, subRect, okTargetIcon, targetIcon, tt.Texts())
 	}
 	// The target icon hugs the target itself; a geo attribution follows the
 	// icon instead of pushing it to the row's right edge.
@@ -88,43 +90,57 @@ func TestGR61InspectCopyIconGeometryAndClipboard(t *testing.T) {
 	}
 	stub.setInspectData([]capture.PacketRecord{gr60TestPacket(7)}, map[uint64]*capture.HTTPExchange{7: dup})
 	w.do(func() { ctrl.packetTab = 2 })
+	tt.Advance(2 * time.Second)
 	tt.Frame()
-	first, okFirst := tt.Find("X-Dup: first")
-	second, okSecond := tt.Find("X-Dup: second")
-	if !okFirst || !okSecond {
-		t.Fatalf("duplicate headers not rendered in order: first=%v second=%v %v",
-			okFirst, okSecond, tt.Texts())
+	firstRaw, okFirst := tt.Find("X-Dup: first")
+	secondRaw, okSecond := tt.Find("X-Dup: second")
+	if !okFirst || !okSecond || firstRaw.Y >= secondRaw.Y {
+		t.Fatalf("duplicate headers not rendered in order: first=%v(%+v) second=%v(%+v) %v",
+			okFirst, firstRaw, okSecond, secondRaw, tt.Texts())
 	}
 	if _, ok := tt.Find(m.InspectCopyValue + " X-Dup"); !ok {
 		t.Fatal("duplicate header copy icon has no accessible name")
 	}
-	// The request/response titles keep their copy icons beside the title, not
-	// at the far edge of a grown text row.
+	// Scroll each header/title row into view before measuring or clicking so a
+	// clipped element never collapses W to 0 (inflating the computed gap) or
+	// redirects ClickAt outside the docked detail scroll viewport.
+	reqIcon := gr65InspectScrollTo(t, tt, 1240, 900, m, m.InspectCopyRequest, 24, 0, true)
 	reqTitle, okReqTitle := tt.Find(m.InspectHTTPTitle)
-	reqIcon, okReqIcon := tt.Find(m.InspectCopyRequest)
-	if !okReqTitle || !okReqIcon {
-		t.Fatalf("missing request title or copy icon: title=%v icon=%v", okReqTitle, okReqIcon)
+	if !okReqTitle || reqTitle.W <= 0 || reqTitle.H < 10 {
+		t.Fatalf("missing or clipped request title: ok=%v rect=%+v", okReqTitle, reqTitle)
 	}
 	if gap := reqIcon.X - (reqTitle.X + reqTitle.W); gap < 4 || gap > 8 {
 		t.Fatalf("request copy icon gap = %.1f DIP; want 4–8", gap)
 	}
-	respTitle, okRespTitle := tt.Find(m.InspectResponseStatus)
-	respIcon, okRespIcon := tt.Find(m.InspectCopyResponse)
-	if !okRespTitle || !okRespIcon {
-		t.Fatalf("missing response title or copy icon: title=%v icon=%v", okRespTitle, okRespIcon)
-	}
-	if gap := respIcon.X - (respTitle.X + respTitle.W); gap < 4 || gap > 8 {
-		t.Fatalf("response copy icon gap = %.1f DIP; want 4–8", gap)
-	}
 	const headerGap, iconHalf = float32(8), float32(13)
+	first := gr65InspectScrollTo(t, tt, 1240, 900, m, "X-Dup: first", 10, 4, true)
+	copied = ""
 	tt.ClickAt(first.X+first.W+headerGap+iconHalf, first.Y+first.H/2)
 	if copied != "first" {
 		t.Fatalf("first duplicate header copy = %q", copied)
 	}
+	second := gr65InspectScrollTo(t, tt, 1240, 900, m, "X-Dup: second", 10, 4, true)
+	copied = ""
 	tt.ClickAt(second.X+second.W+headerGap+iconHalf, second.Y+second.H/2)
 	if copied != "second" {
 		t.Fatalf("second duplicate header copy = %q", copied)
 	}
+	respIcon := gr65InspectScrollTo(t, tt, 1240, 900, m, m.InspectCopyResponse, 24, 0, true)
+	respTitle, okRespTitle := tt.Find(m.InspectResponseStatus)
+	if !okRespTitle || respTitle.W <= 0 || respTitle.H < 10 {
+		t.Fatalf("missing or clipped response title: ok=%v rect=%+v", okRespTitle, respTitle)
+	}
+	if gap := respIcon.X - (respTitle.X + respTitle.W); gap < 4 || gap > 8 {
+		t.Fatalf("response copy icon gap = %.1f DIP; want 4–8", gap)
+	}
+	copied = ""
+	if err := tt.Click(m.InspectCopyResponse); err != nil {
+		t.Fatalf("copy response: %v", err)
+	}
+	if copied != "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok" {
+		t.Fatalf("response copy = %q", copied)
+	}
+	gr65InspectWaitLocalIO(t, w, a, ctrl)
 }
 
 func TestGR61InspectCopyIconsNarrowWindow(t *testing.T) {

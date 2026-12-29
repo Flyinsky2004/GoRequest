@@ -532,8 +532,9 @@ func TestGR53CaptureValidationBlocksInvalidConfig(t *testing.T) {
 func TestGR53CaptureCancelStartEscapeWindowDestroyAndIsolation(t *testing.T) {
 	t.Run("cancel-during-starting", func(t *testing.T) {
 		a, _, w := openGR53CaptureTestProject(t, "Capture Cancel Start")
+		ctrl := a.gr53Capture(true)
+		t.Cleanup(func() { gr65InspectDrainLocalIO(t, w, a, ctrl) })
 		a.GR53OpenCapture()
-		ctrl := a.gr53Capture(false)
 		ctrl.refreshInterval = 15 * time.Millisecond
 
 		var stub *gr53CaptureTestStubSession
@@ -558,15 +559,25 @@ func TestGR53CaptureCancelStartEscapeWindowDestroyAndIsolation(t *testing.T) {
 		gr53CaptureWaitCond(t, w, "starting cancel stopped", func() bool {
 			return ctrl.session == nil && ctrl.displayState() == capture.Stopped
 		})
+		select {
+		case <-stub.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("stub session Done did not close after Stop during Starting")
+		}
 		if stub.stopCalls.Load() != 1 {
 			t.Fatalf("stopCalls = %d, want 1", stub.stopCalls.Load())
 		}
+		gr65InspectWaitLocalIO(t, w, a, ctrl)
 	})
 
 	t.Run("escape-and-page-switch-preserve-session", func(t *testing.T) {
 		a, _, w := openGR53CaptureTestProject(t, "Capture Escape")
+		ctrl := a.gr53Capture(true)
+		t.Cleanup(func() { gr65InspectDrainLocalIO(t, w, a, ctrl) })
 		a.GR53OpenCapture()
-		ctrl := a.gr53Capture(false)
+		// Wait for the initial history/geo load before returning to Capture
+		// triggers a second reload so overlapping reloads cannot outlive TempDir.
+		gr65InspectWaitLocalIO(t, w, a, ctrl)
 		ctrl.refreshInterval = 15 * time.Millisecond
 
 		var stub *gr53CaptureTestStubSession
@@ -612,19 +623,29 @@ func TestGR53CaptureCancelStartEscapeWindowDestroyAndIsolation(t *testing.T) {
 		gr53CaptureWaitCond(t, w, "explicit stop", func() bool {
 			return ctrl.session == nil && ctrl.displayState() == capture.Stopped
 		})
+		select {
+		case <-stub.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("stub session Done did not close after explicit stop")
+		}
 		if stub.parentCtx.Err() == nil || stub.stopCalls.Load() != 1 {
 			t.Fatal("explicit stop did not cancel and release the session exactly once")
 		}
+		gr65InspectWaitLocalIO(t, w, a, ctrl)
 	})
 
 	t.Run("window-destroy-and-multi-window-isolation", func(t *testing.T) {
 		appA, _, winA := openGR53CaptureTestProject(t, "Capture Window A")
 		appB, _, winB := openGR53CaptureTestProject(t, "Capture Window B")
+		ctrlA := appA.gr53Capture(true)
+		ctrlB := appB.gr53Capture(true)
+		t.Cleanup(func() {
+			gr65InspectDrainLocalIO(t, winA, appA, ctrlA)
+			gr65InspectDrainLocalIO(t, winB, appB, ctrlB)
+		})
 
 		appA.GR53OpenCapture()
 		appB.GR53OpenCapture()
-		ctrlA := appA.gr53Capture(false)
-		ctrlB := appB.gr53Capture(false)
 		ctrlA.refreshInterval = 15 * time.Millisecond
 		ctrlB.refreshInterval = 15 * time.Millisecond
 
@@ -643,6 +664,12 @@ func TestGR53CaptureCancelStartEscapeWindowDestroyAndIsolation(t *testing.T) {
 			ctrlB.listenPortText = "8081"
 			appB.GR53CaptureStart()
 		})
+
+		// Finish local history/geo tasks before destroying either window so
+		// OpenHistoryStore/List and ipgeo.Load cannot race t.TempDir cleanup
+		// once win.Update stops running.
+		gr65InspectWaitLocalIO(t, winA, appA, ctrlA)
+		gr65InspectWaitLocalIO(t, winB, appB, ctrlB)
 
 		// Even while Requests is visible, destroying A stops only its session.
 		winA.do(appA.GR53CaptureClose)
@@ -670,10 +697,20 @@ func TestGR53CaptureCancelStartEscapeWindowDestroyAndIsolation(t *testing.T) {
 		// Cleanly tear down window B as well.
 		winB.Close()
 		select {
+		case <-stubB.parentCtx.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("window B destroy did not cancel session B")
+		}
+		select {
 		case <-stubB.Done():
 		case <-time.After(2 * time.Second):
 			t.Fatal("window B destroy did not stop session B")
 		}
+		if !ctrlB.destroyed || ctrlB.session != nil {
+			t.Fatalf("window B controller not torn down: destroyed=%v session=%v", ctrlB.destroyed, ctrlB.session)
+		}
+		appA.mgr.WaitCaptureWrites(5 * time.Second)
+		appB.mgr.WaitCaptureWrites(5 * time.Second)
 	})
 }
 

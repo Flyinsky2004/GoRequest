@@ -184,6 +184,7 @@ func (a *App) GR60CaptureDownloadGeo() {
 			}
 			c.geo.db = db
 			c.geo.attempted = true
+			c.geo.missing = false
 			c.geo.loadFailed = false
 			c.geo.cache = nil
 			owner.status = m.GeoDownloadSuccess
