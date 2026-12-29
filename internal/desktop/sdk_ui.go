@@ -56,8 +56,9 @@ func (a *App) sdkModal(c *ui.Context, t *ui.Theme, st *SDKState) {
 				})
 				ui.Column(c).Gap(4).Children(func() {
 					ui.Text(c, sm.LanguageLabel).FontSize(12).TextColor(p.Muted)
-					labels := []string{sm.LanguageGo, sm.LanguageTS}
+					labels := gr65PythonLanguageLabels(sm)
 					if _, changed := uikit.SimpleSegmented(c, p, &st.LanguageIdx, labels); changed {
+						a.invalidateSDKPreview(st)
 						st.Plan = nil
 					}
 				})
@@ -70,8 +71,8 @@ func (a *App) sdkModal(c *ui.Context, t *ui.Theme, st *SDKState) {
 					ui.TextInput(c, &st.ModulePath).FillWidth()
 				})
 			})
-			if st.LanguageIdx == 1 {
-				ui.Text(c, sm.TSNote).FontSize(11).TextColor(p.Muted)
+			if note := gr65PythonLanguageNote(sm, st.LanguageIdx); note != "" {
+				ui.Text(c, note).FontSize(11).TextColor(p.Muted)
 			}
 
 			// Output directory.
@@ -213,5 +214,20 @@ func (a *App) sdkPreviewBody(c *ui.Context, t *ui.Theme, p uikit.Palette, sm *sd
 		for _, d := range res.Diagnostics {
 			ui.Text(c, fmt.Sprintf("[%s] %s: %s", d.Code, d.Location, d.Message)).FontSize(11).TextColor(t.Warning)
 		}
+	}
+}
+
+func gr65PythonLanguageLabels(sm *sdkMessages) []string {
+	return []string{sm.LanguageGo, sm.LanguageTS, sm.LanguagePython}
+}
+
+func gr65PythonLanguageNote(sm *sdkMessages, idx int) string {
+	switch idx {
+	case 1:
+		return sm.TSNote
+	case 2:
+		return sm.PythonNote
+	default:
+		return ""
 	}
 }

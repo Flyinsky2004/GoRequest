@@ -915,3 +915,9 @@
 - 修复 commit：随本轮 GR65-menu 本地提交（哈希见 result.txt），展开按钮与格式切换收进同一自动外边距组，按钮在前、格式切换在后。
 - Done right: 一个换行行只保留一个 `ui.Auto` 左外边距组，所有应贴右的控件按次序放进该组；新增末端控件时先算清它对既有右缘空隙的影响，再用 `Find` 的矩形断言组内次序、间距与右缘空隙。
 - Seen 1× (2026-12-29).
+
+**生成 Python 代码时不得将规范字符串拼入 f-string，也不得依赖 `$` 锚点校验标头名或按字母序输出 `TypeAlias`。**
+- 2026-12-29 GR65-python 工作区初稿 `internal/sdkgen/py_backend.go` 将 `m.Discriminator` 等规范字符串拼入 `f"..."`（含 `{...}` 的规范可触发 Python f-string 表达式求值），并用 `re.compile(r"...$")` 校验标头名与 HTTP 方法（Python `$` 会匹配尾随 `\n`）；另将 `TypeAlias` 按字母序输出（`AAAUnion`/`AAAOuterAlias` 会早于 `ZZZCat` 触发导入期 `NameError`），且 `internal/sdkgen/py_backend_test.go:48` 初稿的 `got != TemplateVersionPython || got != "py/1"` 被 `go vet` 检出 `suspect or` 并导致 `EXIT_VET=1`、`EXIT_TEST_COMPILE=1`。均在提交前发现，未进入历史提交。
+- 修复 commit：待本次提交后写入 result.txt（同次交付提交）。
+- Done right: 规范字符串一律用 `pyQuote` 作为普通字符串拼接、绝不进入 f-string，标头/方法正则改用 `\A...\Z` 与 `fullmatch`；`models.py` 先输出全部枚举与 `@dataclass` 类（配合 `from __future__ import annotations`），再按拓扑序输出 `TypeAlias`/`typing.Union`；常量与字面值拆成两条断言，并由 `go vet -p 2 ./...`、`TestPythonNonASCIIAndInjectionQuoting` 与 `TestPythonModelOrderingAvoidsForwardRefNameError` 覆盖（本轮仅编译未跑）。
+- Seen 1× (2026-12-29).

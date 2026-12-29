@@ -10,8 +10,9 @@
 // The generator never reads secrets, device state, cookies, history, tokens or
 // network resources. Callers pass a snapshot produced by core.ExportOpenAPI
 // (JSON, fixed target version, strict lossy rejection). Generated code uses
-// only the Go standard library (for Go) or the platform fetch API (for
-// TypeScript); authentication is supplied by the caller and never embedded.
+// only the Go standard library (for Go), the platform fetch API (for
+// TypeScript), or the Python 3.11+ standard library (for Python);
+// authentication is supplied by the caller and never embedded.
 package sdkgen
 
 import (
@@ -28,6 +29,7 @@ type Language string
 const (
 	LanguageGo         Language = "go"
 	LanguageTypeScript Language = "typescript"
+	LanguagePython     Language = "python"
 )
 
 func (l Language) String() string { return string(l) }
@@ -39,6 +41,7 @@ const (
 	GeneratorVersion          = "sdkgen/2"
 	TemplateVersionGo         = "go/2"
 	TemplateVersionTypeScript = "ts/1"
+	TemplateVersionPython     = "py/1"
 	// TemplateVersion is the Go template version, kept as an alias for callers
 	// written against the first Go-only generator.
 	TemplateVersion = TemplateVersionGo
@@ -46,10 +49,14 @@ const (
 
 // TemplateVersionFor returns the template version of a language.
 func TemplateVersionFor(lang Language) string {
-	if lang == LanguageTypeScript {
+	switch lang {
+	case LanguageTypeScript:
 		return TemplateVersionTypeScript
+	case LanguagePython:
+		return TemplateVersionPython
+	default:
+		return TemplateVersionGo
 	}
-	return TemplateVersionGo
 }
 
 // Output limits bound one generation before anything is written.
@@ -85,11 +92,13 @@ type Options struct {
 	// Language selects the backend. An empty value means Go, so callers written
 	// against the first Go-only generator keep working.
 	Language Language
-	// PackageName is the Go package name / TypeScript package name declared by
-	// the generated files. It must be a valid, non-keyword Go identifier.
+	// PackageName is the Go package name, TypeScript package name, or Python
+	// package directory name declared by the generated files. It must be a
+	// valid, non-keyword Go identifier (and for Python, not a Python keyword or
+	// reserved module name).
 	PackageName string
-	// ModulePath is written to the generated go.mod and used as the npm package
-	// name for TypeScript.
+	// ModulePath is written to the generated go.mod and recorded in the
+	// ownership manifest for all languages.
 	ModulePath string
 	// TargetDir is the absolute output directory. It must be outside the
 	// project root and the project store.
@@ -392,8 +401,10 @@ func normalizeLanguage(raw Language) (Language, error) {
 		return LanguageGo, nil
 	case string(LanguageTypeScript), "ts":
 		return LanguageTypeScript, nil
+	case string(LanguagePython), "py":
+		return LanguagePython, nil
 	default:
-		return "", fmt.Errorf("sdkgen: unsupported language %q (supported: go, typescript)", raw)
+		return "", fmt.Errorf("sdkgen: unsupported language %q (supported: go, typescript, python)", raw)
 	}
 }
 

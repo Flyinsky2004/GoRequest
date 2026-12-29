@@ -42,6 +42,8 @@ func buildFiles(doc *specDoc, opts Options, ops []Operation, unsupported []Unsup
 	switch opts.Language {
 	case LanguageTypeScript:
 		files, err = renderTypeScriptFiles(opts, doc, ops, unsupported, diags, specDigest, comp)
+	case LanguagePython:
+		files, err = renderPythonFiles(opts, doc, ops, unsupported, diags, specDigest, comp)
 	default:
 		files, err = renderGoFiles(opts, doc, ops, unsupported, diags, specDigest, comp)
 	}

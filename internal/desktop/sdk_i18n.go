@@ -11,7 +11,9 @@ type sdkMessages struct {
 	LanguageLabel      string
 	LanguageGo         string
 	LanguageTS         string
+	LanguagePython     string
 	TSNote             string
+	PythonNote         string
 	PackageLabel       string
 	ModuleLabel        string
 	TargetLabel        string
@@ -54,7 +56,9 @@ var sdkEN = sdkMessages{
 	LanguageLabel:      "Target language",
 	LanguageGo:         "Go",
 	LanguageTS:         "TypeScript",
+	LanguagePython:     "Python",
 	TSNote:             "TypeScript output needs a locally installed Node 22.18+ and TypeScript 5.7+ for type checking; GoRequest never installs or runs tools.",
+	PythonNote:         "Python output targets Python 3.11+ using only the standard library; GoRequest never installs or runs Python or generated files.",
 	PackageLabel:       "Package name",
 	ModuleLabel:        "Module path",
 	TargetLabel:        "Output directory (outside the project)",
@@ -97,7 +101,9 @@ var sdkZH = sdkMessages{
 	LanguageLabel:      "目标语言",
 	LanguageGo:         "Go",
 	LanguageTS:         "TypeScript",
+	LanguagePython:     "Python",
 	TSNote:             "TypeScript 输出需要本机已安装 Node 22.18+ 与 TypeScript 5.7+ 才能做类型检查；GoRequest 不会自动安装或执行工具。",
+	PythonNote:         "Python 输出面向 Python 3.11+，仅使用标准库；GoRequest 不会安装或执行 Python 及生成文件。",
 	PackageLabel:       "包名",
 	ModuleLabel:        "模块路径",
 	TargetLabel:        "输出目录（项目之外）",

@@ -23,7 +23,7 @@ type SDKState struct {
 
 	// Inputs.
 	SpecVersionIdx     int // 0: OpenAPI 3.1.2, 1: OpenAPI 3.2.1
-	LanguageIdx        int // 0: Go, 1: TypeScript
+	LanguageIdx        int // 0: Go, 1: TypeScript, 2: Python
 	PackageName        string
 	ModulePath         string
 	TargetDir          string
@@ -161,15 +161,23 @@ func (a *App) sdkSnapshot(st *SDKState) ([]byte, error) {
 	return res.Bytes, nil
 }
 
+func gr65PythonLanguageForIdx(idx int) sdkgen.Language {
+	switch idx {
+	case 1:
+		return sdkgen.LanguageTypeScript
+	case 2:
+		return sdkgen.LanguagePython
+	default:
+		return sdkgen.LanguageGo
+	}
+}
+
 func (a *App) sdkOptions(st *SDKState) sdkgen.Options {
 	root := ""
 	if a != nil && a.ps != nil {
 		root = a.ps.root
 	}
-	lang := sdkgen.LanguageGo
-	if st.LanguageIdx == 1 {
-		lang = sdkgen.LanguageTypeScript
-	}
+	lang := gr65PythonLanguageForIdx(st.LanguageIdx)
 	return sdkgen.Options{
 		Language:           lang,
 		PackageName:        strings.TrimSpace(st.PackageName),

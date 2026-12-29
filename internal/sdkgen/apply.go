@@ -601,7 +601,7 @@ func readManifest(target string) (*Manifest, []byte, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 	}
-	if m.Language != "" && m.Language != string(LanguageGo) && m.Language != string(LanguageTypeScript) {
+	if m.Language != "" && m.Language != string(LanguageGo) && m.Language != string(LanguageTypeScript) && m.Language != string(LanguagePython) {
 		return nil, nil, fmt.Errorf("%w: manifest language %q is not supported", ErrInvalidManifest, m.Language)
 	}
 	seen := map[string]bool{}
