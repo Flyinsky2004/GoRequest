@@ -1,0 +1,139 @@
+name: CI
+
+# Reusable quality checks: build, vet, unit tests and a repository-wide race
+# run. Release calls this workflow through workflow_call, so packaging and
+# upload only start after the same commit passes the gate.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_call:
+    inputs:
+      ref:
+        description: Ref to check; empty checks the triggering event's ref
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer pull request or mainline run supersedes the older one. Runs started
+  # by a release gate (workflow_call from Release) are never cancelled here.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
+jobs:
+  build:
+    name: Build and vet
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out the requested ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+
+      - name: Build every package
+        run: go build ./...
+
+      - name: Vet every package
+        run: go vet ./...
+
+  test:
+    name: Unit tests
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Check out the requested ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+
+      # internal/sdkgen checks the generated TypeScript only when
+      # GOREQUEST_TSC names a compiler of version 5.7 or newer and skips
+      # otherwise. Install a pinned compiler outside the checkout, prove node
+      # and tsc run, and export the absolute path so the check cannot skip.
+      - name: Install the pinned TypeScript compiler
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          typescript_dir="$RUNNER_TEMP/gr65-typescript"
+          mkdir -p "$typescript_dir"
+          printf '{"name":"gr65-typescript","private":true}\n' > "$typescript_dir/package.json"
+          npm install --prefix "$typescript_dir" --no-save --no-package-lock --no-fund --no-audit --ignore-scripts typescript@5.9.3
+          tsc="$typescript_dir/node_modules/.bin/tsc"
+          if [ ! -x "$tsc" ]; then
+            echo "tsc is not executable at $tsc" >&2
+            exit 1
+          fi
+          version="$("$tsc" --version)"
+          if [ "$version" != "Version 5.9.3" ]; then
+            echo "unexpected TypeScript version: $version" >&2
+            exit 1
+          fi
+          echo "GOREQUEST_TSC=$tsc" >> "$GITHUB_ENV"
+
+      - name: Run every test once
+        run: go test -count=1 -timeout 20m ./...
+
+  race:
+    name: Race tests
+    runs-on: macos-15
+    timeout-minutes: 120
+    # The race detector needs cgo, and a reusable workflow must not rely on the
+    # caller's workflow-level env. Set it explicitly for this job.
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - name: Check out the requested ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+
+      # Repeated here because every job gets a fresh runner; the sdkgen
+      # TypeScript check must run in this job too instead of skipping.
+      - name: Install the pinned TypeScript compiler
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          typescript_dir="$RUNNER_TEMP/gr65-typescript"
+          mkdir -p "$typescript_dir"
+          printf '{"name":"gr65-typescript","private":true}\n' > "$typescript_dir/package.json"
+          npm install --prefix "$typescript_dir" --no-save --no-package-lock --no-fund --no-audit --ignore-scripts typescript@5.9.3
+          tsc="$typescript_dir/node_modules/.bin/tsc"
+          if [ ! -x "$tsc" ]; then
+            echo "tsc is not executable at $tsc" >&2
+            exit 1
+          fi
+          version="$("$tsc" --version)"
+          if [ "$version" != "Version 5.9.3" ]; then
+            echo "unexpected TypeScript version: $version" >&2
+            exit 1
+          fi
+          echo "GOREQUEST_TSC=$tsc" >> "$GITHUB_ENV"
+
+      - name: Run every test once with the race detector
+        run: go test -race -count=1 -timeout 40m ./...
