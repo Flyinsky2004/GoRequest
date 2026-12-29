@@ -101,6 +101,10 @@
 - [ ] **GR64-Code** 接口文档代码块语言选择与高亮
 - [ ] **GR64-Table** 表格即时显示、空单元格编辑和行列拖动
 
+### GR65 发布前并行批次（见 §65）
+
+- [ ] GR65 回归、协议、编辑、格式和发行准备。构建与功能验收分开登记。
+
 ## 4. 推荐派工顺序与公共文件规则
 
 **先设共同基线 G0**：处理现有 UI 工作的交付归属；让其负责人提交或明确暂不纳入，再选择所有 worktree 共用的干净提交。当前脏文件含 `app.go`、`collection_tree.go`、`i18n.go`、`nav.go`、`project_state.go`、`uikit/icons.go`、`uikit/tab.go` 及示例环境；另有未跟踪调试二进制。不得替它们提交、丢弃或把二进制纳入版本。实际清单开工前重新 `git status --short`。
@@ -149,6 +153,22 @@
 
 | 任务 | 负责人 | 实际 worktree / 分支 | 状态 | 功能提交 / 集成提交 | 验证证据 / 限制 |
 | --- | --- | --- | --- | --- | --- |
+| GR65-assert | cc | `../.worktrees/gr65-assert` / `claude/gr65-assert` | 已领取 | `57d4348` | Herdr `t6f`，见 §65 |
+| GR65-import | cc | `../.worktrees/gr65-import` / `claude/gr65-import` | 已领取 | `57d4348` | Herdr `t6j`，见 §65 |
+| GR65-menu | cc | `../.worktrees/gr65-menu` / `claude/gr65-menu` | 已领取 | `57d4348` | Herdr `t6g`，见 §65 |
+| GR65-ci | cc | `../.worktrees/gr65-ci` / `claude/gr65-ci` | 已领取 | `57d4348` | Herdr `t6h`，见 §65 |
+| GR65-docs | cc | `../.worktrees/gr65-docs` / `claude/gr65-docs` | 已领取 | `57d4348` | Herdr `t6k`，见 §65 |
+| GR65-stream | codex | `../.worktrees/gr65-stream` / `codex/gr65-stream` | 已领取 | `57d4348` | Herdr `t6m`，见 §65 |
+| GR65-ws | agy | `../.worktrees/gr65-ws` / `agy/gr65-ws` | 已领取 | `57d4348` | Herdr `t6n`，见 §65 |
+| GR65-inspect | agy | `../.worktrees/gr65-inspect` / `agy/gr65-inspect` | 已领取 | `57d4348` | Herdr `t6p`，见 §65 |
+| GR65-settings | codex | `../.worktrees/gr65-settings` / `codex/gr65-settings` | 已领取 | `57d4348` | Herdr `t6q`，见 §65 |
+| GR65-table | codex | `../.worktrees/gr65-table` / `codex/gr65-table` | 已领取 | `57d4348` | Herdr `t6r`，见 §65 |
+| GR65-grpc | codex | `../.worktrees/gr65-grpc` / `codex/gr65-grpc` | 已领取 | `57d4348` | Herdr `t6s`，见 §65 |
+| GR65-gql | agy | `../.worktrees/gr65-gql` / `agy/gr65-gql` | 已领取 | `57d4348` | Herdr `t6t`，见 §65 |
+| GR65-suite | codex | `../.worktrees/gr65-suite` / `codex/gr65-suite` | 已领取 | `57d4348` | Herdr `t6v`，见 §65 |
+| GR65-python | agy | `../.worktrees/gr65-python` / `agy/gr65-python` | 已领取 | `57d4348` | Herdr `t6w`，见 §65 |
+| GR65-format | cc | `../.worktrees/gr65-format` / `claude/gr65-format` | 已领取 | `57d4348` | Herdr `t6x`，见 §65 |
+| GR65-sub | codex | `../.worktrees/gr65-sub` / `codex/gr65-sub` | 已领取 | `57d4348` | Herdr `t6y`，见 §65 |
 | GR64-Mode | Claude Code | `../.worktrees/gr64-mode` / `claude/gr64-mode`（已清理） | 待验收（已合入，构建级通过） | `0441616` / `b60b9a6` | Herdr `t1rq` 已关闭，见 §64.2 |
 | GR64-Settings | agy | `../.worktrees/gr64-settings` / `agy/gr64-settings`（已清理） | 待验收（已合入，构建级通过） | `62f6175` / `77e9af9` | Herdr `t1rs` 已关闭，见 §64.2 |
 | GR64-Code | Claude Code | `../.worktrees/gr64-code` / `claude/gr64-code`（已清理） | 待验收（已合入，构建级通过） | `bac1e3b` / `24c3262` | Herdr `t1rt` 已关闭，见 §64.2 |
@@ -2023,3 +2043,30 @@ go test -p 2 -exec=/usr/bin/true -run '^$' ./...
 两次冲突均为 LESSONS.md 末尾追加。合并后按标题核对四路和主线各自的最终增量，148 条复盘全部保留。32 个 Go 文件与 §64.1 组合预览的分支版本逐字节一致。每次快进后均按 §64.1 检查差异、格式、构建、vet 和测试包编译，退出码均为 0。**构建级通过，测试未跑。** §3 暂不勾选。
 
 已关闭 GR64 专用空间与 `t1rp`、`t1rq`、`t1rr`、`t1rs`、`t1rt`，在活动空间及终端列表中复核无残留。四个已合入的分支、工作树和本轮临时预览目录均已移除。git worktree list 仅余 main。未推送或替换已安装应用。
+
+## 65. GR65 发布前并行批次（2026-12-29）
+
+共同基线 `57d4348`（0.2.1）。16 路同级注册工作树，根目录 SPEC.md 各自独立，结果写 result.txt。Herdr 空间 GoRequest · GR65 发布收尾。用户指定 YOLO，默认模型，Claude Code、agy 使用 --dangerously-skip-permissions，Codex 使用 --no-daemon --dangerously-bypass-approvals-and-sandbox。用户授权本地验收后逐路变基合并和清理。
+
+本机校准 2026-12-29。Claude Code 2.1.358 的原生工作树落在仓库内，未配置 Bash 沙箱或 autoAllowBashIfSandboxed。agy 1.6.4 无原生工作树，未开 --sandbox。Codex 0.180.0 的 --worktree 由 CLI 托管，不能指定要求的同级路径，YOLO 关闭沙箱。三者均在 Herdr 登录环境完成 hello 和 result 落盘校准。所有实现工作树已在相同环境核对 git、go、gofmt、node、npm、python3、指定 CLI，构建和空执行器编译测试包通过。
+
+以 §6 映射和各工作树白名单为准。grpc 独占 go.mod、go.sum、workspace.go 和 app.go，sub 独占 Runner 协议接线，stream 与 ws 保持既有接口，suite 只改编辑层，所有其他共享变更由集成人复核。基线全仓顶层 1857 通过、21 失败、1 跳过，复跑原失败组仍失败 20。此批只做构建、格式、vet 和测试包编译，实际功能与系统验收另记。
+
+| 任务 | 范围 | 交付目标 |
+| --- | --- | --- |
+| GR65-assert | 0.2.2 回归夹具 | 四项回归的夹具或错误匹配失真。在现有断言强度下让四条路径准确反映生产行为。 |
+| GR65-import | 0.2.2 导入 | 修正 cURL 导入预览的敏感字段及中文重复导入验收。 |
+| GR65-menu | 0.2.2 工作区 | 修正侧栏焦点、菜单滚动和响应栏布局的五个回归场景。 |
+| GR65-ci | 0.2.2 质量检查 | 新增 PR 及主线持续集成并确保发布依赖同一提交的质量检查。 |
+| GR65-docs | 1.0 发布说明 | 校正当前功能说明和发布验收矩阵，给版本计划可追踪的出口。 |
+| GR65-stream | 0.2.2 事件快照 | 修正首事件、订阅及并发序号，保持现有公共 API 和有界行为。 |
+| GR65-ws | 0.3 WS 脚本 | 使 WS 计划超限、断流和关闭有确定的失败与报告语义。 |
+| GR65-inspect | 0.2.2 抓包详情 | 解决抓包详情复制、IP 库及取消清理回归。 |
+| GR65-settings | 0.2.2 设置 | 统一设置重定向优先级和抓包详情弹窗互斥。 |
+| GR65-table | 0.2.2 原生表格 | 消除手输表格接管、空格点击和多表横向滚动回归。 |
+| GR65-grpc | 0.3 原生 gRPC | 交付项目菜单可进入的原生 gRPC 调试窗口，支持本地 Proto 和主动 Reflection、四种 RPC 及有界取消。 |
+| GR65-gql | 0.3 GraphQL 补全 | 在 GraphQL 文档编辑器提供本地 Schema 感知的字段补全。 |
+| GR65-suite | 0.4 Suite 编辑 | 为 Suite 编辑器补齐保存过的步骤 ID 安全更名和 CSV/JSON 数据内容编辑。 |
+| GR65-python | 0.4 Python SDK | 扩展 SDK 至 Python，接入真实预览与写入界面。 |
+| GR65-format | 1.0 项目兼容 | 发布可离线使用的项目 YAML v1 字段 Schema 及迁移恢复指引。 |
+| GR65-sub | 0.3 GraphQL 订阅自动化 | 让已保存 GraphQL subscription 在 Runner 有界自动运行，保留手工订阅和普通 GraphQL 查询行为。 |
