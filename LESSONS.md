@@ -305,10 +305,10 @@
 - Seen 1× (2026-12-12).
 
 **批量局部替换必须保证每条目标片段在文件内唯一，并核对实际替换次数。**
-- 2026-12-12 GR53-P 编写 `internal/capture/proxy_test.go` 时，对 `defer origin.Close()` 两行目标做批量替换，因同文件有三处相同片段，7 处编辑实际触发 9 次替换，将 `closeRelease()` 误写入另两个测试函数；随后 `go vet -p 2 ./...` 在 `proxy_test.go:670` 报 `undefined: closeRelease`。若误替换碰巧可编译，在只编译不运行的构建级交付中会留下隐蔽回归。 GR65-table 更新复盘时用空白行定位条目结束，最后一条直接结束于文件尾，脚本写入前抛出 ValueError。
-- 修复 commit：无独立提交，已在 GR53-P 首次提交前补足函数级上下文恢复另两处清理代码，并重跑 `go vet -p 2 ./...` 与编译级测试通过。 改用唯一标题与四条项目符号定位，写入前检查 Seen 行。
-- Done right: 局部编辑的 `Target` 始终包含函数头或唯一上下文，执行后核对工具返回的替换次数是否等于预期编辑数；每次批量替换后立即执行 `gofmt -l`、`go vet` 与 `git diff` 复核。 文本替换应同时覆盖文件中部和末尾。
-- Seen 2× (2026-12-12, 2026-12-29).
+- 2026-12-12 GR53-P 编写 `internal/capture/proxy_test.go` 时，对 `defer origin.Close()` 两行目标做批量替换，因同文件有三处相同片段，7 处编辑实际触发 9 次替换，将 `closeRelease()` 误写入另两个测试函数；随后 `go vet -p 2 ./...` 在 `proxy_test.go:670` 报 `undefined: closeRelease`。若误替换碰巧可编译，在只编译不运行的构建级交付中会留下隐蔽回归。 GR65-table 更新复盘时用空白行定位条目结束，最后一条直接结束于文件尾，脚本写入前抛出 ValueError。 2026-12-29 GR65-stream 编辑 scripts/check-stream-invariants.py 时，I-05 的四项返回语句也匹配 I-04 六项返回语句的前缀，唯一性断言在写入前中止了编辑。
+- 修复 commit：无独立提交，已在 GR53-P 首次提交前补足函数级上下文恢复另两处清理代码，并重跑 `go vet -p 2 ./...` 与编译级测试通过。 改用唯一标题与四条项目符号定位，写入前检查 Seen 行。 GR65-stream 核对两处返回语句后按函数范围匹配完整行，未误改文件，无独立修复提交。
+- Done right: 局部编辑的 `Target` 始终包含函数头或唯一上下文，执行后核对工具返回的替换次数是否等于预期编辑数；每次批量替换后立即执行 `gofmt -l`、`go vet` 与 `git diff` 复核。 文本替换应同时覆盖文件中部和末尾。 返回语句应包含行尾，避免命中更长元组的前缀。
+- Seen 3× (2026-12-12, 2026-12-29, 2026-12-29).
 
 **代理统计定长请求体时不能只依赖 `io.EOF` 触发上传完成回调。**
 - 2026-12-12 GR53-P 提交前静态审查发现，`internal/capture/proxy_handler.go` 的 `proxyCountReadCloser.Read` 最初只在 `err == io.EOF` 时启动 HTTP 响应头超时计时器；对于带确定 `Content-Length` 的请求，Go `http.Transport` 通过 `io.CopyN`/`io.LimitedReader` 精确读满字节后不会再发起下一次 `Read`，若末次读取返回 `(n, nil)` 则计时器永远不会启动。

@@ -28,6 +28,7 @@
 package stream
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -84,10 +85,10 @@ func IsPayloadKind(k Kind) bool {
 }
 
 // Event is one immutable record of streaming activity. Append assigns Seq,
-// Time and StreamID; the publisher fills everything else. Payload pointers
+// Time, StreamID, PayloadLen and Truncated. Payload pointers
 // must not be mutated after Append hands the event out.
 type Event struct {
-	// Seq is the log-wide monotonic sequence number assigned by Append.
+	// Seq starts at 1. Zero is reserved for an empty cursor.
 	Seq uint64
 	// Time is the wall-clock time assigned by Append (UTC).
 	Time time.Time
@@ -110,7 +111,8 @@ type Event struct {
 	Payload []byte
 	// IsText distinguishes text payloads from binary ones for renderers.
 	IsText bool
-	// Truncated reports that Payload was cut at MaxPayloadBytes.
+	// Truncated reports a cut at MaxPayloadBytes after redaction. Append
+	// ignores the input flag. A sanitized view can also truncate its copy.
 	Truncated bool
 	// PayloadLen is the payload's full original length in bytes.
 	PayloadLen int
@@ -187,7 +189,7 @@ type Stats struct {
 	Retained int
 	// Overflowed counts events evicted by the bounded ring.
 	Overflowed uint64
-	// Truncated counts events whose payload exceeded MaxPayloadBytes.
+	// Truncated counts cuts at append time, after any redaction.
 	Truncated uint64
 	// Sensitive counts events stored redacted via Redactor.
 	Sensitive uint64
@@ -202,8 +204,7 @@ type Stats struct {
 type Cursor uint64
 
 // Log is the bounded store for one stream's events. It is safe for
-// concurrent use; Append comes from the transport adapter's goroutine and
-// consumers read from theirs.
+// concurrent use. The zero value uses the default bounds and an empty ID.
 type Log struct {
 	opts Options
 
@@ -217,8 +218,7 @@ type Log struct {
 	subscriberDrops uint64
 	lastOverflow uint64
 
-	subMu      sync.Mutex
-	subscriber []subscriber
+	subscriber []*subscriber
 }
 
 type subscriber struct {
@@ -233,6 +233,7 @@ func NewLog(opts Options) *Log {
 	}
 	return &Log{
 		opts:   opts,
+		next:   1,
 		events: make([]Event, 0, opts.EffectiveCapacity()),
 	}
 }
@@ -250,6 +251,10 @@ func (l *Log) StreamID() string { return l.opts.StreamID }
 // callers can report the assigned sequence.
 func (l *Log) Append(ev Event) Event {
 	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.next == 0 { // Zero-value Log or uint64 wrap. Never issue the sentinel.
+		l.next = 1
+	}
 	now := time.Now().UTC()
 	ev.Time = now
 	ev.StreamID = l.opts.StreamID
@@ -272,9 +277,8 @@ func (l *Log) Append(ev Event) Event {
 		l.overflowed += uint64(evicted)
 		l.lastOverflow = ev.Seq
 	}
-	l.mu.Unlock()
-
-	l.notify(ev)
+	// Keep commit and non-blocking delivery in the same sequence order.
+	l.notifyLocked(ev)
 	return ev
 }
 
@@ -306,7 +310,6 @@ func (l *Log) applyRedactionLocked(ev *Event) {
 		// them outright instead of shipping partially scrubbed bytes.
 		ev.Payload = []byte(redactedPayloadMask)
 		ev.IsText = true
-		ev.Truncated = false
 		return
 	}
 	ev.Payload = []byte(l.redactString(string(ev.Payload)))
@@ -316,46 +319,39 @@ func (l *Log) applyRedactionLocked(ev *Event) {
 // before redaction, so it stays the original wire length.
 func (l *Log) applyBoundLocked(ev *Event) {
 	max := l.opts.EffectiveMaxPayloadBytes()
-	if len(ev.Payload) > max {
-		ev.Truncated = true
+	ev.Truncated = len(ev.Payload) > max
+	if ev.Truncated {
 		l.truncated++
 	}
 	ev.Payload = append([]byte(nil), ev.Payload[:min(max, len(ev.Payload))]...)
 }
 
-// notify delivers to subscribers without blocking. A full channel counts as
-// a drop in Stats — that is the observable backpressure contract.
-func (l *Log) notify(ev Event) {
-	l.subMu.Lock()
-	defer l.subMu.Unlock()
+// notifyLocked attempts one delivery per registration while holding mu.
+func (l *Log) notifyLocked(ev Event) {
 	for _, s := range l.subscriber {
 		select {
 		case s.ch <- ev:
 		default:
-			l.mu.Lock()
 			l.subscriberDrops++
-			l.mu.Unlock()
 		}
 	}
 }
 
-// Subscribe registers ch to receive live copies of every appended event.
-// Delivery is non-blocking: full channels drop the delivery and the drop is
-// counted in Stats (SnapshotSince remains lossless for cursor consumers).
-// The returned stop function unregisters the channel.
+// Subscribe registers ch for live delivery in sequence order. Each registration
+// is independent. Full or nil channels count a drop per missed delivery. Only
+// retained events can be recovered with SnapshotSince. The idempotent stop
+// removes this registration without draining or closing ch. Keep ch open
+// until all its registrations have stopped.
 func (l *Log) Subscribe(ch chan<- Event) (stop func()) {
-	l.subMu.Lock()
-	s := subscriber{ch: ch}
+	l.mu.Lock()
+	s := &subscriber{ch: ch}
 	l.subscriber = append(l.subscriber, s)
-	l.subMu.Unlock()
+	l.mu.Unlock()
 	return func() {
-		l.subMu.Lock()
-		defer l.subMu.Unlock()
-		for i := range l.subscriber {
-			if l.subscriber[i].ch == ch {
-				l.subscriber = append(l.subscriber[:i:i], l.subscriber[i+1:]...)
-				return
-			}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if i := slices.Index(l.subscriber, s); i >= 0 {
+			l.subscriber = slices.Delete(l.subscriber, i, i+1)
 		}
 	}
 }
@@ -427,17 +423,19 @@ func (l *Log) sanitizeFrom(after uint64) []Event {
 	if l.opts.Redact == nil && l.opts.Redactor == nil {
 		return events
 	}
+	limit := l.opts.EffectiveMaxPayloadBytes()
 	for i := range events {
 		events[i].Summary = l.redactString(events[i].Summary)
 		events[i].Reason = l.redactString(events[i].Reason)
 		if len(events[i].Payload) > 0 {
+			payload := redactedPayloadMask
 			if events[i].IsText {
-				events[i].Payload = []byte(l.redactString(string(events[i].Payload)))
+				payload = l.redactString(string(events[i].Payload))
 			} else {
-				events[i].Payload = []byte(redactedPayloadMask)
 				events[i].IsText = true
-				events[i].Truncated = false
 			}
+			events[i].Truncated = events[i].Truncated || len(payload) > limit
+			events[i].Payload = []byte(payload[:min(limit, len(payload))])
 		}
 	}
 	return events

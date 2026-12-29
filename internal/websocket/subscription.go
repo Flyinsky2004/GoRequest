@@ -103,6 +103,7 @@ type SubscriptionSnapshot struct {
 type Subscription struct {
 	cfg    SubscriptionConfig
 	red    *core.Redactor
+	redMu  *sync.Mutex // shared with the session before releasing the read pump
 	sender subscriptionSender
 	log    *stream.Log
 	done   <-chan struct{}
@@ -123,6 +124,7 @@ func newSubscription(cfg SubscriptionConfig, red *core.Redactor) *Subscription {
 	return &Subscription{
 		cfg:   cfg,
 		red:   red,
+		redMu: new(sync.Mutex),
 		ackCh: make(chan struct{}),
 		ops:   map[string]*SubscriptionOperation{},
 	}
@@ -146,12 +148,12 @@ func ConnectSubscription(ctx context.Context, opts Options, cfg SubscriptionConf
 	}
 	sub := newSubscription(cfg, opts.Redactor)
 	ready := make(chan struct{})
-	opts.FrameHandler = func(mt int, data []byte) {
+	opts.FrameHandlerWithSeq = func(mt int, data []byte, seq uint64) {
 		// Frames can only arrive after the dial succeeds; the session assigns
 		// itself before returning. Wait until ConnectSubscription attached the
 		// sender so a prompt connection_ack is never lost.
 		<-ready
-		sub.onFrame(mt, data)
+		sub.onFrame(mt, data, seq)
 	}
 	// Every retained inbound payload passes through the redactor: auth
 	// material may echo back from the server.
@@ -159,6 +161,7 @@ func ConnectSubscription(ctx context.Context, opts Options, cfg SubscriptionConf
 
 	sess, err := Connect(ctx, opts)
 	sub.sender = sess
+	sub.redMu = &sess.redMu
 	sub.log = sess.Events()
 	sub.done = sess.Done()
 	close(ready)
@@ -227,7 +230,7 @@ func (c *Subscription) sendInit(ctx context.Context) error {
 	if len(c.cfg.InitPayload) > 0 {
 		msg["payload"] = c.cfg.InitPayload
 		if sensitive {
-			registerJSONStrings(c.red, c.cfg.InitPayload)
+			c.registerSecrets(c.cfg.InitPayload)
 		}
 	}
 	body, err := json.Marshal(msg)
@@ -279,7 +282,7 @@ func (c *Subscription) signalAck(err error) {
 
 // onFrame is the transport callback. It runs on the session read pump and must
 // stay fast; protocol violations terminate the connection explicitly.
-func (c *Subscription) onFrame(mt int, data []byte) {
+func (c *Subscription) onFrame(mt int, data []byte, seq uint64) {
 	if mt != websocket.TextMessage {
 		c.protocolError("received a non-text message (type %d)", mt)
 		return
@@ -322,7 +325,7 @@ func (c *Subscription) onFrame(mt int, data []byte) {
 		c.pongsReceived++ // server pongs are expected only after our pings; count facts.
 		c.mu.Unlock()
 	case "next", "error", "complete":
-		c.route(env.Type, env.ID, env.Payload)
+		c.route(env.Type, env.ID, env.Payload, seq)
 	default:
 		c.protocolError("unknown message type %q", env.Type)
 	}
@@ -354,7 +357,7 @@ func (c *Subscription) replyPong(payload json.RawMessage) {
 
 // route delivers one operation-scoped message. Unknown/complete operation ids
 // are ignored with a fact, as the protocol permits.
-func (c *Subscription) route(typ, id string, payload json.RawMessage) {
+func (c *Subscription) route(typ, id string, payload json.RawMessage, seq uint64) {
 	if strings.TrimSpace(id) == "" {
 		c.protocolError("%s message has no id", typ)
 		return
@@ -368,18 +371,10 @@ func (c *Subscription) route(typ, id string, payload json.RawMessage) {
 	}
 	switch typ {
 	case "next":
-		seq := uint64(0)
-		if c.log != nil {
-			seq = uint64(c.log.Latest())
-		}
 		if !op.deliver(SubscriptionMessage{Type: "next", Payload: payload, Seq: seq, Time: time.Now().UTC()}) {
 			return
 		}
 	case "error":
-		seq := uint64(0)
-		if c.log != nil {
-			seq = uint64(c.log.Latest())
-		}
 		op.deliver(SubscriptionMessage{Type: "error", Payload: payload, Seq: seq, Time: time.Now().UTC()})
 		c.fact(stream.KindError, fmt.Sprintf("graphql operation %q returned errors: %s", id, c.payloadMessage(payload)))
 		op.complete()
@@ -406,10 +401,18 @@ func (c *Subscription) fact(kind stream.Kind, summary string) {
 	c.log.Append(stream.Event{Kind: kind, Direction: stream.DirNone, Summary: c.redact(summary)})
 }
 
+func (c *Subscription) registerSecrets(v any) {
+	c.redMu.Lock()
+	defer c.redMu.Unlock()
+	registerJSONStrings(c.red, v)
+}
+
 func (c *Subscription) redact(s string) string {
 	if c.red == nil {
 		return s
 	}
+	c.redMu.Lock()
+	defer c.redMu.Unlock()
 	return c.red.RedactString(s)
 }
 
@@ -490,7 +493,7 @@ func (c *Subscription) Subscribe(ctx context.Context, query, operationName strin
 		return nil, configErrorf("graphql subscribe message: %v", err)
 	}
 	if sensitive {
-		registerJSONStrings(c.red, json.RawMessage(vars))
+		c.registerSecrets(json.RawMessage(vars))
 	}
 	if err := c.sender.SendText(ctx, string(body), sensitive); err != nil {
 		c.removeOp(id)

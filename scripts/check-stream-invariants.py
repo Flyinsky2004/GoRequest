@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Executable bounded model checker for GoRequest stream.Log and protocolrun invariants.
 
+GR52-prefixed IDs replay historical behavior. Current checks use GR65.
 Standard library only. Does not touch network, filesystem, or user data.
 
 Exit status contract (per GR52-I):
@@ -18,10 +19,10 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import sys
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Iterable, List, Optional, Sequence, Set, Tuple
 
 UINT64_MOD = 1 << 64
 UINT64_MAX = UINT64_MOD - 1
@@ -140,7 +141,7 @@ def bfs_check(
 
 
 # ============================================================================
-# Model A: Sequential internal/stream.Log (stream.go:207-444)
+# Model A: Sequential internal/stream.Log
 # ============================================================================
 
 @dataclass(frozen=True)
@@ -179,13 +180,13 @@ def seq_apply_redaction(
     sensitive: bool,
     caller_truncated: bool,
 ) -> Tuple[int, bool, bool, int]:
-    """Mirrors Log.applyRedactionLocked (internal/stream/stream.go:294-313)."""
+    """Mirrors Log.applyRedactionLocked."""
     if not sensitive or not state.has_redactor:
         return payload_len, is_text, caller_truncated, 0
     if payload_len == 0:
         return 0, is_text, caller_truncated, 1
     if not is_text:
-        # ev.Payload = []byte("***") (len 3), ev.IsText = true, ev.Truncated = false
+        # Binary masking. GR52 cleared the flag here; GR65 recomputes it below.
         return 3, True, False, 1
     if state.redact_mode == "expand10":
         return 10, True, caller_truncated, 1
@@ -200,23 +201,21 @@ def seq_append(
     is_text: bool,
     sensitive: bool,
     caller_truncated: bool,
+    *, historical: bool = False,
 ) -> SeqLogState:
-    """Mirrors Log.Append (internal/stream/stream.go:251-279)."""
-    seq = st.next_seq
-    next_seq = (st.next_seq + 1) & UINT64_MAX
+    """GR65 reserves zero even on a zero-value Log or after uint64 wrap."""
+    seq = st.next_seq if historical else (st.next_seq or 1)
+    next_seq = (seq + 1) & UINT64_MAX
     appended = (st.appended + 1) & UINT64_MAX
 
-    # applyRedactionLocked (lines 294-313)
     cur_len, cur_text, cur_trunc, sens_inc = seq_apply_redaction(
         st, payload_len, is_text, sensitive, caller_truncated
     )
     sensitive_cnt = (st.sensitive_cnt + sens_inc) & UINT64_MAX
 
-    # applyBoundLocked (lines 317-324): NOTE does NOT clear cur_trunc when cur_len <= max
-    trunc_inc = 0
-    if cur_len > st.max_payload:
-        cur_trunc = True
-        trunc_inc = 1
+    # Only the historical implementation can retain a stale input flag.
+    trunc_inc = int(cur_len > st.max_payload)
+    cur_trunc = bool(trunc_inc) or (historical and cur_trunc)
     stored_len = min(st.max_payload, cur_len)
     truncated_cnt = (st.truncated_cnt + trunc_inc) & UINT64_MAX
 
@@ -257,7 +256,7 @@ def seq_append(
 
 
 def seq_snapshot_from(st: SeqLogState, after: int) -> Tuple[SeqEvent, ...]:
-    """Mirrors Log.snapshotFrom (internal/stream/stream.go:372-382)."""
+    """Mirrors Log.snapshotFrom."""
     start = 0
     while start < len(st.events) and st.events[start].seq <= after:
         start += 1
@@ -265,12 +264,12 @@ def seq_snapshot_from(st: SeqLogState, after: int) -> Tuple[SeqEvent, ...]:
 
 
 def seq_snapshot(st: SeqLogState) -> Tuple[SeqEvent, ...]:
-    """Mirrors Log.Snapshot() -> snapshotFrom(0) (stream.go:364)."""
+    """Mirrors Log.Snapshot() -> snapshotFrom(0)."""
     return seq_snapshot_from(st, 0)
 
 
 def seq_latest(st: SeqLogState) -> int:
-    """Mirrors Log.Latest() (stream.go:385-392)."""
+    """Mirrors Log.Latest()."""
     if len(st.events) == 0:
         return 0
     return st.events[-1].seq
@@ -287,7 +286,7 @@ def check_i01_retention_and_conservation(max_states: int) -> CheckResult:
             events=(),
             history_seqs=(),
             total_appends=0,
-            next_seq=0,
+            next_seq=1,
             appended=0,
             overflowed=0,
             truncated_cnt=0,
@@ -295,7 +294,7 @@ def check_i01_retention_and_conservation(max_states: int) -> CheckResult:
             last_overflow=0,
             max_ops=8,
         )
-        inits.append((f"Init(cap={cap},maxPayload=4,next=0)", st))
+        inits.append((f"Init(cap={cap},maxPayload=4,next=1)", st))
 
     def steps(st: SeqLogState) -> Iterable[Tuple[str, SeqLogState]]:
         if st.total_appends >= st.max_ops:
@@ -328,7 +327,7 @@ def check_i01_retention_and_conservation(max_states: int) -> CheckResult:
         title="stream.Log bounded ring retention, exact suffix & conservation (N < 2^64)",
         model="Sequential stream.Log",
         expect="HOLD",
-        scope="cap in {1,2,3}, maxOps=8, payloads in {(2,T,F),(6,T,T),(5,F,T)}, next_init=0",
+        scope="cap in {1,2,3}, maxOps=8, payloads in {(2,T,F),(6,T,T),(5,F,T)}, next_init=1",
         initial_states=inits,
         step_fn=steps,
         predicate_fn=pred,
@@ -347,7 +346,7 @@ def check_i02_sequence_contiguity_and_counters(max_states: int) -> CheckResult:
             events=(),
             history_seqs=(),
             total_appends=0,
-            next_seq=0,
+            next_seq=1,
             appended=0,
             overflowed=0,
             truncated_cnt=0,
@@ -355,7 +354,7 @@ def check_i02_sequence_contiguity_and_counters(max_states: int) -> CheckResult:
             last_overflow=0,
             max_ops=7,
         )
-        inits.append((f"Init(cap={cap},next=0)", st))
+        inits.append((f"Init(cap={cap},next=1)", st))
 
     def steps(st: SeqLogState) -> Iterable[Tuple[str, SeqLogState]]:
         if st.total_appends >= st.max_ops:
@@ -367,12 +366,12 @@ def check_i02_sequence_contiguity_and_counters(max_states: int) -> CheckResult:
             )
 
     def pred(st: SeqLogState) -> Optional[str]:
-        if st.next_seq != st.appended:
-            return f"next={st.next_seq} != appended={st.appended}"
+        if st.next_seq != ((st.appended + 1) & UINT64_MAX):
+            return f"next={st.next_seq} != 1 + appended={st.appended}"
         for i, ev in enumerate(st.events):
-            want_seq = st.overflowed + i
+            want_seq = 1 + st.overflowed + i
             if ev.seq != want_seq:
-                return f"events[{i}].Seq={ev.seq} != overflowed+i={want_seq}"
+                return f"events[{i}].Seq={ev.seq} != 1+overflowed+i={want_seq}"
         for i in range(len(st.events) - 1):
             if st.events[i + 1].seq != st.events[i].seq + 1:
                 return f"non-contiguous seq at {i}: {st.events[i].seq}, {st.events[i+1].seq}"
@@ -389,7 +388,7 @@ def check_i02_sequence_contiguity_and_counters(max_states: int) -> CheckResult:
         title="stream.Log sequence contiguity, counter dominance & LastOverflow sentinel (N < 2^64)",
         model="Sequential stream.Log",
         expect="HOLD",
-        scope="cap in {1,2,3}, maxOps=7, next_init=0",
+        scope="cap in {1,2,3}, maxOps=7, next_init=1",
         initial_states=inits,
         step_fn=steps,
         predicate_fn=pred,
@@ -398,8 +397,8 @@ def check_i02_sequence_contiguity_and_counters(max_states: int) -> CheckResult:
 
 
 def check_i02_uint64_wrap_boundary(max_states: int) -> CheckResult:
-    """Starts at a synthetic near-wrap state (next = appended = 2^64 - 2, cap = 2)
-    representing 2^64 - 2 prior appends, then explores 3 more appends."""
+    """Starts at a synthetic near-wrap state (next = 2^64 - 2, cap = 2)
+    representing 2^64 - 3 prior appends, then explores up to 4 more."""
     near_max = UINT64_MAX - 1  # 2^64 - 2
     cap = 2
     prior_events = (
@@ -415,8 +414,8 @@ def check_i02_uint64_wrap_boundary(max_states: int) -> CheckResult:
         history_seqs=(near_max - 2, near_max - 1),
         total_appends=0,
         next_seq=near_max,
-        appended=near_max,
-        overflowed=near_max - cap,
+        appended=near_max - 1,
+        overflowed=near_max - 1 - cap,
         truncated_cnt=0,
         sensitive_cnt=0,
         last_overflow=near_max - 1,
@@ -445,10 +444,10 @@ def check_i02_uint64_wrap_boundary(max_states: int) -> CheckResult:
 
     return bfs_check(
         inv_id="I-02-u64",
-        title="stream.Log uint64 wraparound breaks strict Seq monotonicity & LastOverflow sentinel",
+        title="stream.Log uint64 wraparound breaks strict Seq monotonicity even with zero reserved",
         model="Sequential stream.Log (near uint64 max)",
         expect="COUNTEREXAMPLE",
-        scope="cap=2, synthetic start next=appended=2^64-2, up to 4 appends",
+        scope="cap=2, synthetic start next=2^64-2, up to 4 appends",
         initial_states=[(f"Init(cap=2,next=2^64-2)", init)],
         step_fn=steps,
         predicate_fn=pred,
@@ -457,7 +456,7 @@ def check_i02_uint64_wrap_boundary(max_states: int) -> CheckResult:
 
 
 def check_i03_first_append_cursor_zero(max_states: int) -> CheckResult:
-    """Checks Snapshot()/SnapshotSince(0)/Latest() contract against actual 0-based Seq."""
+    """Checks Snapshot()/SnapshotSince(0)/Latest() contract against historical 0-based Seq."""
     inits = []
     for cap in (1, 2, 3):
         st = SeqLogState(
@@ -481,7 +480,7 @@ def check_i03_first_append_cursor_zero(max_states: int) -> CheckResult:
     def steps(st: SeqLogState) -> Iterable[Tuple[str, SeqLogState]]:
         if st.total_appends >= st.max_ops:
             return
-        yield ("Append(len=1)", seq_append(st, 1, True, False, False))
+        yield ("Append(len=1)", seq_append(st, 1, True, False, False, historical=True))
 
     def pred(st: SeqLogState) -> Optional[str]:
         snap = seq_snapshot(st)
@@ -498,11 +497,11 @@ def check_i03_first_append_cursor_zero(max_states: int) -> CheckResult:
         return None
 
     return bfs_check(
-        inv_id="I-03",
+        inv_id="GR52-I-03",
         title="stream.Log first Append (Seq=0) dropped by Snapshot()/SnapshotSince(0) & collides with Latest()==0",
         model="Sequential stream.Log",
         expect="COUNTEREXAMPLE",
-        scope="cap in {1,2,3}, maxOps=4, next_init=0 (exact stream.go:234,256,364,376,388)",
+        scope="cap in {1,2,3}, maxOps=4, next_init=0 (GR52 stream.go:234,256,364,376,388)",
         initial_states=inits,
         step_fn=steps,
         predicate_fn=pred,
@@ -510,9 +509,8 @@ def check_i03_first_append_cursor_zero(max_states: int) -> CheckResult:
     )
 
 
-def check_i03_counterfactual_one_based(max_states: int) -> CheckResult:
-    """Counterfactual check: if next_seq initialized to 1 (not current code),
-    Snapshot()/SnapshotSince(0)/Latest() satisfy full cursor contract."""
+def check_i03_one_based(max_states: int) -> CheckResult:
+    """Both constructors must issue sequence 1 first."""
     inits = []
     for cap in (1, 2, 3):
         st = SeqLogState(
@@ -531,7 +529,8 @@ def check_i03_counterfactual_one_based(max_states: int) -> CheckResult:
             last_overflow=0,
             max_ops=6,
         )
-        inits.append((f"InitCounterfactual(cap={cap},next=1)", st))
+        inits.append((f"NewLog(cap={cap},next=1)", st))
+        inits.append((f"ZeroValue(cap={cap},next=0)", replace(st, next_seq=0)))
 
     def steps(st: SeqLogState) -> Iterable[Tuple[str, SeqLogState]]:
         if st.total_appends >= st.max_ops:
@@ -542,7 +541,7 @@ def check_i03_counterfactual_one_based(max_states: int) -> CheckResult:
         snap = seq_snapshot(st)
         if len(snap) != len(st.events):
             return f"Snapshot() len={len(snap)} != retained={len(st.events)}"
-        if (st.appended == 0) != (seq_latest(st) == 0):
+        if seq_latest(st) != st.appended:
             return f"Latest() sentinel broken: appended={st.appended}, latest={seq_latest(st)}"
         # For every cursor cur in [0..next_seq], SnapshotSince(cur) equals retained events with seq > cur
         for cur in range(0, st.next_seq + 1):
@@ -553,11 +552,11 @@ def check_i03_counterfactual_one_based(max_states: int) -> CheckResult:
         return None
 
     return bfs_check(
-        inv_id="I-03-fix",
-        title="[Counterfactual] 1-based next_seq=1 restores Snapshot()/SnapshotSince(0)/Latest() contract",
-        model="Sequential stream.Log (counterfactual next_init=1)",
+        inv_id="I-03",
+        title="One-based Snapshot()/SnapshotSince(0)/Latest() contract",
+        model="Sequential stream.Log",
         expect="HOLD",
-        scope="cap in {1,2,3}, maxOps=6, counterfactual next_init=1 (NOT current code)",
+        scope="cap in {1,2,3}, maxOps=6, next_init in {0,1} (scaled capacity)",
         initial_states=inits,
         step_fn=steps,
         predicate_fn=pred,
@@ -566,7 +565,7 @@ def check_i03_counterfactual_one_based(max_states: int) -> CheckResult:
 
 
 def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, ...]:
-    # I-05a: caller-supplied Truncated=true not cleared when payload <= max
+    # I-05a: stale caller flag, historically retained for small payloads
     init_a = SeqLogState(
         capacity=2,
         max_payload=4,
@@ -575,7 +574,7 @@ def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, ..
         events=(),
         history_seqs=(),
         total_appends=0,
-        next_seq=0,
+        next_seq=1,
         appended=0,
         overflowed=0,
         truncated_cnt=0,
@@ -584,13 +583,13 @@ def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, ..
         max_ops=2,
     )
 
-    def steps_a(st: SeqLogState) -> Iterable[Tuple[str, SeqLogState]]:
+    def steps_a(st: SeqLogState, historical: bool = False) -> Iterable[Tuple[str, SeqLogState]]:
         if st.total_appends >= st.max_ops:
             return
         for caller_trunc in (False, True):
             yield (
                 f"Append(len=2,text=True,sens=False,callerTruncated={caller_trunc})",
-                seq_append(st, 2, True, False, caller_trunc),
+                seq_append(st, 2, True, False, caller_trunc, historical=historical),
             )
 
     def pred_a(st: SeqLogState) -> Optional[str]:
@@ -602,29 +601,40 @@ def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, ..
             )
         return None
 
-    res_a = bfs_check(
-        inv_id="I-05a",
+    old_a = bfs_check(
+        inv_id="GR52-I-05a",
         title="stream.Log does not clear caller-supplied ev.Truncated=true when len <= MaxPayloadBytes",
         model="Sequential stream.Log",
         expect="COUNTEREXAMPLE",
         scope="cap=2, maxPayload=4, no redactor, callerTruncated in {False, True}",
-        initial_states=[("Init(cap=2,maxPayload=4)", init_a)],
+        initial_states=[("Init(cap=2,maxPayload=4)", replace(init_a, next_seq=0))],
+        step_fn=lambda st: steps_a(st, historical=True),
+        predicate_fn=pred_a,
+        max_states=max_states,
+    )
+    res_a = bfs_check(
+        inv_id="I-05a",
+        title="Stale Truncated inputs cannot inflate retained truncation flags",
+        model="Sequential stream.Log",
+        expect="HOLD",
+        scope=old_a.scope,
+        initial_states=[("NewLog(cap=2,maxPayload=4)", init_a)],
         step_fn=steps_a,
         predicate_fn=pred_a,
         max_states=max_states,
     )
 
     # I-05b: distinguishes the original-byte assumption (ev.Truncated == (PayloadLen > MaxPayloadBytes))
-    # from the implementation's actual post-redaction bound contract (stream.go:260-264, 315-324).
+    # from the implementation's actual post-redaction bound contract.
     # Does NOT presuppose a product bug: documents the exact divergence between those two specs.
     inits_b = [
         (
             "Init(cap=2,maxPayload=4,redact=expand10)",
-            SeqLogState(2, 4, True, "expand10", (), (), 0, 0, 0, 0, 0, 0, 0, 2),
+            SeqLogState(2, 4, True, "expand10", (), (), 0, 1, 0, 0, 0, 0, 0, 2),
         ),
         (
             "Init(cap=2,maxPayload=2,redact=same)",
-            SeqLogState(2, 2, True, "same", (), (), 0, 0, 0, 0, 0, 0, 0, 2),
+            SeqLogState(2, 2, True, "same", (), (), 0, 1, 0, 0, 0, 0, 0, 2),
         ),
     ]
 
@@ -663,7 +673,7 @@ def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, ..
     inits_c = [
         (
             f"Init(cap=2,maxPayload={mp},redact={rm})",
-            SeqLogState(2, mp, rm != "none", rm, (), (), 0, 0, 0, 0, 0, 0, 0, 4),
+            SeqLogState(2, mp, rm != "none", rm, (), (), 0, 1, 0, 0, 0, 0, 0, 4),
         )
         for mp in (1, 2, 4)
         for rm in ("none", "same", "expand10", "shrink1")
@@ -673,20 +683,28 @@ def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, ..
         if st.total_appends >= st.max_ops:
             return
         for plen, txt, sens in ((0, True, False), (1, False, True), (2, True, True), (8, True, False)):
-            yield (
-                f"Append(origLen={plen},isText={txt},sens={sens})",
-                seq_append(st, plen, txt, sens, False),
-            )
+            for flag in (False, True):
+                yield (
+                    f"Append(origLen={plen},isText={txt},sens={sens},callerTruncated={flag})",
+                    seq_append(st, plen, txt, sens, flag),
+                )
 
     def pred_c(st: SeqLogState) -> Optional[str]:
         for ev in st.events:
-            if ev.stored_len > st.max_payload:
-                return f"stored payload {ev.stored_len} > max_payload {st.max_payload}"
+            if ev.stored_len != min(ev.post_redacted_len, st.max_payload):
+                return f"wrong stored payload length {ev.stored_len} for {ev}"
+            # sanitizeFrom redacts the retained preview again, on a copy.
+            size = ev.stored_len
+            if size and st.has_redactor:
+                size, _, _, _ = seq_apply_redaction(st, size, ev.is_text, True, ev.truncated)
+            preview = min(size, st.max_payload)
+            if preview > st.max_payload:
+                return f"sanitized payload {preview} > max_payload {st.max_payload}"
         return None
 
     res_c = bfs_check(
         inv_id="I-05c",
-        title="stream.Log retained event payload length never exceeds EffectiveMaxPayloadBytes()",
+        title="Retained and sanitized previews respect EffectiveMaxPayloadBytes()",
         model="Sequential stream.Log",
         expect="HOLD",
         scope="cap=2, maxPayload in {1,2,4}, redactor in {none,same,expand10,shrink1}, maxOps=4",
@@ -696,7 +714,7 @@ def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, ..
         max_states=max_states,
     )
 
-    # I-05d: actual post-redaction truncation contract HOLDS when caller passes ev.Truncated=False
+    # I-05d: recompute after redaction regardless of input flag.
     def pred_d(st: SeqLogState) -> Optional[str]:
         for ev in st.events:
             want_trunc = ev.post_redacted_len > st.max_payload
@@ -709,33 +727,33 @@ def check_i05_truncation_and_redaction(max_states: int) -> Tuple[CheckResult, ..
 
     res_d = bfs_check(
         inv_id="I-05d",
-        title="Actual post-redaction truncation contract (ev.Truncated == (postRedactedLen > Max)) holds when callerTruncated=False",
+        title="Actual post-redaction truncation contract (ev.Truncated == (postRedactedLen > Max)) holds for either input flag",
         model="Sequential stream.Log",
         expect="HOLD",
-        scope="cap=2, maxPayload in {1,2,4}, redactor in {none,same,expand10,shrink1}, callerTruncated=False, maxOps=4",
+        scope="cap=2, maxPayload in {1,2,4}, redactor in {none,same,expand10,shrink1}, callerTruncated in {False,True}, maxOps=4",
         initial_states=inits_c,
         step_fn=steps_c,
         predicate_fn=pred_d,
         max_states=max_states,
     )
-    return res_a, res_b, res_c, res_d
+    return old_a, res_a, res_b, res_c, res_d
 
 
 # ============================================================================
-# Model A2: Subscribe / stop() identity model (stream.go:346-361)
+# Model A2: Subscribe / stop() identity model
 # ============================================================================
 
 @dataclass(frozen=True)
 class SubTableState:
-    # subscriber slice holds channel IDs (matching stream.go:355 comparison `subscriber[i].ch == ch`)
-    subs: Tuple[str, ...]
-    # handles[h_id] = (channel_id, stopped_by_caller_count)
+    # Each entry identifies both the registration and its channel.
+    subs: Tuple[Tuple[int, str], ...]
+    # (registration, channel, number of stop calls)
     handles: Tuple[Tuple[int, str, int], ...]
     next_handle: int
     ops: int
 
 
-def check_i06_subscribe_stop_idempotency(max_states: int) -> CheckResult:
+def check_i06_subscribe_stop_idempotency(max_states: int, historical: bool = False) -> CheckResult:
     init = SubTableState(subs=(), handles=(), next_handle=1, ops=0)
 
     def steps(st: SubTableState) -> Iterable[Tuple[str, SubTableState]]:
@@ -748,7 +766,7 @@ def check_i06_subscribe_stop_idempotency(max_states: int) -> CheckResult:
                 yield (
                     f"h{h}=Subscribe({ch})",
                     SubTableState(
-                        subs=st.subs + (ch,),
+                        subs=st.subs + ((h, ch),),
                         handles=st.handles + ((h, ch, 0),),
                         next_handle=h + 1,
                         ops=st.ops + 1,
@@ -758,10 +776,10 @@ def check_i06_subscribe_stop_idempotency(max_states: int) -> CheckResult:
         for idx, (h, ch, cnt) in enumerate(st.handles):
             if cnt >= 2:
                 continue
-            # stream.go:354-359: removes FIRST entry matching ch
             new_subs = list(st.subs)
-            for i, s_ch in enumerate(new_subs):
-                if s_ch == ch:
+            for i, (reg, s_ch) in enumerate(new_subs):
+                matches = s_ch == ch if historical else reg == h
+                if matches:
                     del new_subs[i]
                     break
             new_handles = list(st.handles)
@@ -777,26 +795,19 @@ def check_i06_subscribe_stop_idempotency(max_states: int) -> CheckResult:
             )
 
     def pred(st: SubTableState) -> Optional[str]:
-        # Active handles = handles whose stop() was called 0 times
-        active_by_ch: Dict[str, int] = {}
-        for _, ch, cnt in st.handles:
-            if cnt == 0:
-                active_by_ch[ch] = active_by_ch.get(ch, 0) + 1
-        actual_by_ch: Dict[str, int] = {}
-        for ch in st.subs:
-            actual_by_ch[ch] = actual_by_ch.get(ch, 0) + 1
-        if actual_by_ch != active_by_ch:
-            return (
-                f"duplicate stop() evicted sibling subscription: active_handles={active_by_ch} "
-                f"!= subscriber_slice={actual_by_ch} (handles={st.handles})"
-            )
+        active = tuple((h, ch) for h, ch, cnt in st.handles if cnt == 0)
+        # GR52 compared channel multiplicities; GR65 checks registration identity too.
+        if historical and sorted(ch for _, ch in active) == sorted(ch for _, ch in st.subs):
+            return None
+        if st.subs != active:
+            return f"active registrations {active} != subscriber slice {st.subs}"
         return None
 
     return bfs_check(
-        inv_id="I-06",
-        title="stream.Log Subscribe/stop() removes by channel equality; repeat stop() cancels sibling subscription",
-        model="Sequential stream.Log Subscribe table",
-        expect="COUNTEREXAMPLE",
+        inv_id="GR52-I-06" if historical else "I-06",
+        title="Repeated stop removes only its own registration",
+        model="Channel equality (historical)" if historical else "Registration identity",
+        expect="COUNTEREXAMPLE" if historical else "HOLD",
         scope="channels in {chA, chB}, up to 3 handles, up to 2 stop() calls per handle, maxOps=5",
         initial_states=[("Init(subs=[])", init)],
         step_fn=steps,
@@ -806,7 +817,7 @@ def check_i06_subscribe_stop_idempotency(max_states: int) -> CheckResult:
 
 
 # ============================================================================
-# Model B: Concurrent Two-Lock stream.Log (stream.go:251-279, 328-361, 402-414)
+# Historical model B: GR52 concurrent two-lock stream.Log (stream.go:251-279, 328-361, 402-414)
 # Explicitly models l.mu and l.subMu as TWO SEPARATE LOCKS with explicit PCs
 # and real held-lock intermediate states (never collapsing two locks into one step).
 # ============================================================================
@@ -1048,7 +1059,7 @@ def two_lock_step(st: TwoLockLogState, allow_observer: bool) -> Iterable[Tuple[s
         )
 
 
-def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
+def check_i04_history_and_frame_delivery(max_states: int) -> Tuple[CheckResult, ...]:
     # I-04a: Out-of-order subscriber delivery under 2 concurrent Appenders
     init_a = TwoLockLogState(
         mu_owner=None,
@@ -1076,7 +1087,7 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
         return None
 
     res_a = bfs_check(
-        inv_id="I-04a",
+        inv_id="GR52-I-04a",
         title="Two-lock Append (mu then subMu) delivers non-monotonic Seqs to subscriber under 2 concurrent appenders",
         model="Concurrent Two-Lock stream.Log",
         expect="COUNTEREXAMPLE",
@@ -1112,7 +1123,7 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
         return None
 
     res_b = bfs_check(
-        inv_id="I-04b",
+        inv_id="GR52-I-04b",
         title="Two-lock Append exposes transient Stats() gap where Appended > delivered + SubscriberDrops",
         model="Concurrent Two-Lock stream.Log",
         expect="COUNTEREXAMPLE",
@@ -1161,7 +1172,7 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
         for sc in (0, 1, 2)
     ]
     res_c = bfs_check(
-        inv_id="I-04c",
+        inv_id="GR52-I-04c",
         title="Two-lock stream.Log deadlock-free (open ch, terminating non-reentrant Redact) & quiescent global delivery+drops==Appended (exact 1 unchanged reg)",
         model="Concurrent Two-Lock stream.Log",
         expect="HOLD",
@@ -1177,7 +1188,7 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
     class FrameLatestState:
         next_seq: int
         latest_seq: int
-        read_pc: str  # "RECV" | "READ_LATEST" | "DONE"
+        read_pc: str  # "RECV" | "CALLBACK" | "DONE"
         read_event_seq: Optional[int]
         stamped_msg_seq: Optional[int]
         send_pc: str  # "SEND" | "DONE"
@@ -1193,22 +1204,23 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
         send_event_seq=None,
     )
 
-    def steps_d(st: FrameLatestState) -> Iterable[Tuple[str, FrameLatestState]]:
+    def steps_d(st: FrameLatestState, with_seq: bool = False) -> Iterable[Tuple[str, FrameLatestState]]:
         if st.read_pc == "RECV":
             seq = st.next_seq
             yield (
                 f"ReadPump:log.Append(KindReceive)->Seq={seq}",
-                FrameLatestState(seq + 1, seq, "READ_LATEST", seq, None, st.send_pc, st.send_event_seq),
+                FrameLatestState(seq + 1, seq, "CALLBACK", seq, None, st.send_pc, st.send_event_seq),
             )
-        elif st.read_pc == "READ_LATEST":
+        elif st.read_pc == "CALLBACK":
             yield (
-                f"ReadPump:FrameHandler->Events().Latest()={st.latest_seq}",
+                (f"ReadPump:FrameHandlerWithSeq({st.read_event_seq})" if with_seq
+                 else f"ReadPump:FrameHandler->Events().Latest()={st.latest_seq}"),
                 FrameLatestState(
                     st.next_seq,
                     st.latest_seq,
                     "DONE",
                     st.read_event_seq,
-                    st.latest_seq,
+                    st.read_event_seq if with_seq else st.latest_seq,
                     st.send_pc,
                     st.send_event_seq,
                 ),
@@ -1221,7 +1233,7 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
             )
 
     def pred_d(st: FrameLatestState) -> Optional[str]:
-        if st.stamped_msg_seq is not None and st.stamped_msg_seq != st.read_event_seq:
+        if st.read_pc == "DONE" and st.stamped_msg_seq != st.read_event_seq:
             return (
                 f"FrameHandler stamped Message.Seq={st.stamped_msg_seq} (from concurrent Send Seq={st.send_event_seq}) "
                 f"instead of inbound Receive event Seq={st.read_event_seq}"
@@ -1229,7 +1241,7 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
         return None
 
     res_d = bfs_check(
-        inv_id="I-04d",
+        inv_id="GR52-I-04d",
         title="WebSocketTransport/Subscription FrameHandler reading Events().Latest() can misattribute concurrent Send Seq",
         model="Concurrent Session ReadPump + Caller Send",
         expect="COUNTEREXAMPLE",
@@ -1240,7 +1252,19 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
         max_states=max_states,
     )
 
-    # I-04e: Subscribe-then-Snapshot vs Append duplicate delivery across two-lock gap
+    current_d = bfs_check(
+        inv_id="I-04d",
+        title="FrameHandlerWithSeq keeps the receive event sequence across a concurrent send",
+        model="Session read pump + GraphQL subscription (excludes legacy protocolrun)",
+        expect="HOLD",
+        scope="one receive and one send after connecting and open",
+        initial_states=[("Init(next_seq=3,latest=2)", replace(init_d, next_seq=3, latest_seq=2))],
+        step_fn=lambda st: steps_d(st, with_seq=True),
+        predicate_fn=pred_d,
+        max_states=max_states,
+    )
+
+    # I-04e: historical split commit vs current single critical section.
     @dataclass(frozen=True)
     class SubSnapState:
         app_pc: str  # "IDLE" | "AFTER_MU" | "DONE"
@@ -1252,8 +1276,13 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
 
     init_e = SubSnapState("IDLE", "IDLE", (0,), False, (), ())  # Seq=0 already present; next append is Seq=1
 
-    def steps_e(st: SubSnapState) -> Iterable[Tuple[str, SubSnapState]]:
-        if st.app_pc == "IDLE":
+    def steps_e(st: SubSnapState, single_lock: bool = False) -> Iterable[Tuple[str, SubSnapState]]:
+        if st.app_pc == "IDLE" and single_lock:
+            yield (
+                "Appender:Append(Seq=1) including notify",
+                replace(st, app_pc="DONE", events=(1,), ch_seen=(1,) if st.sub_registered else ()),
+            )
+        elif st.app_pc == "IDLE":
             yield (
                 "Appender:lock(mu)->commit(Seq=1)->unlock(mu)",
                 SubSnapState("AFTER_MU", st.cons_pc, st.events + (1,), st.sub_registered, st.snap_seen, st.ch_seen),
@@ -1270,7 +1299,7 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
                 SubSnapState(st.app_pc, "SUBSCRIBED", st.events, True, st.snap_seen, st.ch_seen),
             )
         elif st.cons_pc == "SUBSCRIBED":
-            # Snapshot() returns events with seq > 0 (stream.go:364)
+            # Snapshot() returns events with seq > 0
             snap = tuple(s for s in st.events if s > 0)
             yield (
                 f"Consumer:Snapshot()->{list(snap)}",
@@ -1288,13 +1317,25 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
         return None
 
     res_e = bfs_check(
-        inv_id="I-04e",
+        inv_id="GR52-I-04e",
         title="Subscribe-then-Snapshot can observe duplicate Seq across Append's two-lock gap (dedup required)",
         model="Concurrent Two-Lock stream.Log (Append vs Subscribe+Snapshot)",
         expect="COUNTEREXAMPLE",
         scope="1 Appender (Seq=1) + 1 Consumer doing Subscribe(ch) then Snapshot()",
         initial_states=[("Init(events=[0],next=1)", init_e)],
         step_fn=steps_e,
+        predicate_fn=pred_e,
+        max_states=max_states,
+    )
+
+    current_e = bfs_check(
+        inv_id="I-04e",
+        title="An append between Subscribe and Snapshot is observed twice",
+        model="Single-lock stream.Log",
+        expect="COUNTEREXAMPLE",
+        scope=res_e.scope,
+        initial_states=[("Init(events=[],next=1)", replace(init_e, events=()))],
+        step_fn=lambda st: steps_e(st, single_lock=True),
         predicate_fn=pred_e,
         max_states=max_states,
     )
@@ -1321,7 +1362,7 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
         events=(),
         evicted_seqs=(),
         evicted_before_snap=(),
-        next_seq=1,  # start at Seq=1 to isolate channel-full + ring-eviction loss from I-03 (Seq=0)
+        next_seq=1,
         max_seq=2,
         cons_pc="IDLE",
         snap_seen=(),
@@ -1425,14 +1466,91 @@ def check_i04_concurrent_two_lock(max_states: int) -> Tuple[CheckResult, ...]:
         title="Subscribe-then-Snapshot is NOT lossless when subscriber channel is full and ring evicts before Snapshot",
         model="Concurrent stream.Log (Bounded Ring + Bounded Subscriber Channel)",
         expect="COUNTEREXAMPLE",
-        scope="ring_cap=1, sub_cap=0, Seq in {1,2} (excluding I-03 Seq=0), Subscribe before Appends then Snapshot",
+        scope="ring_cap=1, sub_cap=0, Seq in {1,2}, Subscribe before Appends then Snapshot",
         initial_states=[("Init(ringCap=1,subCap=0,next=1)", init_f)],
         step_fn=steps_f,
         predicate_fn=pred_f,
         max_states=max_states,
     )
 
-    return res_a, res_b, res_c, res_d, res_e, res_f
+    return res_a, res_b, res_c, res_d, current_d, res_e, current_e, res_f
+
+
+@dataclass(frozen=True)
+class SingleLockState:
+    # One fixed registration, no channel reader. Ring eviction is orthogonal
+    # to notification order and checked separately in I-01 and I-04f.
+    capacity: int
+    pending: Tuple[str, ...] = ("T1", "T2")
+    owner: Optional[str] = None
+    appended: int = 0
+    delivered: Tuple[int, ...] = ()
+    drops: int = 0
+    observed: Optional[Tuple[int, int, int]] = None
+
+
+def single_lock_steps(st: SingleLockState) -> Iterable[Tuple[str, SingleLockState]]:
+    if st.owner is None:
+        for writer in st.pending:
+            pending = tuple(w for w in st.pending if w != writer)
+            yield f"{writer}:lock(mu)", replace(st, pending=pending, owner=writer)
+        if st.observed is None:
+            obs = (st.appended, st.drops, len(st.delivered))
+            yield f"Stats{obs}", replace(st, observed=obs)
+    elif st.appended == len(st.delivered) + st.drops:
+        # Keep the intermediate state explicit. No other writer or Stats
+        # can proceed while notifyLocked is still pending.
+        seq = st.appended + 1
+        yield f"{st.owner}:commit({seq})", replace(st, appended=seq)
+    elif len(st.delivered) < st.capacity:
+        yield f"{st.owner}:send+unlock", replace(
+            st, delivered=st.delivered + (st.appended,), owner=None
+        )
+    else:
+        yield f"{st.owner}:drop+unlock", replace(st, drops=st.drops + 1, owner=None)
+
+
+def check_i04_single_lock(max_states: int) -> Tuple[CheckResult, ...]:
+    def order(st: SingleLockState) -> Optional[str]:
+        if st.delivered != tuple(range(1, len(st.delivered) + 1)):
+            return f"out-of-order delivery {st.delivered}"
+        return None
+
+    def observation(st: SingleLockState) -> Optional[str]:
+        if st.observed is not None:
+            appended, dropped, delivered = st.observed
+            if delivered + dropped != appended:
+                return f"inconsistent Stats observation {st.observed}"
+        return None
+
+    def progress(st: SingleLockState) -> Optional[str]:
+        if st.owner is not None or st.pending:
+            if not any(single_lock_steps(st)):
+                return f"deadlock {st}"
+        elif st.appended != 2 or len(st.delivered) != min(2, st.capacity) or (
+            len(st.delivered) + st.drops != st.appended
+        ):
+            return f"quiescent accounting failure {st}"
+        return None
+
+    return tuple(
+        bfs_check(
+            inv_id=inv_id,
+            title=title,
+            model="Single-lock stream.Log",
+            expect="HOLD",
+            scope="2 writers, 1 Stats, one fixed open channel (cap 0/1/2), no reader, terminating non-reentrant Redact",
+            initial_states=[(f"Init(subCap={cap})", SingleLockState(cap)) for cap in (0, 1, 2)],
+            step_fn=single_lock_steps,
+            predicate_fn=predicate,
+            max_states=max_states,
+        )
+        for inv_id, title, predicate in (
+            ("I-04a", "Sequence-ordered live delivery", order),
+            ("I-04b", "Stats includes all delivery attempts through its observed prefix", observation),
+            ("I-04c", "Progress and quiescent conservation", progress),
+        )
+    )
 
 
 # ============================================================================
@@ -2180,9 +2298,11 @@ def run_all(max_states: int) -> List[CheckResult]:
     results.append(check_i02_sequence_contiguity_and_counters(max_states))
     results.append(check_i02_uint64_wrap_boundary(max_states))
     results.append(check_i03_first_append_cursor_zero(max_states))
-    results.append(check_i03_counterfactual_one_based(max_states))
-    results.extend(check_i04_concurrent_two_lock(max_states))
+    results.append(check_i03_one_based(max_states))
+    results.extend(check_i04_single_lock(max_states))
+    results.extend(check_i04_history_and_frame_delivery(max_states))
     results.extend(check_i05_truncation_and_redaction(max_states))
+    results.append(check_i06_subscribe_stop_idempotency(max_states, historical=True))
     results.append(check_i06_subscribe_stop_idempotency(max_states))
     results.append(check_i07_plan_grammar_and_prefix(max_states))
     results.append(check_i08_cursor_current_monotonicity(max_states))

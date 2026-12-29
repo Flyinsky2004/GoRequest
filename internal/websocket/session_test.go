@@ -129,8 +129,14 @@ func TestBadHandshakeKeepsFacts(t *testing.T) {
 }
 
 func TestPreNetworkRejections(t *testing.T) {
-	if _, err := Connect(context.Background(), testOptions("http://example.com/ws")); !core.IsConfig(err) {
+	rejected, err := Connect(context.Background(), testOptions("http://example.com/ws"))
+	if !core.IsConfig(err) {
 		t.Fatalf("http url error = %v, want config error", err)
+	}
+	events := rejected.Events().Snapshot()
+	if len(events) != 2 || events[0].Seq != 1 || events[0].Kind != stream.KindState ||
+		events[1].Seq != 2 || events[1].Kind != stream.KindError {
+		t.Fatalf("missing pre-network state or error: %+v", events)
 	}
 
 	opts := testOptions("wss://example.com/ws")
@@ -139,6 +145,63 @@ func TestPreNetworkRejections(t *testing.T) {
 	opts.TargetPolicy = core.MergeTargetPolicy(nil, nil) // EnforceTLSVerify = true
 	if _, err := Connect(context.Background(), opts); !core.IsConfig(err) {
 		t.Fatalf("insecure TLS error = %v, want config error", err)
+	}
+}
+
+func TestFrameHandlerWithSeqPrecedenceAndRetention(t *testing.T) {
+	red := core.NewRedactor()
+	const raw = "sample-frame"
+	red.RegisterSecret(raw)
+	s := Session{
+		red:  red,
+		log:  stream.NewLog(stream.Options{MaxPayloadBytes: 2, Redactor: red}),
+		opts: Options{InboundSensitive: true},
+	}
+	var legacy, sequenced int
+	s.opts.FrameHandler = func(mt int, data []byte) {
+		legacy++
+		if mt != gorilla.BinaryMessage || string(data) != raw {
+			t.Error("legacy callback did not receive the raw binary frame")
+		}
+	}
+	s.opts.FrameHandlerWithSeq = func(mt int, data []byte, seq uint64) {
+		sequenced++
+		if seq != 1 || mt != gorilla.TextMessage || string(data) != raw {
+			t.Error("wrong frame or sequence")
+		}
+		if it, ok := s.InboxFind(seq); !ok || string(it.Data) != "***" {
+			t.Error("redacted inbox entry must precede callback")
+		}
+	}
+	s.handleDataFrame(gorilla.TextMessage, []byte(raw))
+	s.opts.FrameHandlerWithSeq = nil
+	s.handleDataFrame(gorilla.BinaryMessage, []byte(raw))
+	if legacy != 1 || sequenced != 1 {
+		t.Fatalf("legacy calls=%d sequenced=%d", legacy, sequenced)
+	}
+	events := s.log.Snapshot()
+	if len(events) != 2 {
+		t.Fatalf("receive events=%d", len(events))
+	}
+	for i, ev := range events {
+		if ev.Seq != uint64(i+1) || !ev.Truncated || string(ev.Payload) != "**" || ev.PayloadLen != len(raw) {
+			t.Fatalf("incorrect bounded receive event %d", i)
+		}
+	}
+}
+
+func TestFrameHandlerPanicAbortsWithoutLoggingPayload(t *testing.T) {
+	s := Session{log: stream.NewLog(stream.Options{})}
+	s.opts.FrameHandlerWithSeq = func(int, []byte, uint64) { panic("private-driver-value") }
+	s.handleDataFrame(gorilla.TextMessage, []byte("input"))
+	events := s.log.Snapshot()
+	if s.Snapshot().End != EndAborted || len(events) != 3 || events[1].Kind != stream.KindError {
+		t.Fatal("handler panic did not abort with an error fact")
+	}
+	for _, ev := range events {
+		if strings.Contains(ev.Summary, "private-driver-value") {
+			t.Fatal("handler panic value leaked")
+		}
 	}
 }
 

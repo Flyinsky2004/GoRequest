@@ -88,6 +88,41 @@ func mustAcked(t *testing.T, sub *Subscription) {
 	}
 }
 
+// feedFrame gives the fake transport a real receive event, as the read pump does.
+func (c *Subscription) feedFrame(mt int, data []byte) {
+	s := Session{log: c.log, opts: Options{FrameHandlerWithSeq: c.onFrame}}
+	s.handleDataFrame(mt, data)
+}
+
+func TestSubscriptionKeepsReceiveSeqAcrossInterleavedSend(t *testing.T) {
+	sub, _ := newTestSubscription(t, SubscriptionConfig{})
+	mustAcked(t, sub)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	op, err := sub.Subscribe(ctx, "subscription A { a }", "", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Session{log: sub.log}
+	s.opts.FrameHandlerWithSeq = func(mt int, data []byte, seq uint64) {
+		// Force the I-04d interleaving without relying on scheduler timing.
+		sub.log.Append(stream.Event{Kind: stream.KindSend, Direction: stream.DirOut})
+		sub.onFrame(mt, data, seq)
+	}
+	for _, kind := range []string{"next", "error"} {
+		body := []byte(`{"id":"` + op.ID + `","type":"` + kind + `","payload":{}}`)
+		s.handleDataFrame(gorilla.TextMessage, body)
+		msg, err := op.Next(ctx)
+		if err != nil || msg.Type != kind {
+			t.Fatalf("wanted %s, got %s, err=%v", kind, msg.Type, err)
+		}
+		it, ok := s.InboxFind(msg.Seq)
+		if !ok || it.Kind != stream.KindReceive || string(it.Data) != string(body) {
+			t.Fatalf("%s has wrong receive sequence %d", kind, msg.Seq)
+		}
+	}
+}
+
 func TestSubscriptionRoutingIsolationAndComplete(t *testing.T) {
 	sub, _ := newTestSubscription(t, SubscriptionConfig{})
 	mustAcked(t, sub)
@@ -105,9 +140,9 @@ func TestSubscriptionRoutingIsolationAndComplete(t *testing.T) {
 		t.Fatalf("operation ids must be unique: %q", op1.ID)
 	}
 
-	sub.onFrame(gorilla.TextMessage, []byte(`{"id":"`+op1.ID+`","type":"next","payload":{"data":{"a":1}}}`))
-	sub.onFrame(gorilla.TextMessage, []byte(`{"id":"`+op2.ID+`","type":"next","payload":{"data":{"b":2}}}`))
-	sub.onFrame(gorilla.TextMessage, []byte(`{"id":"`+op1.ID+`","type":"next","payload":{"data":{"a":3}}}`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"id":"`+op1.ID+`","type":"next","payload":{"data":{"a":1}}}`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"id":"`+op2.ID+`","type":"next","payload":{"data":{"b":2}}}`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"id":"`+op1.ID+`","type":"next","payload":{"data":{"a":3}}}`))
 
 	msg, err := op1.Next(ctx)
 	if err != nil || msg.Type != "next" || !strings.Contains(string(msg.Payload), `"a":1`) {
@@ -125,12 +160,12 @@ func TestSubscriptionRoutingIsolationAndComplete(t *testing.T) {
 		t.Fatal("messages must carry the session timeline sequence")
 	}
 
-	sub.onFrame(gorilla.TextMessage, []byte(`{"id":"`+op1.ID+`","type":"complete"}`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"id":"`+op1.ID+`","type":"complete"}`))
 	if _, err := op1.Next(ctx); !errors.Is(err, ErrSubscriptionComplete) {
 		t.Fatalf("op1 after complete = %v", err)
 	}
 	// Completing op1 must not touch op2.
-	sub.onFrame(gorilla.TextMessage, []byte(`{"id":"`+op2.ID+`","type":"next","payload":{"data":{"b":4}}}`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"id":"`+op2.ID+`","type":"next","payload":{"data":{"b":4}}}`))
 	if msg, err := op2.Next(ctx); err != nil || !strings.Contains(string(msg.Payload), `"b":4`) {
 		t.Fatalf("op2 after op1 complete: %+v err=%v", msg, err)
 	}
@@ -143,7 +178,7 @@ func TestSubscriptionServerErrorAndProtocolErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub.onFrame(gorilla.TextMessage, []byte(`{"id":"`+op.ID+`","type":"error","payload":[{"message":"boom"}]}`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"id":"`+op.ID+`","type":"error","payload":[{"message":"boom"}]}`))
 	msg, err := op.Next(context.Background())
 	if err != nil || msg.Type != "error" {
 		t.Fatalf("server error message: %+v err=%v", msg, err)
@@ -155,7 +190,7 @@ func TestSubscriptionServerErrorAndProtocolErrors(t *testing.T) {
 	if _, err := sub.Subscribe(context.Background(), "subscription B { b }", "", nil, false); err != nil {
 		t.Fatal(err)
 	}
-	sub.onFrame(gorilla.TextMessage, []byte(`[]`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`[]`))
 	if !fake.terminated {
 		t.Fatal("invalid JSON frame must terminate the connection")
 	}
@@ -164,13 +199,13 @@ func TestSubscriptionServerErrorAndProtocolErrors(t *testing.T) {
 	}
 	sub2, fake2 := newTestSubscription(t, SubscriptionConfig{})
 	mustAcked(t, sub2)
-	sub2.onFrame(gorilla.BinaryMessage, []byte{1, 2, 3})
+	sub2.feedFrame(gorilla.BinaryMessage, []byte{1, 2, 3})
 	if !fake2.terminated || len(sub2.Snapshot().ProtocolErrors) == 0 {
 		t.Fatal("binary frame must be a protocol error for graphql-transport-ws")
 	}
 	sub3, fake3 := newTestSubscription(t, SubscriptionConfig{})
 	mustAcked(t, sub3)
-	sub3.onFrame(gorilla.TextMessage, []byte(`{"type":"connection_ack"}`))
+	sub3.feedFrame(gorilla.TextMessage, []byte(`{"type":"connection_ack"}`))
 	if fake3.terminated {
 		t.Fatal("duplicate ack must be ignored, not terminate")
 	}
@@ -179,7 +214,7 @@ func TestSubscriptionServerErrorAndProtocolErrors(t *testing.T) {
 func TestSubscriptionPingPongAndUnknownOperation(t *testing.T) {
 	sub, fake := newTestSubscription(t, SubscriptionConfig{})
 	mustAcked(t, sub)
-	sub.onFrame(gorilla.TextMessage, []byte(`{"type":"ping","payload":{"n":1}}`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"type":"ping","payload":{"n":1}}`))
 	if !waitFor(t, time.Second, func() bool {
 		for _, body := range fake.sentBodies() {
 			if strings.Contains(body, `"type":"pong"`) && strings.Contains(body, `"n":1`) {
@@ -191,7 +226,7 @@ func TestSubscriptionPingPongAndUnknownOperation(t *testing.T) {
 		t.Fatal("server ping was not answered with a pong")
 	}
 	// Unknown operation ids are ignored with a fact, never fatal.
-	sub.onFrame(gorilla.TextMessage, []byte(`{"id":"nope","type":"next","payload":{}}`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"id":"nope","type":"next","payload":{}}`))
 	if fake.terminated {
 		t.Fatal("unknown operation id must not terminate the connection")
 	}
@@ -213,8 +248,8 @@ func TestSubscriptionQueueFloodAndMessageBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub.onFrame(gorilla.TextMessage, []byte(`{"id":"`+op.ID+`","type":"next","payload":{"n":1}}`))
-	sub.onFrame(gorilla.TextMessage, []byte(`{"id":"`+op.ID+`","type":"next","payload":{"n":2}}`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"id":"`+op.ID+`","type":"next","payload":{"n":1}}`))
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"id":"`+op.ID+`","type":"next","payload":{"n":2}}`))
 	msg, err := op.Next(context.Background())
 	if err != nil || !strings.Contains(string(msg.Payload), `"n":1`) {
 		t.Fatalf("first message: %+v err=%v", msg, err)
@@ -227,7 +262,7 @@ func TestSubscriptionQueueFloodAndMessageBound(t *testing.T) {
 	mustAcked(t, sub2)
 	op2, _ := sub2.Subscribe(context.Background(), "subscription A { a }", "", nil, false)
 	for i := 0; i < 3; i++ {
-		sub2.onFrame(gorilla.TextMessage, []byte(`{"id":"`+op2.ID+`","type":"next","payload":{}}`))
+		sub2.feedFrame(gorilla.TextMessage, []byte(`{"id":"`+op2.ID+`","type":"next","payload":{}}`))
 	}
 	var sawBound bool
 	for i := 0; i < 3; i++ {
@@ -251,17 +286,21 @@ func TestSubscriptionCancelSendsComplete(t *testing.T) {
 	if err := op.Cancel(); err != nil {
 		t.Fatal(err)
 	}
+	if err := op.Cancel(); err != nil {
+		t.Fatal(err)
+	}
+	sub.feedFrame(gorilla.TextMessage, []byte(`{"id":"`+op.ID+`","type":"next","payload":{}}`))
 	if _, err := op.Next(context.Background()); !errors.Is(err, ErrSubscriptionComplete) {
 		t.Fatalf("after cancel = %v", err)
 	}
-	var complete bool
+	var complete int
 	for _, body := range fake.sentBodies() {
 		if strings.Contains(body, `"type":"complete"`) && strings.Contains(body, `"id":"`+op.ID+`"`) {
-			complete = true
+			complete++
 		}
 	}
-	if !complete {
-		t.Fatal("cancel must send a client complete message")
+	if complete != 1 {
+		t.Fatalf("cancel sent %d complete messages, want 1", complete)
 	}
 }
 
@@ -276,7 +315,7 @@ func TestSubscriptionAckTimeoutAndInitRejection(t *testing.T) {
 	}
 
 	sub2, fake2 := newTestSubscription(t, SubscriptionConfig{})
-	sub2.onFrame(gorilla.TextMessage, []byte(`{"type":"connection_error","payload":[{"message":"unauthorized"}]}`))
+	sub2.feedFrame(gorilla.TextMessage, []byte(`{"type":"connection_error","payload":[{"message":"unauthorized"}]}`))
 	if err := sub2.waitAck(context.Background()); err == nil || !strings.Contains(err.Error(), "unauthorized") {
 		t.Fatalf("init rejection = %v", err)
 	}
@@ -427,6 +466,18 @@ func TestGraphQLTransportWSLive(t *testing.T) {
 	m2, err := two.Next(ctx)
 	if err != nil || !strings.Contains(string(m2.Payload), `"two":2`) {
 		t.Fatalf("op2: %+v err=%v", m2, err)
+	}
+	for _, msg := range []SubscriptionMessage{m1, m1b, m2} {
+		var matched bool
+		for _, ev := range sub.log.Snapshot() {
+			if ev.Seq == msg.Seq && ev.Kind == stream.KindReceive && strings.Contains(string(ev.Payload), string(msg.Payload)) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			t.Fatalf("no matching receive event for seq %d", msg.Seq)
+		}
 	}
 	if _, err := two.Next(ctx); !errors.Is(err, ErrSubscriptionComplete) {
 		t.Fatalf("op2 complete = %v", err)

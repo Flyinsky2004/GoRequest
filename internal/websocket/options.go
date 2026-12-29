@@ -145,11 +145,16 @@ type Options struct {
 	// event-log preview. Nil keeps the manual-session behavior unchanged.
 	FrameHandler func(messageType int, data []byte)
 
+	// FrameHandlerWithSeq receives the same raw frame plus the sequence of
+	// its receive event. It runs on the read pump and takes precedence over
+	// FrameHandler when both are set.
+	FrameHandlerWithSeq func(mt int, data []byte, seq uint64)
+
 	// InboundSensitive marks every retained inbound payload as sensitive, so
 	// the shared Redactor scrubs values it already knows (for example an auth
 	// token echoed by a server) from the timeline and inbox. Binary payloads
 	// are masked. Protocol sessions that carry credentials in messages set
-	// this; the raw bytes are still delivered to FrameHandler for the driver.
+	// this; the driver callback still receives the raw bytes.
 	InboundSensitive bool
 
 	// CookieJar is the isolated project cookie jar (or any http.CookieJar).

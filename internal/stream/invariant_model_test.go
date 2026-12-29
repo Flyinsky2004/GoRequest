@@ -6,12 +6,7 @@ import "testing"
 // sequential invariants (I-01, I-02) on stream.Log for finite append prefixes
 // well below uint64 wraparound.
 //
-// The current implementation initializes next=0 (0-based Seq); this test
-// captures baseSeq := log.next right after NewLog so all sequence assertions
-// remain valid under both the current 0-based start and a future 1-based I-03
-// fix, without locking in an undecided fix choice. Candidate counterexamples
-// (I-03, I-05a/b, I-06) remain documented in docs/task-results/GR52-I.md and
-// checked by scripts/check-stream-invariants.py.
+// Cursor zero precedes the first event, including before the first eviction.
 func TestInvariantModel_I01_I02_RetentionAndSequenceContiguity(t *testing.T) {
 	for _, capVal := range []int{1, 2, 3, 5} {
 		const maxPayload = 4
@@ -22,9 +17,7 @@ func TestInvariantModel_I01_I02_RetentionAndSequenceContiguity(t *testing.T) {
 			Redact:          func(s string) string { return s },
 		})
 
-		log.mu.Lock()
-		baseSeq := log.next
-		log.mu.Unlock()
+		const baseSeq uint64 = 1
 
 		checkState := func(n int) {
 			t.Helper()
@@ -115,7 +108,7 @@ func TestInvariantModel_I01_I02_RetentionAndSequenceContiguity(t *testing.T) {
 
 // TestInvariantModel_I05c_I05d_StoredPayloadBoundAndPostRedactionContract checks
 // the proved ring payload byte bound (I-05c) and the current implementation's
-// post-redaction truncation contract (I-05d, when caller passes Truncated=false).
+// post-redaction truncation contract (I-05d), even with a stale input flag.
 func TestInvariantModel_I05c_I05d_StoredPayloadBoundAndPostRedactionContract(t *testing.T) {
 	redactors := []struct {
 		name string
@@ -179,39 +172,42 @@ func TestInvariantModel_I05c_I05d_StoredPayloadBoundAndPostRedactionContract(t *
 
 	for _, maxPayload := range []int{1, 2, 4} {
 		for _, r := range redactors {
-			log := NewLog(Options{
-				StreamID:        "inv-bound",
-				Capacity:        len(inputs),
-				MaxPayloadBytes: maxPayload,
-				Redact:          r.fn,
-			})
-			var wantTruncCount uint64
-			for _, in := range inputs {
-				ev := log.Append(Event{
-					Kind:      KindSend,
-					Direction: DirOut,
-					Payload:   in.payload,
-					IsText:    in.isText,
-					Sensitive: in.sensitive,
+			for _, inputFlag := range []bool{false, true} {
+				log := NewLog(Options{
+					StreamID:        "inv-bound",
+					Capacity:        len(inputs),
+					MaxPayloadBytes: maxPayload,
+					Redact:          r.fn,
 				})
-				if ev.PayloadLen != len(in.payload) {
-					t.Fatalf("max=%d redact=%s: PayloadLen=%d, want %d", maxPayload, r.name, ev.PayloadLen, len(in.payload))
+				var wantTruncCount uint64
+				for _, in := range inputs {
+					ev := log.Append(Event{
+						Kind:      KindSend,
+						Direction: DirOut,
+						Payload:   in.payload,
+						IsText:    in.isText,
+						Sensitive: in.sensitive,
+						Truncated: inputFlag,
+					})
+					if ev.PayloadLen != len(in.payload) {
+						t.Fatalf("max=%d redact=%s: PayloadLen=%d, want %d", maxPayload, r.name, ev.PayloadLen, len(in.payload))
+					}
+					if len(ev.Payload) > maxPayload {
+						t.Fatalf("max=%d redact=%s: stored payload len=%d > MaxPayloadBytes=%d", maxPayload, r.name, len(ev.Payload), maxPayload)
+					}
+					postLen := r.expectedPostLen(len(in.payload), in.isText, in.sensitive)
+					wantTrunc := postLen > maxPayload
+					if ev.Truncated != wantTrunc {
+						t.Fatalf("max=%d redact=%s orig=%d post=%d: ev.Truncated=%v, want %v",
+							maxPayload, r.name, len(in.payload), postLen, ev.Truncated, wantTrunc)
+					}
+					if wantTrunc {
+						wantTruncCount++
+					}
 				}
-				if len(ev.Payload) > maxPayload {
-					t.Fatalf("max=%d redact=%s: stored payload len=%d > MaxPayloadBytes=%d", maxPayload, r.name, len(ev.Payload), maxPayload)
+				if got := log.Stats().Truncated; got != wantTruncCount {
+					t.Fatalf("max=%d redact=%s: Stats.Truncated=%d, want %d", maxPayload, r.name, got, wantTruncCount)
 				}
-				postLen := r.expectedPostLen(len(in.payload), in.isText, in.sensitive)
-				wantTrunc := postLen > maxPayload
-				if ev.Truncated != wantTrunc {
-					t.Fatalf("max=%d redact=%s orig=%d post=%d: ev.Truncated=%v, want %v",
-						maxPayload, r.name, len(in.payload), postLen, ev.Truncated, wantTrunc)
-				}
-				if wantTrunc {
-					wantTruncCount++
-				}
-			}
-			if got := log.Stats().Truncated; got != wantTruncCount {
-				t.Fatalf("max=%d redact=%s: Stats.Truncated=%d, want %d", maxPayload, r.name, got, wantTruncCount)
 			}
 		}
 	}

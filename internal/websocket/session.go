@@ -95,7 +95,6 @@ type Session struct {
 	log  *stream.Log
 	red  *core.Redactor
 
-	frameHandler  func(messageType int, data []byte)
 	sessionCtx    context.Context
 	sessionCancel context.CancelFunc
 
@@ -169,9 +168,8 @@ func Connect(ctx context.Context, opts Options) (*Session, error) {
 		opts.Redactor = core.NewRedactor()
 	}
 	s := &Session{
-		opts:         opts,
-		red:          opts.Redactor,
-		frameHandler: opts.FrameHandler,
+		opts: opts,
+		red:  opts.Redactor,
 	}
 	evOpts := opts.EventOptions()
 	evOpts.Redactor = opts.Redactor
@@ -444,29 +442,32 @@ func (s *Session) handleDataFrame(mt int, data []byte) {
 		Sensitive: s.opts.InboundSensitive,
 	}, s.opts.EffectiveInboxCapacity())
 	s.mu.mu.Unlock()
-	s.invokeFrameHandler(mt, dataCopy)
+	s.invokeFrameHandler(mt, dataCopy, ev.Seq)
 }
 
 // invokeFrameHandler runs the protocol driver callback without letting a
 // misbehaving handler take down the read pump: a panic becomes an explicit
 // error fact and ends this session instead of crashing the process.
-func (s *Session) invokeFrameHandler(mt int, data []byte) {
-	if s.frameHandler == nil {
+func (s *Session) invokeFrameHandler(mt int, data []byte, seq uint64) {
+	if s.opts.FrameHandlerWithSeq == nil && s.opts.FrameHandler == nil {
 		return
 	}
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				s.log.Append(stream.Event{
-					Kind:      stream.KindError,
-					Direction: stream.DirNone,
-					Summary:   fmt.Sprintf("protocol frame handler panicked: %v", r),
-				})
-				s.finish(EndAborted, nil)
-			}
-		}()
-		s.frameHandler(mt, data)
+	defer func() {
+		if recover() != nil {
+			// A driver panic may contain unredacted frame bytes.
+			s.log.Append(stream.Event{
+				Kind:      stream.KindError,
+				Direction: stream.DirNone,
+				Summary:   "protocol frame handler panicked",
+			})
+			s.finish(EndAborted, nil)
+		}
 	}()
+	if handler := s.opts.FrameHandlerWithSeq; handler != nil {
+		handler(mt, data, seq)
+	} else {
+		s.opts.FrameHandler(mt, data)
+	}
 }
 
 // pushInboxLocked appends a bounded full-payload item (caller holds mu).
