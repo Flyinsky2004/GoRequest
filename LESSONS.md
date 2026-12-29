@@ -431,10 +431,10 @@
 - Seen 1× (2026-12-13).
 
 **核对本地 API 和源码前，先按符号查找定义并核实文件名与手册格式。**
-- 2026-12-13 GR55-R 只读排查期间，按猜测指定了不存在的 SDK 头文件、压缩版 codesign.1.gz 和带 less 的 doccheck 文件名。部分查询报缺失或触发 zsh 的 no matches found，管道后续输出容易遮住前面的失败。 2026-12-13 GR55-U 查阅提示条、记录和标签控件时按名称猜测文件，读取 notice.go、record.go、tab_item.go 报文件不存在。组合命令的后续输出正常，不能据此判断每段源码都已读到。 2026-12-29 GR65-assert 核对 GR62-R 与文档画布入口时按猜测执行 wc -l internal/desktop/gr62r.go、gr64_code*.go、view.go，其中 gr62r.go 与 view.go 并不存在（实际为 gr62r_state.go，欢迎页视图在 welcome.go），命令以退出码 1 结束；组合输出里没有报错行，若不看退出状态会误以为文件已读到。 GR65-table 首次统计文件行数时将白名单 doc_canvas*.go 交给 zsh 展开，基线没有匹配项，导致整条 wc 未执行。 2026-12-29 GR65-sub 核对流事件脱敏时误猜 internal/stream/log.go，rg 报路径不存在，组合查询后续仍有输出。2026-12-29 GR65-stream 核对 FrameHandler 调用方时猜测存在 internal/graphql 目录，rg 报路径不存在，其余路径仍有输出。
-- 修复 commit：无，查询未进入产品。改读实际的 SecCode.h、未压缩的 codesign.1 和 internal/doccheck/doccheck_test.go。 GR55-U 使用 rg 核实 uikit/components.go、capture/records.go 和 uikit/tab.go 后完成查阅。 本次只读查询改用 rg --files 及已核实路径重新统计，无产品改动。 GR65-sub 改为检索 internal/stream 目录，确认 Log.Append 与 applyRedactionLocked 在 stream.go。GR65-stream 改用全仓 Go 符号检索，确认 GraphQL 订阅回调在 internal/websocket/subscription.go。
+- 2026-12-13 GR55-R 只读排查期间，按猜测指定了不存在的 SDK 头文件、压缩版 codesign.1.gz 和带 less 的 doccheck 文件名。部分查询报缺失或触发 zsh 的 no matches found，管道后续输出容易遮住前面的失败。 2026-12-13 GR55-U 查阅提示条、记录和标签控件时按名称猜测文件，读取 notice.go、record.go、tab_item.go 报文件不存在。组合命令的后续输出正常，不能据此判断每段源码都已读到。 2026-12-29 GR65-assert 核对 GR62-R 与文档画布入口时按猜测执行 wc -l internal/desktop/gr62r.go、gr64_code*.go、view.go，其中 gr62r.go 与 view.go 并不存在（实际为 gr62r_state.go，欢迎页视图在 welcome.go），命令以退出码 1 结束；组合输出里没有报错行，若不看退出状态会误以为文件已读到。 GR65-table 首次统计文件行数时将白名单 doc_canvas*.go 交给 zsh 展开，基线没有匹配项，导致整条 wc 未执行。 2026-12-29 GR65-sub 核对流事件脱敏时误猜 internal/stream/log.go，rg 报路径不存在，组合查询后续仍有输出。2026-12-29 GR65-stream 核对 FrameHandler 调用方时猜测存在 internal/graphql 目录，rg 报路径不存在，其余路径仍有输出。 2026-12-29 GR65-grpc 盘点入口时猜测存在 app_test.go、workspace_test.go 和 internal/graphql，wc、rg 报路径不存在，组合查询仍返回其他结果。
+- 修复 commit：无，查询未进入产品。改读实际的 SecCode.h、未压缩的 codesign.1 和 internal/doccheck/doccheck_test.go。 GR55-U 使用 rg 核实 uikit/components.go、capture/records.go 和 uikit/tab.go 后完成查阅。 本次只读查询改用 rg --files 及已核实路径重新统计，无产品改动。 GR65-sub 改为检索 internal/stream 目录，确认 Log.Append 与 applyRedactionLocked 在 stream.go。GR65-stream 改用全仓 Go 符号检索，确认 GraphQL 订阅回调在 internal/websocket/subscription.go。 GR65-grpc 按 buildProjectMenu、cancelAllRequests 和 EvaluateTarget 搜索实际实现及测试，无产品改动。
 - Done right: 先列目录或对目录执行 rg，再按找到的路径读取声明。遇到空结果，区分文件名未匹配、文件不可读和声明本身不存在。 组合查询逐项核对输出与错误。 可选 glob 用 rg --files -g 传入字面量。跨包追踪回调先用 `rg -n 'FrameHandler|\.Latest\(' --type go` 找出所有消费者。
-- Seen 6× (2026-12-13, 2026-12-13, 2026-12-29, 2026-12-29, 2026-12-29, 2026-12-29).
+- Seen 7× (2026-12-13, 2026-12-13, 2026-12-29, 2026-12-29, 2026-12-29, 2026-12-29, 2026-12-29).
 
 **镜像校验清理时，应确认挂载点确实切换到了新设备。**
 - GR55-B 提交前静态复核发现，`scripts/gr55-verify-macos.sh` 初稿在 attach 前就创建临时目录，退出时只按目录是否存在决定是否调用 detach。挂载失败时目录依然存在，会对普通目录尝试卸载并忽略错误。本轮未实际挂载。
@@ -956,4 +956,16 @@
 - 2026-12-29 GR65-suite 未提交初稿允许 RenameStep 迁移 Suite 变量值中的步骤引用，但原 CanDeleteStep 只查其他步骤、请求与 Suite 后置动作。若仅变量引用该步骤，更名后再删除会留下失效模板。静态复核发现，未进入历史提交。
 - 修复 commit：随本卡提交修正，哈希见 result.txt。
 - Done right: 删除前也检查 d.Variables 的模板，按完整步骤 ID 匹配。TestGR65RenameVariableDeleteGuard 以仅变量引用的夹具检查更名后拒删，移除变量后允许删除。本轮只编译。
+- Seen 1× (2026-12-29).
+
+**重新发现服务时，确认操作要绑定清理旧描述符后的输入。**
+- GR65-grpc 工作区初稿在清空旧方法之前抓取确认快照。已有方法时再次查询生产目标，第二次点击的空方法与快照不符，导致重复提示。静态复核 gr65GrpcStart 发现，未进入历史提交。
+- 修复 commit：随本卡首次提交修正，哈希见 result.txt。
+- Done right: 先核对上次操作、输入与环境，再清旧方法并冻结本次输入。回归覆盖已有本地方法后对生产目标查询 Reflection、确认一次和拒绝旧窗口回调。
+- Seen 1× (2026-12-29).
+
+**拆分 Go 状态与渲染文件后应逐文件清理导入。**
+- GR65-grpc 的 grpc_ui.go 保留了只由 grpc.go 使用的 grpcclient 导入，首次 go build -p 2 ./internal/desktop 在第 12 行报 imported and not used。
+- 修复 commit：提交前删除未用导入，随本卡首次提交交付，哈希见 result.txt。
+- Done right: 文件拆分后分别核对包引用并构建所属包，再对最终改动执行全仓构建和静态检查。
 - Seen 1× (2026-12-29).

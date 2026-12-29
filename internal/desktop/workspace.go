@@ -100,6 +100,9 @@ func (a *App) buildProjectMenu(c *ui.Context, mm *ui.Menu, ps *projectState) {
 	a.BuildOpenAPIProjectMenuItems(c, mm)
 	// Debug tools group; these builders add no leading separator.
 	mm.Item(gm.MenuTools).Disabled(true)
+	if mm.Item(a.gr65GrpcText("gRPC 调试器…", "gRPC Debugger…")).Disabled(ps.project == nil).Chosen() {
+		a.gr65GrpcOpen()
+	}
 	a.BuildRunnerProjectMenuItems(mm)
 	a.BuildMockProjectMenuItems(mm)
 	a.BuildPerformanceProjectMenuItems(mm)

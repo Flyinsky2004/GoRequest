@@ -142,6 +142,8 @@ type App struct {
 	// capture holds this project window's independent GR53 capture workspace
 	// state and active session handle (never persisted or shared across windows).
 	capture *gr53CaptureController
+
+	gr65Grpc *gr65GrpcState
 }
 
 // wire connects the project window's lifecycle to the manager and the close
@@ -237,6 +239,7 @@ func (a *App) View(c *ui.Context) {
 	a.envEditorModal(c, t)
 	a.settingsModal(c, t)
 	a.gr60CaptureModals(c, t)
+	a.gr65GrpcModal(c, t)
 	// The manager-level update dialog sits above the Settings sheet it can be
 	// opened from, but below the close/send guards so a critical confirmation
 	// is never hidden by an update prompt.
@@ -561,6 +564,7 @@ func (a *App) cancelAllRequests() {
 	if a == nil {
 		return
 	}
+	a.gr65GrpcClose()
 	a.gr53CaptureOnWindowClosed()
 	if a.ps == nil {
 		return
