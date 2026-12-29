@@ -41,10 +41,10 @@
 - Seen 1× (2026-11-10).
 
 **headless UI 断言不能依赖固定高度内层滚动区里行的几何位置。**
-- F01 第二阶段 `TestRunnerResultViewRendersInLightAndDarkThemes` 用 `tt.Find("step-039")` 断言结果行可见，返回 `{X:0 Y:0 W:0 H:0}`；换成 `step-000` 同样为零，说明结果行位于 180px `ui.Scroll` 内时 `Find` 不返回可命中的几何。最初据此判断“最后一行未渲染”是错误结论，白改了一轮。 2026-12-29 GR65-menu `TestGR62NProjectMenuGroupsKeepEveryEntry` 直接 `tt.Click` 声明式菜单末项，而 420 高的 `newHeaderTester` 让绘制菜单在触发按钮下方按窗口余量截断并自行滚动，目标行在视口外；同轮核实 `HasText` 是子串匹配，对滚出视口的行仍返回 true，不能证明菜单项可见可点（本轮只编译未运行，依据为 MyGo v0.7.4 `popovermenu.go` 的 `flagScrollY`/`roomAlong` 与 `runtime.go` 在 commit 时仍记录被裁剪 label 的源码）。
-- 修复 commit：`568285c`（测试改为对分页 chrome 断言几何，对行内容用 `tt.HasText`）；2026-12-29 GR65-menu 在 `gr62n_test.go` 改为真实滚轮滚动并逐一要求可见矩形，随本轮提交（哈希见 result.txt）。
-- Done right: 只对模态窗口内直接布局的控件断言 X/Y/W/H 与窗口边界；滚动区内容用 `HasText`/内容断言，并单独覆盖滚动可用性。断言失败时先区分“元素不存在”“元素存在但不在视口”“元素在滚动容器内”，再改实现或测试。 菜单项同理：MyGo 的绘制菜单在窗口余量不足时自行滚动（`flagScrollY` + `roomAlong`），必须先把目标滚入视口再点击；`HasText` 是子串匹配，对滚出视口的行仍为 true，不能当作可见证据（2026-12-29 GR65-menu）。
-- Seen 2× (2026-11-10, 2026-12-29).
+- F01 第二阶段 `TestRunnerResultViewRendersInLightAndDarkThemes` 用 `tt.Find("step-039")` 断言结果行可见，返回 `{X:0 Y:0 W:0 H:0}`；换成 `step-000` 同样为零，说明结果行位于 180px `ui.Scroll` 内时 `Find` 不返回可命中的几何。最初据此判断“最后一行未渲染”是错误结论，白改了一轮。 2026-12-29 GR65-menu `TestGR62NProjectMenuGroupsKeepEveryEntry` 直接 `tt.Click` 声明式菜单末项，而 420 高的 `newHeaderTester` 让绘制菜单在触发按钮下方按窗口余量截断并自行滚动，目标行在视口外；同轮核实 `HasText` 是子串匹配，对滚出视口的行仍返回 true，不能证明菜单项可见可点（本轮只编译未运行，依据为 MyGo v0.7.4 `popovermenu.go` 的 `flagScrollY`/`roomAlong` 与 `runtime.go` 在 commit 时仍记录被裁剪 label 的源码）。 GR65-table 核对 57d4348 的 TestGR64TwoTablesIsolatedAndHorizontalScrollAligned 时发现，从左端滚动 -160 会被 MyGo scrollBy 夹到 0，第三列拖柄在视口外，Find 仍可返回裁剪后的空矩形。
+- 修复 commit：`568285c`（测试改为对分页 chrome 断言几何，对行内容用 `tt.HasText`）；2026-12-29 GR65-menu 在 `gr62n_test.go` 改为真实滚轮滚动并逐一要求可见矩形，随本轮提交（哈希见 result.txt）。 GR65-table 本地提交见 result.txt。
+- Done right: 只对模态窗口内直接布局的控件断言 X/Y/W/H 与窗口边界；滚动区内容用 `HasText`/内容断言，并单独覆盖滚动可用性。断言失败时先区分“元素不存在”“元素存在但不在视口”“元素在滚动容器内”，再改实现或测试。 菜单项同理：MyGo 的绘制菜单在窗口余量不足时自行滚动（`flagScrollY` + `roomAlong`），必须先把目标滚入视口再点击；`HasText` 是子串匹配，对滚出视口的行仍为 true，不能当作可见证据（2026-12-29 GR65-menu）。 使用正向位移，先比较滚动前后同列坐标，并断言完整列宽和拖柄宽度，再比较中线与边框。
+- Seen 3× (2026-11-10, 2026-12-29, 2026-12-29).
 
 **局部编辑必须确认没有顺带删掉相邻分支，编辑后立即跑该包测试与格式检查。**
 - F01 开发中一次对 `classifyRunKind` 的局部替换误删了 `timeout` 分支，同一轮还出现过 Edit 遗留多余 tab；两者都由随后的编译/测试暴露，但如果只做格式化提交就会带出行为回退。 2026-12-29 GR65-menu 重写 `responseView` 工具行注释时连续局部替换留下自相矛盾的残句（既称格式组位于行尾、又称终端组，并以“Below it: a send”断句），重新读取该区间后才发现。
@@ -305,10 +305,10 @@
 - Seen 1× (2026-12-12).
 
 **批量局部替换必须保证每条目标片段在文件内唯一，并核对实际替换次数。**
-- 2026-12-12 GR53-P 编写 `internal/capture/proxy_test.go` 时，对 `defer origin.Close()` 两行目标做批量替换，因同文件有三处相同片段，7 处编辑实际触发 9 次替换，将 `closeRelease()` 误写入另两个测试函数；随后 `go vet -p 2 ./...` 在 `proxy_test.go:670` 报 `undefined: closeRelease`。若误替换碰巧可编译，在只编译不运行的构建级交付中会留下隐蔽回归。
-- 修复 commit：无独立提交，已在 GR53-P 首次提交前补足函数级上下文恢复另两处清理代码，并重跑 `go vet -p 2 ./...` 与编译级测试通过。
-- Done right: 局部编辑的 `Target` 始终包含函数头或唯一上下文，执行后核对工具返回的替换次数是否等于预期编辑数；每次批量替换后立即执行 `gofmt -l`、`go vet` 与 `git diff` 复核。
-- Seen 1× (2026-12-12).
+- 2026-12-12 GR53-P 编写 `internal/capture/proxy_test.go` 时，对 `defer origin.Close()` 两行目标做批量替换，因同文件有三处相同片段，7 处编辑实际触发 9 次替换，将 `closeRelease()` 误写入另两个测试函数；随后 `go vet -p 2 ./...` 在 `proxy_test.go:670` 报 `undefined: closeRelease`。若误替换碰巧可编译，在只编译不运行的构建级交付中会留下隐蔽回归。 GR65-table 更新复盘时用空白行定位条目结束，最后一条直接结束于文件尾，脚本写入前抛出 ValueError。
+- 修复 commit：无独立提交，已在 GR53-P 首次提交前补足函数级上下文恢复另两处清理代码，并重跑 `go vet -p 2 ./...` 与编译级测试通过。 改用唯一标题与四条项目符号定位，写入前检查 Seen 行。
+- Done right: 局部编辑的 `Target` 始终包含函数头或唯一上下文，执行后核对工具返回的替换次数是否等于预期编辑数；每次批量替换后立即执行 `gofmt -l`、`go vet` 与 `git diff` 复核。 文本替换应同时覆盖文件中部和末尾。
+- Seen 2× (2026-12-12, 2026-12-29).
 
 **代理统计定长请求体时不能只依赖 `io.EOF` 触发上传完成回调。**
 - 2026-12-12 GR53-P 提交前静态审查发现，`internal/capture/proxy_handler.go` 的 `proxyCountReadCloser.Read` 最初只在 `err == io.EOF` 时启动 HTTP 响应头超时计时器；对于带确定 `Content-Length` 的请求，Go `http.Transport` 通过 `io.CopyN`/`io.LimitedReader` 精确读满字节后不会再发起下一次 `Read`，若末次读取返回 `(n, nil)` 则计时器永远不会启动。
@@ -431,10 +431,10 @@
 - Seen 1× (2026-12-13).
 
 **核对本地 API 和源码前，先按符号查找定义并核实文件名与手册格式。**
-- 2026-12-13 GR55-R 只读排查期间，按猜测指定了不存在的 SDK 头文件、压缩版 codesign.1.gz 和带 less 的 doccheck 文件名。部分查询报缺失或触发 zsh 的 no matches found，管道后续输出容易遮住前面的失败。 2026-12-13 GR55-U 查阅提示条、记录和标签控件时按名称猜测文件，读取 notice.go、record.go、tab_item.go 报文件不存在。组合命令的后续输出正常，不能据此判断每段源码都已读到。 2026-12-29 GR65-assert 核对 GR62-R 与文档画布入口时按猜测执行 wc -l internal/desktop/gr62r.go、gr64_code*.go、view.go，其中 gr62r.go 与 view.go 并不存在（实际为 gr62r_state.go，欢迎页视图在 welcome.go），命令以退出码 1 结束；组合输出里没有报错行，若不看退出状态会误以为文件已读到。
-- 修复 commit：无，查询未进入产品。改读实际的 SecCode.h、未压缩的 codesign.1 和 internal/doccheck/doccheck_test.go。 GR55-U 使用 rg 核实 uikit/components.go、capture/records.go 和 uikit/tab.go 后完成查阅。
-- Done right: 先列目录或对目录执行 rg，再按找到的路径读取声明。遇到空结果，区分文件名未匹配、文件不可读和声明本身不存在。 组合查询逐项核对输出与错误。
-- Seen 3× (2026-12-13, 2026-12-13, 2026-12-29).
+- 2026-12-13 GR55-R 只读排查期间，按猜测指定了不存在的 SDK 头文件、压缩版 codesign.1.gz 和带 less 的 doccheck 文件名。部分查询报缺失或触发 zsh 的 no matches found，管道后续输出容易遮住前面的失败。 2026-12-13 GR55-U 查阅提示条、记录和标签控件时按名称猜测文件，读取 notice.go、record.go、tab_item.go 报文件不存在。组合命令的后续输出正常，不能据此判断每段源码都已读到。 2026-12-29 GR65-assert 核对 GR62-R 与文档画布入口时按猜测执行 wc -l internal/desktop/gr62r.go、gr64_code*.go、view.go，其中 gr62r.go 与 view.go 并不存在（实际为 gr62r_state.go，欢迎页视图在 welcome.go），命令以退出码 1 结束；组合输出里没有报错行，若不看退出状态会误以为文件已读到。 GR65-table 首次统计文件行数时将白名单 doc_canvas*.go 交给 zsh 展开，基线没有匹配项，导致整条 wc 未执行。
+- 修复 commit：无，查询未进入产品。改读实际的 SecCode.h、未压缩的 codesign.1 和 internal/doccheck/doccheck_test.go。 GR55-U 使用 rg 核实 uikit/components.go、capture/records.go 和 uikit/tab.go 后完成查阅。 本次只读查询改用 rg --files 及已核实路径重新统计，无产品改动。
+- Done right: 先列目录或对目录执行 rg，再按找到的路径读取声明。遇到空结果，区分文件名未匹配、文件不可读和声明本身不存在。 组合查询逐项核对输出与错误。 可选 glob 用 rg --files -g 传入字面量。
+- Seen 4× (2026-12-13, 2026-12-13, 2026-12-29, 2026-12-29).
 
 **镜像校验清理时，应确认挂载点确实切换到了新设备。**
 - GR55-B 提交前静态复核发现，`scripts/gr55-verify-macos.sh` 初稿在 attach 前就创建临时目录，退出时只按目录是否存在决定是否调用 detach。挂载失败时目录依然存在，会对普通目录尝试卸载并忽略错误。本轮未实际挂载。
@@ -887,10 +887,10 @@
 - Seen 1× (2026-12-22).
 
 **自定义控件的坐标转换须收敛在原生命中入口内，内容相对坐标与控件相对坐标必须分开。**
-- `7ed5a7d`（GR64-table 首轮）仅在 `docRichInput.input` 的指针分支扣减了 `cellFill` 的 `padX`/`padY`，未同步到公开原生命中入口 `IndexForPoint`，导致直接调用 `IndexForPoint` 的坐标偏移错误；同时 `KeyUp`/`KeyDown` 把内容相对坐标 `caret` 传入该入口也有双重扣减风险。
-- 修复 commit：本轮返修提交（哈希见 result.txt）。
-- Done right: `IndexForPoint` 作为控件相对坐标入口统一处理 `cellFill` 内边距扣减，`input()` 指针分支传原始事件坐标，任务标记独立计算偏移；内容相对坐标（如 `KeyUp`/`KeyDown` 的 `caret`）走 `indexForContentPoint`；回归直接覆盖带内边距的 `IndexForPoint`（左上/右下留白与正文中间）。
-- Seen 1× (2026-12-22).
+- `7ed5a7d`（GR64-table 首轮）仅在 `docRichInput.input` 的指针分支扣减了 `cellFill` 的 `padX`/`padY`，未同步到公开原生命中入口 `IndexForPoint`，导致直接调用 `IndexForPoint` 的坐标偏移错误；同时 `KeyUp`/`KeyDown` 把内容相对坐标 `caret` 传入该入口也有双重扣减风险。 GR65-table 基线 57d4348 的 TestGR64EmptyCellFullClickPaddingAndTyping 在第二行左上角加 2 DIP 点击，落进上一行居中的 6 DIP 拖柄，指针未传到单元格。
+- 修复 commit：本轮返修提交（哈希见 result.txt）。 GR65-table 本地提交见 result.txt。
+- Done right: `IndexForPoint` 作为控件相对坐标入口统一处理 `cellFill` 内边距扣减，`input()` 指针分支传原始事件坐标，任务标记独立计算偏移；内容相对坐标（如 `KeyUp`/`KeyDown` 的 `caret`）走 `indexForContentPoint`；回归直接覆盖带内边距的 `IndexForPoint`（左上/右下留白与正文中间）。 拖柄保留捕获，静止释放时用实际输入框 PointerPosition 判断可见区域并复用富文本命中，拖动不切走选区。
+- Seen 2× (2026-12-22, 2026-12-29).
 
 **MyGo 无头测试中滚出可视区的元素仍会返回零宽高矩形，点击与间距断言前必须先滚入裁剪视口并校核宽高。**
 - 基线 `57d4348`（MyGo v0.7.4 `ui/runtime.go` `intersect(vis, clip)` 与 `ui/headless.go` `targetCenter`）：被滚动容器完全裁剪的元素仍以 `{X: vis.X, Y: vis.Y, W: 0, H: 0}` 进入 `rt.labels`；`targetCenter` 仅校验窗口边界而非裁剪边界，导致 `TestGR60CaptureInspectDockModalToggleAndCopy` 点击 `Copy Response` 静默落空（剪贴板仍为请求）、`TestGR60CaptureGeoStatesAndLookups` 在 GR64 统一设置固定 380 DIP 右栏里点击 `GeoDownload` 静默落空并超时，而 `TestGR61InspectCopyIconGeometryAndClipboard` 因 `respTitle.W` 坍缩为 0 误算间距 `100.7 DIP`。另 `download-success-updates-list-and-language-cache` 在安装 `geoDirFn`/`geoLoadFn` 前调用了 `GR53OpenCapture`，且 `GR60CaptureDownloadGeo` 成功分支未清 `c.geo.missing`。
@@ -944,4 +944,10 @@
 - 2026-12-29 GR65-settings 工作区初稿在 `w.do` 内写了 `defer req.cancel()`，回调返回时便取消了模拟检查，早于下一帧由关于跳转触发的 `gr64ExitCaptureSettings`，会混淆取消来源。静态复核时发现，未进入历史提交。
 - 修复 commit：提交前在 `TestGR64ProjectCategoriesWelcomeCompatibilityAndAboutRedirect` 改用 `t.Cleanup(req.cancel)`，随本卡交付。
 - Done right: 在跳转渲染前确认上下文仍有效，渲染后检查 context.Canceled、pending 清空和旧回执被拒绝，测试结束后再兜底清理。
+- Seen 1× (2026-12-29).
+
+**表格的源码边界必须包括没有行内文本的分隔行与空数据行。**
+- GR65-table 基线 57d4348 的手输回归在 gr64_table_test.go:199 失败。internal/markdown.nodeEnd 取末个行内节点的位置，无正文时表格范围止于表头，分隔行末的光标找不到所属块，网格也拿不到完整源码。
+- 修复 commit：GR65-table 本地提交见 result.txt。
+- Done right: 在画布缓存解析结果时按表头和分隔行修正范围，合并逸出的空行节点，定位光标、渲染及替换共用相同区间。逐字输入时区分可解析前缀与用户正在补齐的尾管道，覆盖组字、下一帧、撤销重做与相邻段落。
 - Seen 1× (2026-12-29).

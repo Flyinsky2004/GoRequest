@@ -609,7 +609,8 @@ func (w *docRichInput) element(c *ui.Context, label string) ui.Element {
 		w.refresh()
 		col := ui.Column(c).FillWidth()
 		if w.cellFill {
-			col.FillHeight().Padding(w.padY, w.padX)
+			// Match innerWidth's one DIP of trailing caret space.
+			col.FillHeight().Padding(w.padY, w.padX+1, w.padY, w.padX)
 		}
 		e = col.Children(func() {
 			ui.RichText(c, w.styledSpans()...).FillWidth().MinHeight(w.font.Size * w.font.LineHeight).Font(w.font.Family).FontSize(w.font.Size).FontWeight(w.font.Weight).LineHeight(w.font.LineHeight).TextAlign(w.align).TextColor(w.theme.Text)

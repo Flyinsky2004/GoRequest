@@ -191,12 +191,73 @@ func TestGR64HandTypedTableHandsOffAndKeepsExceptionsOnEditor(t *testing.T) {
 			t.Fatal("incomplete header alone released active block")
 		}
 		tt.Type("| --- | --- |")
-		tt.Frame()
-		if observed[tab].live.block != nil {
-			t.Fatal("complete hand-typed table did not release active block")
+		const want = "| A | B |\n| --- | --- |"
+		for frame := 0; frame < 2; frame++ {
+			if observed[tab].live.block != nil || tt.HasText("doc-canvas-editor") {
+				t.Fatalf("frame %d: complete hand-typed table did not release active block", frame)
+			}
+			if _, active := tt.TextCaret(); !active || !tt.HasText("Table grid") || !tt.Focused("Table cell 1,1") || tab.DocEditor.Buffer.String() != want {
+				t.Fatalf("frame %d: hand-typed table = %q; texts=%v", frame, tab.DocEditor.Buffer.String(), tt.Texts())
+			}
+			tt.Frame()
 		}
-		if !tt.HasText("Table grid") || !tt.HasText("Table cell 1,1") {
-			t.Fatalf("hand-typed table did not render immediately; texts=%v", tt.Texts())
+		tt.Key(ui.Cmd, ui.KeyZ)
+		tt.Frame()
+		if got := tab.DocEditor.Buffer.String(); got != "| A | B |\n" || tt.HasText("Table grid") || !tt.Focused("doc-canvas-editor") {
+			t.Fatalf("delimiter undo lost header or input: %q, %v", got, tt.Texts())
+		}
+		tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+		tt.Frame()
+		if got := tab.DocEditor.Buffer.String(); got != want || !tt.HasText("Table grid") || observed[tab].live.block != nil {
+			t.Fatalf("delimiter redo = %q, %v", got, tt.Texts())
+		}
+		tt.Key(0, ui.KeyTab)
+		if !tt.Focused("Table cell 1,2") {
+			t.Fatal("Tab did not move from the first header to the second")
+		}
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Type("新")
+		if got := tab.DocEditor.Buffer.String(); got != "| A | 新 |\n| --- | --- |" {
+			t.Fatalf("header edit changed delimiter: %q", got)
+		}
+	})
+
+	t.Run("incremental delimiter with composition", func(t *testing.T) {
+		a, ps := openTestProject(t, "GR65 Incremental")
+		tab := openDocForTest(t, ps, "docs/incremental.md", "")
+		tt := ui.NewTester(a.View, 1200, 820)
+		tt.Frame()
+		if err := tt.Click(a.docLiveMsg().EmptyHint); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Type("| 甲 | 乙 |")
+		tt.Key(0, ui.KeyEnter)
+		want := "| 甲 | 乙 |\n"
+		for _, ch := range "| --- | --- " {
+			tt.Type(string(ch))
+			want += string(ch)
+			if got := tab.DocEditor.Buffer.String(); got != want || tt.HasText("Table grid") || !tt.Focused("doc-canvas-editor") {
+				t.Fatalf("partial delimiter %q became %q, %v", want, got, tt.Texts())
+			}
+		}
+		tt.Compose("|", 1)
+		tt.Frame()
+		if got := tab.DocEditor.Buffer.String(); got != want || tt.HasText("Table grid") {
+			t.Fatalf("preedit committed early: %q", got)
+		}
+		tt.Type("|")
+		if got := tab.DocEditor.Buffer.String(); got != want+"|" || !tt.HasText("Table grid") {
+			t.Fatalf("delimiter commit = %q, %v", got, tt.Texts())
+		}
+		tt.Key(ui.Cmd, ui.KeyZ)
+		tt.Frame()
+		if got := tab.DocEditor.Buffer.String(); got != want || !tt.Focused("doc-canvas-editor") {
+			t.Fatalf("undo final pipe = %q, %v", got, tt.Texts())
+		}
+		tt.Type("|")
+		if got := tab.DocEditor.Buffer.String(); got != want+"|" || !tt.HasText("Table grid") {
+			t.Fatalf("retyped delimiter = %q, %v", got, tt.Texts())
 		}
 	})
 
@@ -235,6 +296,26 @@ func TestGR64HandTypedTableHandsOffAndKeepsExceptionsOnEditor(t *testing.T) {
 	})
 }
 
+func TestGR65TableRangesKeepNeighborsAndEmptyRows(t *testing.T) {
+	for _, eol := range []string{"\n", "\r\n"} {
+		for _, rows := range []string{"", "|  |  |" + eol, "| c | d |" + eol + "|  |  |" + eol} {
+			before := "intro" + eol
+			table := "| a | b |" + eol + "| --- | --- |" + eol + rows
+			after := "# Next" + eol
+			src := before + table + after
+			lv := &docLiveState{}
+			blocks := lv.blocksFor(src)
+			if len(blocks) != 3 || blocks[0].Source != before || blocks[1].Source != table || blocks[2].Source != after {
+				t.Fatalf("unexpected table ranges for %q: %+v", src, blocks)
+			}
+			b, ok := docBlockAtCaret(blocks, len(before)+len(table)-len(eol))
+			if !ok || b != blocks[1] || b.Start != len(before) || b.End != len(before)+len(table) {
+				t.Fatalf("last caret not in table for %q: %+v", src, b)
+			}
+		}
+	}
+}
+
 func TestGR64EmptyCellFullClickPaddingAndTyping(t *testing.T) {
 	h, tt, getState := newGR64TableHarness(t, "| a | b |\n| --- | --- |\n|  |  |", 900, 600)
 	cell, ok := tt.Find("Table cell 2,1")
@@ -250,6 +331,9 @@ func TestGR64EmptyCellFullClickPaddingAndTyping(t *testing.T) {
 	tt.Frame()
 	if !tt.Focused("Table cell 2,1") {
 		t.Fatal("clicking cell padding did not focus empty cell")
+	}
+	if len(h.emitted) != 0 || len(st.customHeights) != 0 || st.drag.kind != docTableDragNone {
+		t.Fatal("padding click edited the source or resized the preceding row")
 	}
 	tt.Type("hello世界")
 	tt.Frame()
@@ -267,6 +351,10 @@ func TestGR64EmptyCellFullClickPaddingAndTyping(t *testing.T) {
 	midCaret := w.caret(ui.UTF16Len("he"))
 	if idx, ok := w.IndexForPoint(ui.Point{X: w.padX + midCaret.X, Y: w.padY + midCaret.Y + midCaret.H/2}); !ok || idx != ui.UTF16Len("he") {
 		t.Fatalf("padded mid-text IndexForPoint = (%d, %v), want (%d, true)", idx, ok, ui.UTF16Len("he"))
+	}
+	tt.ClickAt(cell.X+w.padX+midCaret.X, cell.Y+w.padY+midCaret.Y+midCaret.H/2)
+	if got := w.ed.Cursor(); got != len("he") {
+		t.Fatalf("native click put caret at %d, want 2", got)
 	}
 	// Enlarge row height manually and click in the empty vertical area below text.
 	st.resizeRow(1, 96)
@@ -578,8 +666,9 @@ func TestGR64TwoTablesIsolatedAndHorizontalScrollAligned(t *testing.T) {
 	}
 	// Two tables on one view keep independent ui.Local resize state.
 	var firstW, secondW float32
-	t1 := "| h1 | h2 |\n| --- | --- |\n| 1 | 2 |"
-	t2 := "| k1 | k2 |\n| --- | --- |\n| 3 | 4 |"
+	t1 := "| h1 | h2 | h3 | h4 | h5 |\n| --- | --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 |"
+	t2 := "| k1 | k2 | k3 | k4 | k5 |\n| --- | --- | --- | --- | --- |\n| 3 | 4 | 5 | 6 | 7 |"
+	orig1, orig2 := t1, t2
 	var s1, s2 *docTableState
 	iso := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).FillWidth().Children(func() {
@@ -590,7 +679,7 @@ func TestGR64TwoTablesIsolatedAndHorizontalScrollAligned(t *testing.T) {
 			renderDocTable(c, c.Theme(), r2, t2, func(md string) { t2 = md })
 			s2 = ui.Local(r2, docTableKey{}, func() docTableState { return docTableState{} })
 		})
-	}, 900, 700)
+	}, 360, 700)
 	iso.Frame()
 	iso.Frame()
 	firstW, secondW = s1.widths[0], s2.widths[0]
@@ -601,23 +690,45 @@ func TestGR64TwoTablesIsolatedAndHorizontalScrollAligned(t *testing.T) {
 	if s2.widths[0] != secondW || s2.heights[0] != secondH {
 		t.Fatalf("resizing table 1 mutated table 2: (%v,%v) -> (%v,%v)", secondW, secondH, s2.widths[0], s2.heights[0])
 	}
+	firstCell, secondCell := s1.rich[0][0].bounds, s2.rich[0][0].bounds
+	if firstCell.W <= 0 || secondCell.W <= 0 || secondCell.Y <= firstCell.Y {
+		t.Fatalf("expected two visible tables, got %+v and %+v", firstCell, secondCell)
+	}
+	iso.Scroll(firstCell.X+12, firstCell.Y+12, 64, 0)
+	iso.Frame()
+	if math.Abs(float64(s1.rich[0][0].bounds.X-firstCell.X+64)) > 0.5 || s2.rich[0][0].bounds != secondCell {
+		t.Fatalf("first grid scroll moved wrong table: %+v, %+v", s1.rich[0][0].bounds, s2.rich[0][0].bounds)
+	}
+	iso.ClickAt(secondCell.X+2, secondCell.Y+2)
+	iso.Key(ui.Cmd, ui.KeyA)
+	iso.Type("更新")
+	iso.Frame()
+	if t1 != orig1 || t2 != strings.Replace(orig2, "k1", "更新", 1) || s1.focus.Active || !s2.focus.Active {
+		t.Fatalf("second grid edit leaked across tables: %q, %q", t1, t2)
+	}
 
 	// Horizontal scroll keeps each column handle aligned with its cell border.
 	wide := "| c1 | c2 | c3 | c4 | c5 |\n| --- | --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 |"
-	_, wt, _ := newGR64TableHarness(t, wide, 360, 400)
+	h, wt, state := newGR64TableHarness(t, wide, 360, 400)
 	grid, ok := wt.Find("Table grid")
-	if !ok {
+	if !ok || grid.W <= 0 || grid.H <= 0 {
 		t.Fatal("missing wide table grid")
 	}
-	wt.Scroll(grid.X+grid.W/2, grid.Y+grid.H/2, -160, 0)
+	before, ok := wt.Find("Table cell 1,3")
+	if !ok || before.W <= 0 {
+		t.Fatalf("third column must start in view: %+v", before)
+	}
+	// Positive DX advances an LTR viewport. Find clips to that viewport,
+	// even when the label of a completely off-screen grip is present.
+	wt.Scroll(grid.X+grid.W/2, grid.Y+grid.H/2, 160, 0)
 	wt.Frame()
 	cell3, ok := wt.Find("Table cell 1,3")
-	if !ok {
-		t.Fatal("missing Table cell 1,3")
+	if !ok || math.Abs(float64(before.X-cell3.X-160)) > 0.5 || math.Abs(float64(cell3.W-state().widths[2])) > 0.5 {
+		t.Fatalf("third column not scrolled fully into view: %+v -> %+v", before, cell3)
 	}
 	edge3, ok := wt.Find("Resize column 3")
-	if !ok {
-		t.Fatal("missing Resize column 3")
+	if !ok || math.Abs(float64(edge3.W-docTableResizeGrip)) > 0.5 {
+		t.Fatalf("third column grip missing or clipped: %+v", edge3)
 	}
 	wantCenter := cell3.X + cell3.W + 0.5
 	gotCenter := edge3.X + edge3.W/2
@@ -626,5 +737,23 @@ func TestGR64TwoTablesIsolatedAndHorizontalScrollAligned(t *testing.T) {
 	}
 	if !wt.HasText("横向滚动") {
 		t.Fatalf("wide table missing scroll hint: %v", wt.Texts())
+	}
+	wt.ClickAt(cell3.X+2, cell3.Y+cell3.H/2)
+	wt.Key(ui.Cmd, ui.KeyA)
+	wt.Type("列")
+	if h.source != strings.Replace(wide, "c3", "列", 1) || !wt.Focused("Table cell 1,3") {
+		t.Fatalf("padding click after scroll edited wrong cell: %q", h.source)
+	}
+	y := edge3.Y + 8
+	wt.Press(gotCenter, y)
+	wt.Move(gotCenter+24, y)
+	wt.Release(gotCenter+24, y)
+	wt.Frame()
+	resized, cellOK := wt.Find("Table cell 1,3")
+	grip, gripOK := wt.Find("Resize column 3")
+	if !cellOK || !gripOK || math.Abs(float64(resized.W-cell3.W-24)) > 0.5 ||
+		math.Abs(float64(grip.X+grip.W/2-resized.X-resized.W-0.5)) > 1 ||
+		!wt.Focused("Table cell 1,3") || len(h.emitted) != 1 {
+		t.Fatalf("drag after scroll: cell=%+v grip=%+v edits=%v", resized, grip, h.emitted)
 	}
 }

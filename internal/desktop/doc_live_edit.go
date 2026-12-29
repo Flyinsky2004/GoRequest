@@ -79,14 +79,23 @@ func (a *App) releaseDocTableBlock(tab *Tab, st *docViewState, blocks []docedit.
 		return
 	}
 	b, ok := docedit.BlockAt(blocks, be.start)
-	if !ok || b.Kind != docmd.Table || b.Start != be.start {
+	if !ok || b.Kind != docmd.Table || b.Start != be.start || b.EditText() != be.srcBase {
 		return
 	}
 	if _, err := doctable.Parse(b.Source); err != nil {
 		return
 	}
+	// GFM accepts a single dash and an omitted final pipe. While typing
+	// a pipe-framed table the first dash in the last column is therefore
+	// already parseable. Keep the input for the rest of that delimiter.
+	header, delimiter, _ := strings.Cut(b.Source, "\n")
+	if !strings.Contains(delimiter, "\n") && strings.HasSuffix(strings.TrimSpace(header), "|") &&
+		!strings.HasSuffix(strings.TrimSpace(delimiter), "|") && be.ed != nil && be.ed.Cursor() == len(be.base) {
+		return
+	}
 	delete(lv.textBlocks, b.Start)
 	lv.block = nil
+	lv.tableFocusPending = &b
 	lv.slashOpen = false
 	lv.slashMode = 0
 	lv.slashIndex = 0

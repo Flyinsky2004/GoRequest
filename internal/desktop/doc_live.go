@@ -35,8 +35,9 @@ const docSectionCanvas = 3
 type docLiveState struct {
 	// block is the block being edited in place, nil when the canvas is in
 	// its rendered state.
-	block  *docBlockEdit
-	carets docCaretHistory
+	block             *docBlockEdit
+	carets            docCaretHistory
+	tableFocusPending *docedit.Block
 
 	// modeInit records that the first build chose the canvas as the default
 	// for a document that had no explicit mode yet.
@@ -119,7 +120,7 @@ type docCardCacheEntry struct {
 func (lv *docLiveState) blocksFor(src string) []docedit.Block {
 	if lv.parsedSrc != src || lv.parsedBlocks == nil {
 		lv.parsedSrc = src
-		lv.parsedBlocks = docedit.Parse(src)
+		lv.parsedBlocks = gr65TableRanges(src, docedit.Parse(src))
 		for start, be := range lv.textBlocks {
 			b, ok := docedit.BlockAt(lv.parsedBlocks, start)
 			if !ok || b.Start != start || b.EditText() != be.srcBase {
@@ -134,6 +135,45 @@ func (lv *docLiveState) blocksFor(src string) []docedit.Block {
 		}
 	}
 	return lv.parsedBlocks
+}
+
+// Goldmark's last inline can be in the header. Include the delimiter
+// before locating the caret, and fold back any trailing empty rows that
+// escaped the shortened container. Don't scan past the table into prose.
+func gr65TableRanges(src string, blocks []docedit.Block) []docedit.Block {
+	out := blocks[:0]
+	for _, b := range blocks {
+		if len(out) > 0 {
+			prev := &out[len(out)-1]
+			if prev.Kind == docmd.Table && (b.Kind == docmd.TableRow || b.Kind == docmd.TableCell) && b.Start <= prev.End {
+				prev.End = max(prev.End, b.End)
+				prev.Source = src[prev.Start:prev.End]
+				continue
+			}
+			// A converted table may inherit the preceding paragraph's start.
+			if b.Kind == docmd.Table && prev.Kind == docmd.Paragraph {
+				b.Start = max(b.Start, prev.End)
+			}
+		}
+		if b.Kind == docmd.Table {
+			headerEnd := docedit.LineEnd(src, b.Start)
+			b.End = max(b.End, docedit.LineEnd(src, headerEnd))
+			b.Source = src[b.Start:b.End]
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+// Only a typed edit has a matching caret record. Menu insertions, cell
+// edits and external changes advance the buffer without such a record.
+func (lv *docLiveState) gr65TableTypedBlock(buf *editor.Buffer) (docedit.Block, bool) {
+	h := &lv.carets
+	if h.buffer != buf || h.version != buf.Version() || h.current == nil || h.current.undo == nil {
+		return docedit.Block{}, false
+	}
+	b, ok := docBlockAtCaret(lv.parsedBlocks, h.current.undo.after.Head)
+	return b, ok && b.Kind == docmd.Table
 }
 
 func docLiveFor(st *docViewState) *docLiveState {
@@ -171,8 +211,23 @@ func (a *App) docCanvasView(c *ui.Context, t *ui.Theme, root ui.Element, tab *Ta
 	}
 	ui.Scroll(c).Grow(1).FillWidth().TrackScroll(&lv.canvasScroll).Children(func() {
 		canvas := ui.Column(c).FillWidth().Padding(18, 40).Gap(2)
+		if pending := lv.tableFocusPending; pending != nil {
+			// Template undo removes the grid. Keep its shortcuts on the
+			// canvas so redo still works after the grid disappears.
+			if typed, ok := lv.gr65TableTypedBlock(tab.DocEditor.Buffer); !ok || typed != *pending {
+				canvas.Focus()
+				lv.tableFocusPending = nil
+			}
+		}
 		// Canvas blocks and table cells share the canonical document history.
 		undo := func() {
+			// A typed delimiter has a recorded pre-edit selection. Restore
+			// the input for that transaction so typing can resume after undo.
+			if lv.block == nil {
+				if b, ok := lv.gr65TableTypedBlock(tab.DocEditor.Buffer); ok {
+					a.activateDocBlock(t, tab, st, b, 0)
+				}
+			}
 			if lv.block != nil {
 				a.docBlockUndo(tab, st, false)
 			} else {
@@ -294,6 +349,11 @@ func (a *App) docCanvasRenderedBlock(c *ui.Context, t *ui.Theme, p uikit.Palette
 			return
 		}
 		if b.Kind == docmd.Table && docTableRenderer != nil {
+			if pending := st.live.tableFocusPending; pending != nil && *pending == b {
+				table := ui.Local(row, docTableKey{}, func() docTableState { return docTableState{} })
+				table.focus = docTableCell{Active: true}
+				st.live.tableFocusPending = nil
+			}
 			if docTableRenderer(c, t, row, b.Source, func(newSource string) {
 				a.replaceDocBlockSource(tab, st, b, newSource)
 			}, a.docMarkdownTheme(t)) {

@@ -61,6 +61,7 @@ type docTableState struct {
 	customWidths  []float32
 	customHeights []float32
 	drag          docTableDrag
+	gripPress     *ui.InputEvent
 }
 
 // renderDocTable renders a complete GFM table block as an editable table
@@ -141,6 +142,7 @@ func renderDocTableStyled(c *ui.Context, t *ui.Theme, root ui.Element, source st
 // column widths. It runs when the source is parsed and after a structural
 // edit.
 func (st *docTableState) rebuild() {
+	st.gripPress = nil
 	rows, cols := st.table.RowCount(), st.table.Columns()
 	st.values = make([][]string, rows)
 	for r := 0; r < rows; r++ {
@@ -408,16 +410,37 @@ func (st *docTableState) grid(c *ui.Context, p uikit.Palette, active docTableCel
 	frame.Children(func() {
 		ui.ScrollHorizontal(c).FillWidth().Scrollbars(true).ScrollbarInsets(0, 2, 2, 0).Label("Table grid").Children(func() {
 			tableHost := ui.Box(c).Width(total+2+docTableResizeHalf).Height(totalH+2+bottomPad).Padding(0, docTableResizeHalf, bottomPad, 0).Shrink(0)
+			// A 6 DIP grip overlaps both cells. Observe its press without
+			// taking capture from Dragged. Ordinary clicks go directly to
+			// the cell's own (innermost) handler and never reach this one.
+			tableHost.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+					st.gripPress = &ev
+				}
+				return false
+			})
 			tableHost.Children(func() {
-				ui.Column(c).Width(total+2).Height(totalH+2).Border(1, st.style.TableBorder).Radius(st.style.FontSize * 0.3).Clip().Shrink(0).Children(func() {
+				body := ui.Column(c).Width(total+2).Height(totalH+2).Border(1, st.style.TableBorder).Radius(st.style.FontSize * 0.3).Clip().Shrink(0)
+				// Absolute handles still paint above the body. Resolve the
+				// gesture first so only a stationary release can focus a cell.
+				st.renderResizeHandles(c, p, total, totalH)
+				if press := st.gripPress; press != nil {
+					x, y, over := tableHost.PointerPosition()
+					if !over || x != press.X || y != press.Y || st.drag.totalDX != 0 || st.drag.totalDY != 0 {
+						st.gripPress = nil
+					}
+				}
+				body.Children(func() {
 					for r := 0; r < st.table.RowCount(); r++ {
 						if r > 0 {
-							ui.Box(c).FillWidth().Height(1).Background(st.style.TableBorder)
+							ui.Box(c).FillWidth().Height(1).Shrink(0).Background(st.style.TableBorder)
 						}
 						st.row(c, p, r, active, replace)
 					}
 				})
-				st.renderResizeHandles(c, p, total, totalH)
+				if st.drag.kind == docTableDragNone {
+					st.gripPress = nil
+				}
 			})
 		})
 	})
@@ -431,10 +454,10 @@ func (st *docTableState) grid(c *ui.Context, p uikit.Palette, active docTableCel
 
 // row draws one row: its cells and the hairlines between them.
 func (st *docTableState) row(c *ui.Context, p uikit.Palette, r int, active docTableCell, replace func(string)) {
-	ui.Row(c).Key(fmt.Sprintf("doc-table-row:%d", r)).Children(func() {
+	ui.Row(c).Key(fmt.Sprintf("doc-table-row:%d", r)).Height(st.rowHeight(r)).Shrink(0).Children(func() {
 		for col := 0; col < st.table.Columns(); col++ {
 			if col > 0 {
-				ui.Box(c).Width(1).Height(st.rowHeight(r)).Background(st.style.TableBorder)
+				ui.Box(c).Width(1).Height(st.rowHeight(r)).Shrink(0).Background(st.style.TableBorder)
 			}
 			st.cell(c, p, r, col, active, replace)
 		}
@@ -447,7 +470,7 @@ func (st *docTableState) cell(c *ui.Context, p uikit.Palette, row, col int, acti
 	th := &st.style
 	isActive := active.Active && active.Row == row && active.Col == col
 	padX, padY := th.FontSize*th.TableCellPadding[0], th.FontSize*th.TableCellPadding[1]
-	box := ui.Box(c).Key(fmt.Sprintf("doc-table-cell:%d:%d", row, col)).Width(st.widths[col]).Height(st.rowHeight(row))
+	box := ui.Box(c).Key(fmt.Sprintf("doc-table-cell:%d:%d", row, col)).Width(st.widths[col]).Height(st.rowHeight(row)).Shrink(0)
 	if row == 0 {
 		box.Background(th.TableHeader)
 	} else if row%2 == 1 {
@@ -497,6 +520,19 @@ func (st *docTableState) cell(c *ui.Context, p uikit.Palette, row, col int, acti
 		}
 		in := w.element(c, fmt.Sprintf("Table cell %d,%d", row+1, col+1))
 		in.FocusBind(&st.focus, docTableCell{Row: row, Col: col, Active: true})
+		if press := st.gripPress; press != nil && st.drag.kind == docTableDragNone {
+			// PointerPosition accounts for the viewport clip and scroll.
+			// The rich input alone translates from cell to content space.
+			if x, y, over := in.PointerPosition(); over {
+				press.X, press.Y = x, y
+				if w.input(services, *press) {
+					w.dragging = false
+					in.Focus()
+					c.Invalidate()
+				}
+				st.gripPress = nil
+			}
+		}
 		if isActive {
 			ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).BorderWidth(1.5).BorderColor(p.InputBorder).Radius(3).PassThrough()
 		}
