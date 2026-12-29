@@ -921,3 +921,15 @@
 - 修复 commit：待本次提交后写入 result.txt（同次交付提交）。
 - Done right: 规范字符串一律用 `pyQuote` 作为普通字符串拼接、绝不进入 f-string，标头/方法正则改用 `\A...\Z` 与 `fullmatch`；`models.py` 先输出全部枚举与 `@dataclass` 类（配合 `from __future__ import annotations`），再按拓扑序输出 `TypeAlias`/`typing.Union`；常量与字面值拆成两条断言，并由 `go vet -p 2 ./...`、`TestPythonNonASCIIAndInjectionQuoting` 与 `TestPythonModelOrderingAvoidsForwardRefNameError` 覆盖（本轮仅编译未跑）。
 - Seen 1× (2026-12-29).
+
+**测试非阻塞入队溢出唤醒时不能依赖无缓冲通道触发 `default`，必须直接驱动溢出信号或先占满缓冲队列。**
+- 2026-12-29 GR65-ws 工作区 `internal/protocolrun/gr65_ws_test.go` 初稿的 `TestGR65TransportQueueOverflow` 使用 `cap=0` 的 `frames` 通道并发执行 `Receive` 与 `enqueueFrame`；当 `Receive` 先阻塞在 `case msg := <-frames:` 时，非阻塞 `select { case frames <- msg: default: }` 会直接与接收者会合成功而不会进入 `default:` 溢出分支，本轮仅编译不运行，提交前静态复核发现，未进入历史提交。
+- 修复 commit：本轮 GR65-ws 本地提交（哈希见 result.txt）。
+- Done right: 唤醒测试使用带缓冲空队列并直接调用 `setOverflow` 关闭 `overflowCh`，避免与 `frames` 产生无缓冲会合；队列满溢出测试先在单线程下将 `cap=1` 队列填满再调用 `enqueueFrame` 验证拒绝与无断层帧。
+- Seen 1× (2026-12-29).
+
+**将队列满的静默丢弃改为立即失败后，必须同步排查突发流量用例是否会抢先触发队列溢出。**
+- 2026-12-29 GR65-ws 修复 `I-12` 后，既有 `internal/protocolrun/transport_test.go` 的 `TestLiveWebSocketFloodHitsRetainBound` 为验证 `MaxRetainMessages=5` 连续发送 100 帧（高于 `defaultFrameQueue=64`）；若读泵在 `runAwait` 消费前读到第 65 帧，会改为返回队列溢出而非 `retained message bound`，引入竞态失败风险。本轮仅编译未运行测试。
+- 修复 commit：本轮 GR65-ws 本地提交（哈希见 result.txt）。
+- Done right: 将该用例突发帧数改为 `20`（高于 `MaxRetainMessages=5` 且低于 `defaultFrameQueue=64`）并补 `ReceivedCount==5`/`BytesReceived==25` 断言，同时在 `TestGR65LiveWebSocketQueueOverflowWithoutNewFrames` 中单独覆盖 `defaultFrameQueue+2` 帧的确定性溢出路径。
+- Seen 1× (2026-12-29).

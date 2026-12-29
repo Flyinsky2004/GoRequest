@@ -144,7 +144,10 @@ func TestLiveWebSocketFloodHitsRetainBound(t *testing.T) {
 			return
 		}
 		defer c.Close()
-		for i := 0; i < 100; i++ {
+		// Stay below defaultFrameQueue (64) while exceeding MaxRetainMessages (5)
+		// so this test deterministically exercises the retain bound rather than
+		// racing fail-fast frame-queue overflow.
+		for i := 0; i < 20; i++ {
 			if err := c.WriteMessage(gorilla.TextMessage, []byte("flood")); err != nil {
 				return
 			}
@@ -163,6 +166,9 @@ func TestLiveWebSocketFloodHitsRetainBound(t *testing.T) {
 	res := Run(context.Background(), compiled(t, p, CompileOptions{}), tr)
 	if res.State != StateFailed || !strings.Contains(res.Error, "retained message bound") {
 		t.Fatalf("flood result = %+v", res)
+	}
+	if res.ReceivedCount != 5 || res.BytesReceived != 25 {
+		t.Fatalf("rejected flood message must not be counted: count=%d bytes=%d", res.ReceivedCount, res.BytesReceived)
 	}
 }
 

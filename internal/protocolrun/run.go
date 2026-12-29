@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"gorequest/internal/core"
 	"gorequest/internal/stream"
 )
 
@@ -124,7 +125,6 @@ func Run(ctx context.Context, plan *CompiledPlan, tr Transport) *Result {
 	}
 	r := &runner{plan: plan, tr: tr, res: res, started: res.StartedAt}
 
-	closed := false
 	for i := range plan.Steps {
 		step := &plan.Steps[i]
 		sr := StepResult{
@@ -146,8 +146,9 @@ func Run(ctx context.Context, plan *CompiledPlan, tr Transport) *Result {
 		case ActionAwait:
 			r.runAwait(runCtx, step, &sr)
 		case ActionClose:
-			closed = true
 			r.runClose(step, &sr)
+		default:
+			r.fail(&sr, fmt.Sprintf("unknown action %q", step.Action))
 		}
 		sr.EndedAt = time.Now().UTC()
 		sr.Duration = sr.EndedAt.Sub(sr.StartedAt)
@@ -165,27 +166,60 @@ func Run(ctx context.Context, plan *CompiledPlan, tr Transport) *Result {
 	}
 
 	if res.State == StateFailed {
-		r.abort()
-		if code, reason := tr.CloseFacts(); code != 0 {
-			res.CloseCode, res.CloseReason = code, reason
+		if !r.closeAttempted {
+			r.abort()
+			if code, reason := tr.CloseFacts(); code != 0 {
+				res.CloseCode, res.CloseReason = code, r.redact(reason)
+			}
+		} else if res.CloseCode == 0 {
+			if code, reason := tr.CloseFacts(); code != 0 {
+				res.CloseCode, res.CloseReason = code, r.redact(reason)
+			}
 		}
-	} else if !closed {
+	} else if !r.closeAttempted {
+		autoStart := time.Now().UTC()
 		if err := tr.Close(1000, "plan complete"); err != nil {
-			res.Error = r.redact(fmt.Sprintf("automatic close failed: %v", err))
+			autoEnd := time.Now().UTC()
+			msg := r.redact(fmt.Sprintf("automatic close (code 1000) failed: %v", err))
+			closeCode, closeReason := 0, ""
+			if code, reason := tr.CloseFacts(); code != 0 {
+				closeCode, closeReason = code, r.redact(reason)
+			}
+			sr := StepResult{
+				Index:        len(res.Steps),
+				Action:       ActionClose,
+				Label:        "automatic close",
+				State:        StateFailed,
+				Direction:    stream.DirNone,
+				StartedAt:    autoStart,
+				EndedAt:      autoEnd,
+				Duration:     autoEnd.Sub(autoStart),
+				CursorBefore: r.cursor,
+				CursorAfter:  r.cursor,
+				CloseCode:    closeCode,
+				CloseReason:  closeReason,
+				Error:        msg,
+			}
+			res.Steps = append(res.Steps, sr)
+			res.FailedStep = sr.Index
+			res.CloseCode, res.CloseReason = closeCode, closeReason
 			res.State = StateFailed
+			res.Error = msg
 		} else {
 			res.CloseCode, res.CloseReason = 1000, "plan complete"
 		}
 	}
-	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		res.State = StateTimedOut
-		if res.Error == "" {
-			res.Error = "total plan deadline exceeded"
-		}
-	} else if errors.Is(runCtx.Err(), context.Canceled) {
-		res.State = StateCanceled
-		if res.Error == "" {
-			res.Error = "plan canceled"
+	if res.State != StatePassed {
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			res.State = StateTimedOut
+			if res.Error == "" {
+				res.Error = "total plan deadline exceeded"
+			}
+		} else if errors.Is(runCtx.Err(), context.Canceled) {
+			res.State = StateCanceled
+			if res.Error == "" {
+				res.Error = "plan canceled"
+			}
 		}
 	}
 	res.EndedAt = time.Now().UTC()
@@ -200,14 +234,15 @@ func finishResult(res *Result, state RunState, msg string) *Result {
 }
 
 type runner struct {
-	plan    *CompiledPlan
-	tr      Transport
-	res     *Result
-	started time.Time
-	buf     []Message
-	pulled  int64
-	cursor  int64
-	bytes   int64
+	plan           *CompiledPlan
+	tr             Transport
+	res            *Result
+	started        time.Time
+	buf            []Message
+	pulled         int64
+	cursor         int64
+	bytes          int64
+	closeAttempted bool
 }
 
 func (r *runner) runConnect(ctx context.Context, step *CompiledStep, sr *StepResult) {
@@ -296,7 +331,9 @@ func (r *runner) runAwait(ctx context.Context, step *CompiledStep, sr *StepResul
 		}
 		skipped = append(skipped, SkippedFact{Seq: msg.Seq, Bytes: len(msg.Data)})
 		if scanned >= step.Await.MaxMessages {
-			r.cursor = cursor
+			if cursor > r.cursor {
+				r.cursor = cursor
+			}
 			sr.Skipped = skipped
 			r.fail(sr, fmt.Sprintf("examined %d messages without a match (maxMessages)", scanned))
 			return
@@ -330,11 +367,13 @@ func (r *runner) runClose(step *CompiledStep, sr *StepResult) {
 		r.fail(sr, "close step has no spec")
 		return
 	}
+	r.closeAttempted = true
 	err := r.tr.Close(step.Close.Code, step.Close.Reason)
+	reason := r.redact(step.Close.Reason)
 	r.res.CloseCode = step.Close.Code
-	r.res.CloseReason = step.Close.Reason
+	r.res.CloseReason = reason
 	sr.CloseCode = step.Close.Code
-	sr.CloseReason = step.Close.Reason
+	sr.CloseReason = reason
 	if err != nil {
 		r.fail(sr, r.redact(fmt.Sprintf("close failed: %v", err)))
 		return
@@ -346,24 +385,33 @@ func (r *runner) abort() {
 	_ = r.tr.Close(1011, "plan failed")
 }
 
-// receive pulls one message under the per-step or run context.
+// receive pulls one message under the per-step or run context. Bounds are
+// enforced before mutating receive counters so rejected frames are never
+// counted as received or retained.
 func (r *runner) receive(ctx context.Context) (Message, error) {
 	msg, err := r.tr.Receive(ctx)
 	if err != nil {
 		return Message{}, err
 	}
-	if int64(len(msg.Data)) > r.plan.Limits.EffectiveMaxMessageBytes() {
-		return Message{}, fmt.Errorf("received message exceeds %d bytes", r.plan.Limits.EffectiveMaxMessageBytes())
+	msgBytes := int64(len(msg.Data))
+	maxMsg := r.plan.Limits.EffectiveMaxMessageBytes()
+	if msgBytes > maxMsg {
+		return Message{}, &core.RunError{Err: fmt.Errorf("received message exceeds %d bytes", maxMsg)}
 	}
-	r.bytes += int64(len(msg.Data))
+	maxRecv := r.plan.Limits.EffectiveMaxReceivedBytes()
+	if msgBytes > maxRecv-r.bytes {
+		return Message{}, &core.RunError{Err: fmt.Errorf("total received bytes exceed %d", maxRecv)}
+	}
+	maxRetain := r.plan.Limits.EffectiveMaxRetainMessages()
+	if len(r.buf) >= maxRetain {
+		if r.cursor < r.pulled {
+			return Message{}, &core.RunError{Err: fmt.Errorf("retained message bound of %d reached; the plan did not consume messages", maxRetain)}
+		}
+		return Message{}, &core.RunError{Err: fmt.Errorf("retained message bound of %d reached; all %d retained messages were already consumed", maxRetain, len(r.buf))}
+	}
+	r.bytes += msgBytes
 	r.res.ReceivedCount++
-	r.res.BytesReceived += int64(len(msg.Data))
-	if r.bytes > r.plan.Limits.EffectiveMaxReceivedBytes() {
-		return Message{}, fmt.Errorf("total received bytes exceed %d", r.plan.Limits.EffectiveMaxReceivedBytes())
-	}
-	if len(r.buf) >= r.plan.Limits.EffectiveMaxRetainMessages() {
-		return Message{}, fmt.Errorf("retained message bound of %d reached; the plan did not consume messages", r.plan.Limits.EffectiveMaxRetainMessages())
-	}
+	r.res.BytesReceived += msgBytes
 	return msg, nil
 }
 

@@ -14,9 +14,11 @@ import (
 )
 
 // defaultFrameQueue bounds frames buffered between the session read pump and
-// the runner. A plan always consumes between steps; a full queue is a resource
-// fact, never a silent drop.
+// the runner. A plan always consumes between steps; a full queue is an
+// unrecoverable resource failure, never a silent drop.
 const defaultFrameQueue = 64
+
+var errFrameQueueOverflow = errors.New("websocket frame queue overflowed")
 
 // WebSocketTransport adapts websocket.Session to the plan Transport. Network
 // policy, TLS, proxy, cookies and secret handling stay in the websocket
@@ -25,11 +27,12 @@ type WebSocketTransport struct {
 	base websocket.Options
 	lim  Limits
 
-	mu       sync.Mutex
-	sess     *websocket.Session
-	frames   chan Message
-	done     <-chan struct{}
-	overflow string
+	mu         sync.Mutex
+	sess       *websocket.Session
+	frames     chan Message
+	done       <-chan struct{}
+	overflowCh chan struct{}
+	overflow   string
 }
 
 // NewWebSocketTransport prepares an adapter from the caller's resolved network
@@ -61,6 +64,7 @@ func (t *WebSocketTransport) Connect(ctx context.Context, spec ConnectSpec) erro
 	}
 
 	frames := make(chan Message, defaultFrameQueue)
+	overflowCh := make(chan struct{})
 	ready := make(chan struct{})
 	var sess *websocket.Session
 	opts.FrameHandler = func(mt int, data []byte) {
@@ -68,29 +72,29 @@ func (t *WebSocketTransport) Connect(ctx context.Context, spec ConnectSpec) erro
 		if mt != gorilla.TextMessage && mt != gorilla.BinaryMessage {
 			return
 		}
+		if t.overflowed() {
+			return
+		}
 		seq := uint64(0)
 		if sess != nil {
 			seq = uint64(sess.Events().Latest())
 		}
 		msg := Message{Seq: seq, Text: mt == gorilla.TextMessage, Data: append([]byte(nil), data...)}
-		select {
-		case frames <- msg:
-		default:
-			t.setOverflow("websocket frame queue overflowed")
-		}
+		t.enqueueFrame(frames, overflowCh, msg)
 	}
 
 	connected, err := websocket.Connect(ctx, opts)
 	sess = connected
-	close(ready)
 
 	t.mu.Lock()
 	t.sess = connected
 	t.frames = frames
+	t.overflowCh = overflowCh
 	if connected != nil {
 		t.done = connected.Done()
 	}
 	t.mu.Unlock()
+	close(ready)
 	if err != nil {
 		return err
 	}
@@ -106,18 +110,53 @@ func (t *WebSocketTransport) Connect(ctx context.Context, spec ConnectSpec) erro
 
 func (t *WebSocketTransport) setOverflow(reason string) {
 	t.mu.Lock()
-	if t.overflow == "" {
-		t.overflow = reason
+	defer t.mu.Unlock()
+	t.setOverflowLocked(t.overflowCh, reason)
+}
+
+func (t *WebSocketTransport) setOverflowLocked(overflowCh chan struct{}, reason string) {
+	if t.overflow != "" {
+		return
 	}
-	t.mu.Unlock()
+	t.overflow = reason
+	if overflowCh != nil {
+		close(overflowCh)
+	}
+}
+
+// enqueueFrame atomically checks overflow, performs a non-blocking enqueue,
+// and latches overflow so no gap frame can enter once the queue fills.
+func (t *WebSocketTransport) enqueueFrame(frames chan Message, overflowCh chan struct{}, msg Message) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.overflow != "" {
+		return false
+	}
+	select {
+	case frames <- msg:
+		return true
+	default:
+		t.setOverflowLocked(overflowCh, errFrameQueueOverflow.Error())
+		return false
+	}
+}
+
+func (t *WebSocketTransport) overflowed() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.overflow != ""
 }
 
 // Send writes one message; the returned sequence references the retained
 // outbound event.
 func (t *WebSocketTransport) Send(ctx context.Context, payload SendPayload) (SentFact, error) {
 	t.mu.Lock()
+	overflowErr := t.overflowErrorLocked()
 	sess := t.sess
 	t.mu.Unlock()
+	if overflowErr != nil {
+		return SentFact{}, overflowErr
+	}
 	if sess == nil {
 		return SentFact{}, errors.New("websocket transport is not connected")
 	}
@@ -135,11 +174,18 @@ func (t *WebSocketTransport) Send(ctx context.Context, payload SendPayload) (Sen
 }
 
 // Receive returns the next inbound message, honoring the caller's deadline.
+// Once the frame queue overflows, Receive fails immediately with the latched
+// overflow error and never delivers subsequent frames.
 func (t *WebSocketTransport) Receive(ctx context.Context) (Message, error) {
 	t.mu.Lock()
 	frames := t.frames
 	done := t.done
+	overflowCh := t.overflowCh
+	overflowErr := t.overflowErrorLocked()
 	t.mu.Unlock()
+	if overflowErr != nil {
+		return Message{}, overflowErr
+	}
 	if frames == nil {
 		return Message{}, errors.New("websocket transport is not connected")
 	}
@@ -147,24 +193,38 @@ func (t *WebSocketTransport) Receive(ctx context.Context) (Message, error) {
 		ctx = context.Background()
 	}
 	select {
+	case <-overflowCh:
+		return Message{}, t.overflowError()
 	case msg := <-frames:
+		if err := t.overflowError(); err != nil {
+			return Message{}, err
+		}
 		return msg, nil
 	case <-done:
+		if err := t.overflowError(); err != nil {
+			return Message{}, err
+		}
 		// Prefer a frame that raced the close so a final message is not lost.
 		select {
 		case msg := <-frames:
+			if err := t.overflowError(); err != nil {
+				return Message{}, err
+			}
 			return msg, nil
 		default:
 		}
 		return Message{}, t.closedError()
 	case <-ctx.Done():
+		if err := t.overflowError(); err != nil {
+			return Message{}, err
+		}
 		return Message{}, ctx.Err()
 	}
 }
 
 func (t *WebSocketTransport) closedError() error {
-	if msg := t.overflowMessage(); msg != "" {
-		return errors.New(msg)
+	if err := t.overflowError(); err != nil {
+		return err
 	}
 	t.mu.Lock()
 	sess := t.sess
@@ -178,18 +238,28 @@ func (t *WebSocketTransport) closedError() error {
 		if reason == "" {
 			reason = string(sn.End)
 		}
-		return fmt.Errorf("websocket closed with code %d: %s", sn.CloseCode, reason)
+		return &core.RunError{Err: fmt.Errorf("websocket closed with code %d: %s", sn.CloseCode, reason)}
 	}
 	if sn.LastErr != "" {
-		return fmt.Errorf("websocket connection lost: %s", sn.LastErr)
+		return &core.RunError{Err: fmt.Errorf("websocket connection lost: %s", sn.LastErr)}
 	}
 	return websocket.ErrSessionClosed
 }
 
-func (t *WebSocketTransport) overflowMessage() string {
+func (t *WebSocketTransport) overflowErrorLocked() error {
+	if t.overflow == "" {
+		return nil
+	}
+	if t.overflow == errFrameQueueOverflow.Error() {
+		return &core.RunError{Err: errFrameQueueOverflow}
+	}
+	return &core.RunError{Err: errors.New(t.overflow)}
+}
+
+func (t *WebSocketTransport) overflowError() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.overflow
+	return t.overflowErrorLocked()
 }
 
 // Close performs a graceful close and records the plan's code/reason.
