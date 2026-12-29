@@ -203,7 +203,7 @@ func (a *App) gr62nModalBlocksSend() bool {
 	if a == nil {
 		return true
 	}
-	if a.showSettings || a.newReqOpen || a.newFolderOpen || a.moveOpen ||
+	if a.gr65Grpc != nil || a.showSettings || a.newReqOpen || a.newFolderOpen || a.moveOpen ||
 		a.closeModalOpen || a.historyClearOpen || a.historyUI.detailOpen ||
 		a.sendGuard != nil || a.transfer != nil || a.gr62nDraftSave != nil {
 		return true

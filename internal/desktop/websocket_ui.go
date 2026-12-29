@@ -46,6 +46,9 @@ func (a *App) wsTabView(c *ui.Context, t *ui.Theme, tab *Tab) {
 	// §9 shortcuts: ⌘S saves the tab; ⌘↩ connects when disconnected.
 	c.OnShortcut(ui.Cmd, ui.KeyS, func() { a.saveActiveWithFeedback() })
 	c.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
+		if a.gr65Grpc != nil {
+			return
+		}
 		if st.session == nil || st.session.State() != gows.StateOpen {
 			a.wsTabConnect(tab)
 		}

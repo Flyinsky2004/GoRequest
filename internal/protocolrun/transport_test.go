@@ -65,6 +65,15 @@ func TestLiveWebSocketPlanTextEcho(t *testing.T) {
 	if res.Steps[1].SentSeq == 0 || res.Steps[2].ReceivedSeq == 0 {
 		t.Fatalf("timeline sequences missing: send=%+v await=%+v", res.Steps[1], res.Steps[2])
 	}
+	found := false
+	for _, event := range tr.Session().Events().Snapshot() {
+		if event.Seq == res.Steps[2].ReceivedSeq {
+			found = event.Kind == stream.KindReceive && event.Direction == stream.DirIn
+		}
+	}
+	if !found {
+		t.Fatalf("await sequence %d does not identify its incoming frame", res.Steps[2].ReceivedSeq)
+	}
 	if got := string(res.Steps[2].Payload); !strings.Contains(got, `"n":1`) {
 		t.Fatalf("payload preview = %q", got)
 	}

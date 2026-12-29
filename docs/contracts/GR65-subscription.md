@@ -44,7 +44,7 @@ steps:
 
 在桌面「集合 / Suite 运行器」中选择「已保存 Suite」和上述文件，点击「运行保存快照」。后续步骤声明 `needs: [watch]` 后可引用 `{{steps.watch.eventId}}`。机密值使用已在本地绑定的 `{{secret.name}}` 引用，提取私有字段时显式设置 `sensitive: true`。项目打开和 Runner 预检均不会发起订阅。集合运行也使用保存快照，示例中的 `room` 在集合模式下需由项目、环境、目录或请求提供。
 
-当前 Suite 编辑器的 `suiteedit.CheckSelectable` 仍使用 HTTP 操作校验，不能在编辑器中新增或重存订阅步骤。项目检查也可能显示 HTTP 不支持订阅的诊断。上述文件由 Runner 直接加载。手工订阅仍由 GraphQL 标签页管理，可持续接收多条消息。
+Suite 编辑器允许选择已保存的订阅。项目检查与步骤选择共用离线校验，订阅保留 POST 方法标记，执行时走 WebSocket。直接通过 HTTP 发送订阅仍会被拒绝。手工订阅仍由 GraphQL 标签页管理，可持续接收多条消息。
 
 ## 运行与边界
 

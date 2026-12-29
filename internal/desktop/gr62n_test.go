@@ -446,7 +446,7 @@ func TestGR62NProjectMenuGroupsKeepEveryEntry(t *testing.T) {
 		gm.MenuImportExport, im.ImportMenuLabel, im.ImportCURLMenuLabel, im.ExportMenuLabel, im.ExportCURLMenuLabel, im.UndoLastImportMenu,
 		gm.MenuCodegen, a.snippetMsg().MenuLabel, a.sdkMsg().MenuLabel,
 		om.MenuImportOpenAPI, om.MenuExportOpenAPI, om.MenuContractInspector, om.UndoLastButton,
-		gm.MenuTools, a.runnerMsg().Title, mockT(a, "menu.project.mock_server"), a.perfMsg().MenuLabel, a.gr53CaptureMsg().MenuLabel,
+		gm.MenuTools, a.gr65GrpcText("gRPC 调试器…", "gRPC Debugger…"), a.runnerMsg().Title, mockT(a, "menu.project.mock_server"), a.perfMsg().MenuLabel, a.gr53CaptureMsg().MenuLabel,
 		gm.MenuAuth, ident.ManageSchemes, ident.ManageFolderAuth, ident.ManageCredentials, ident.ManageDiagnostics,
 		m.CopyProjectPath, m.CloseProject,
 	}

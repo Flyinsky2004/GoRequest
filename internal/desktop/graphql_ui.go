@@ -36,7 +36,11 @@ func (a *App) gqlTabView(c *ui.Context, t *ui.Theme, tab *Tab) {
 		ps = a.ps
 	}
 	c.OnShortcut(ui.Cmd, ui.KeyS, func() { a.saveActiveWithFeedback() })
-	c.OnShortcut(ui.Cmd, ui.KeyEnter, func() { a.gqlTrySend(tab) })
+	c.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
+		if a.gr65Grpc == nil {
+			a.gqlTrySend(tab)
+		}
+	})
 
 	ui.Column(c).Grow(1).FillHeight().Padding(12, 16).Gap(10).Children(func() {
 		a.gqlEnsureSchema(tab)

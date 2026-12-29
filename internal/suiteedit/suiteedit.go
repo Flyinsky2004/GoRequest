@@ -437,8 +437,8 @@ func ListSuites(project *core.Project, max int) (files []string, skipped int, er
 	return files, skipped, nil
 }
 
-// RequestOption is one saved request offered to a step. Selectable is false for
-// WebSocket and future non-HTTP protocols, with a reason the UI can show.
+// RequestOption is one saved request offered to a step. Reason explains
+// why a request cannot be selected, e.g. a WebSocket without a saved plan.
 type RequestOption struct {
 	Entry      *core.RequestEntry
 	Selectable bool
@@ -539,9 +539,10 @@ func CheckSelectable(entry *core.RequestEntry) error {
 		if entry.Request.GraphQL == nil || entry.Request.GraphQL.Document == "" {
 			return fmt.Errorf("GraphQL document is required")
 		}
-		if _, err := core.AnalyzeGraphQL(entry.Request.GraphQL.Document, entry.Request.GraphQL.OperationName); err != nil {
-			return err
+		if entry.Request.HTTP == nil || entry.Request.HTTP.Body != nil {
+			return fmt.Errorf("GraphQL requires an HTTP endpoint without a separate body")
 		}
+		return core.ValidateStoredGraphQL(entry.Request.GraphQL, entry.Request.HTTP.Method)
 	case core.ProtocolWebSocket:
 		if _, ok := protocolrun.PlanRefFromRequest(entry.Request); !ok {
 			return fmt.Errorf("WebSocket request %q needs a saved action plan", entry.Request.Name)

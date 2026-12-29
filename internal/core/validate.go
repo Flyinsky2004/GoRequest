@@ -94,7 +94,7 @@ func validateRequest(r *Request, path string, p *Project) []Issue {
 		}
 		if r.GraphQL == nil {
 			add("graphql-missing", "graphql request has no graphql block")
-		} else if err := ValidateGraphQL(r.GraphQL, r.HTTP.Method); err != nil {
+		} else if err := ValidateStoredGraphQL(r.GraphQL, r.HTTP.Method); err != nil {
 			add("graphql", err.Error())
 		}
 	} else if strings.TrimSpace(r.HTTP.Method) != "" {

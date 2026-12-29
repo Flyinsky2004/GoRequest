@@ -65,26 +65,20 @@ func (t *WebSocketTransport) Connect(ctx context.Context, spec ConnectSpec) erro
 
 	frames := make(chan Message, defaultFrameQueue)
 	overflowCh := make(chan struct{})
-	ready := make(chan struct{})
-	var sess *websocket.Session
-	opts.FrameHandler = func(mt int, data []byte) {
-		<-ready
+	// Associate this exact receive event even if the write pump publishes
+	// another event before the callback runs.
+	opts.FrameHandlerWithSeq = func(mt int, data []byte, seq uint64) {
 		if mt != gorilla.TextMessage && mt != gorilla.BinaryMessage {
 			return
 		}
 		if t.overflowed() {
 			return
 		}
-		seq := uint64(0)
-		if sess != nil {
-			seq = uint64(sess.Events().Latest())
-		}
 		msg := Message{Seq: seq, Text: mt == gorilla.TextMessage, Data: append([]byte(nil), data...)}
 		t.enqueueFrame(frames, overflowCh, msg)
 	}
 
 	connected, err := websocket.Connect(ctx, opts)
-	sess = connected
 
 	t.mu.Lock()
 	t.sess = connected
@@ -94,7 +88,6 @@ func (t *WebSocketTransport) Connect(ctx context.Context, spec ConnectSpec) erro
 		t.done = connected.Done()
 	}
 	t.mu.Unlock()
-	close(ready)
 	if err != nil {
 		return err
 	}

@@ -69,7 +69,7 @@ func TestGR65GrpcProjectMenu(t *testing.T) {
 			tt.Frame()
 			gr65GrpcClick(t, tt, a.ps.name())
 			gr65GrpcClick(t, tt, tc.menu)
-			if a.gr65Grpc == nil || a.gr65Grpc.plain || a.gr65Grpc.running != nil {
+			if a.gr65Grpc == nil || !a.gr62nModalBlocksSend() || a.gr65Grpc.plain || a.gr65Grpc.running != nil {
 				t.Fatal("opening must be idle with TLS")
 			}
 			gr65GrpcClick(t, tt, tc.path)

@@ -206,15 +206,25 @@ func graphQLParseError(err error) error {
 	return configErrorf("graphql syntax error: %v", err)
 }
 
-// ValidateGraphQL checks a stored graphql block without touching the network.
+// ValidateGraphQL validates a GraphQL operation for the HTTP transport.
 func ValidateGraphQL(g *GraphQLDef, method string) error {
+	return validateGraphQLBlock(g, method, AnalyzeGraphQL)
+}
+
+// ValidateStoredGraphQL allows the subscription transport when validating
+// saved requests. It never changes the HTTP send path.
+func ValidateStoredGraphQL(g *GraphQLDef, method string) error {
+	return validateGraphQLBlock(g, method, AnalyzeGraphQLDocument)
+}
+
+func validateGraphQLBlock(g *GraphQLDef, method string, analyze func(string, string) (*GraphQLAnalysis, error)) error {
 	if g == nil {
 		return configErrorf("graphql block is missing")
 	}
 	if len(g.Document) > MaxGraphQLDocumentBytes {
 		return configErrorf("graphql document exceeds %d bytes", MaxGraphQLDocumentBytes)
 	}
-	analysis, err := AnalyzeGraphQL(g.Document, g.OperationName)
+	analysis, err := analyze(g.Document, g.OperationName)
 	if err != nil {
 		return err
 	}

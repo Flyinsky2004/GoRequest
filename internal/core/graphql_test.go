@@ -396,6 +396,20 @@ func TestValidateGraphQLContract(t *testing.T) {
 	}
 }
 
+func TestGR65StoredSubscriptionValidation(t *testing.T) {
+	r := graphQLRequest("POST", "query A { a } subscription B { b }", "B", "{}")
+	if issues := validateRequest(r, "subscription.request.yaml", &Project{}); ErrorCount(issues) != 0 {
+		t.Fatalf("stored subscription rejected: %v", issues)
+	}
+	if err := ValidateGraphQL(r.GraphQL, r.HTTP.Method); err == nil {
+		t.Fatal("subscription must still be rejected by HTTP")
+	}
+	r.GraphQL.Variables = "[]"
+	if issues := validateRequest(r, "subscription.request.yaml", &Project{}); ErrorCount(issues) == 0 {
+		t.Fatal("stored subscription accepted non-object variables")
+	}
+}
+
 func TestValidateEntityYAMLGraphQLShape(t *testing.T) {
 	valid := []byte(`schemaVersion: 1
 id: gql.valid

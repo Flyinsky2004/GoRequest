@@ -8,7 +8,7 @@
 | --- | --- |
 | I-01 至 I-03 | `NewLog` 从 1 开始，零值日志在首次 `Append` 时跳过 0。前 n 次追加（n < 2^64）保留第 i 项的序号为 `1 + Overflowed + i`（i 从 0 起）。两种完整快照和两个零游标快照都包含首条，直到它被淘汰。增量读取只取严格大于游标的保留项。`Latest` 等于 n，`LastOverflow` 为最近触发淘汰的事件序号，无淘汰时为 0。与桌面 `selectedSeq == 0` 的未选中约定一致。计数回绕后仍跳过 0，但序号会重复，I-02-u64 的严格递增反例仍适用。 |
 | I-04a/b/c、I-06 | `Log.mu` 串行保护入环、`notifyLocked`、统计与注册表。每次注册各有一个指针，注销只删除该指针，重复或并发注销无额外效果。同通道多注册可能收到多个相同序号，每个注册内有序。非阻塞发送失败（含 nil 通道）每次记一次丢弃。只有唯一、固定、全程注册时，统计观察点的累计成功投递数加全局丢弃数才可直接与追加数相等。总丢弃数须独立小于 2^64。通道在全部注销返回前须保持开放，脱敏回调须有限步返回且不重入日志。 |
-| I-04d | `Session.handleDataFrame` 把同一 `ev.Seq` 写入收件箱并在解锁后交给 `FrameHandlerWithSeq`。此回调优先，未设置时仍调用旧回调。GraphQL 的 `next` 和 `error` 沿 `onFrame → route` 使用该序号。当前模型仅覆盖这条路径。`protocolrun.WebSocketTransport` 仍读 `Latest()`，由集成人另行接入。 |
+| I-04d | `Session.handleDataFrame` 把同一 `ev.Seq` 写入收件箱并在解锁后交给 `FrameHandlerWithSeq`。此回调优先，未设置时仍调用旧回调。GraphQL 的 `next` 和 `error` 沿 `onFrame → route` 使用该序号。当前模型仅覆盖这条路径。GR65 集成后 `protocolrun.WebSocketTransport` 也使用 `FrameHandlerWithSeq` 传入的序号，避免并发写入时读到其他事件的 `Latest()`。 |
 | I-04e/f | 单锁消除了提交与投递间的注册窗口。先订阅、再追加、后取快照仍有重复，需按序号去重。通道丢弃且环已淘汰的事件仍无法恢复。 |
 | I-05a–d | `PayloadLen` 记录输入字节数，`applyBoundLocked` 按脱敏后的长度重算 `Truncated` 并同步计数，忽略输入标志。原始长度假设仍有 I-05b 反例。脱敏快照再次限制副本长度，保留已有截断标记，不增加写入统计。 |
 

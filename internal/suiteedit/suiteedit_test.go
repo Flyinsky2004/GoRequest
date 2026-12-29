@@ -17,6 +17,22 @@ import (
 	"gorequest/internal/runner"
 )
 
+func TestGR65SubscriptionSelection(t *testing.T) {
+	entry := &core.RequestEntry{Request: &core.Request{
+		ID: "watch", Protocol: core.ProtocolGraphQL,
+		HTTP:    &core.HTTPDef{Method: "POST", URL: "https://example.test/graphql"},
+		GraphQL: &core.GraphQLDef{Document: "query A { a } subscription B { b }", OperationName: "B"},
+	}}
+	p := &core.Project{Requests: map[string]*core.RequestEntry{"watch": entry}}
+	if got := RequestOptions(p); len(got) != 1 || !got[0].Selectable {
+		t.Fatalf("subscription unavailable: %+v", got)
+	}
+	entry.Request.GraphQL.OperationName = ""
+	if err := CheckSelectable(entry); err == nil {
+		t.Fatal("multi-operation document requires operation selection")
+	}
+}
+
 func newTestProject(t *testing.T) *core.Project {
 	t.Helper()
 	dir := t.TempDir()
