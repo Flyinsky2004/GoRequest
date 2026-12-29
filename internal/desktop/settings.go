@@ -49,11 +49,21 @@ func renderSettings(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *workspa
 func renderSettingsWithUpdates(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *workspacePrefsStore,
 	up *updateController, host window, open *bool, setStatus func(string)) {
 	if !*open {
+		up.gr65SettingsConsumeAbout(host)
 		return
 	}
 	ui.Modal(c, open, func() {
 		settingsBody(c, t, cfg, prefs, up, host, open, setStatus)
 	})
+}
+
+// Only the selected window can take or discard its pending About redirect.
+func (up *updateController) gr65SettingsConsumeAbout(host window) bool {
+	if up == nil || host == nil || up.aboutHost != host {
+		return false
+	}
+	up.aboutHost = nil
+	return true
 }
 
 // The welcome dialog has no project App to hold its selection.
@@ -168,12 +178,13 @@ func settingsBodyForApp(c *ui.Context, t *ui.Theme, cfg *configStore, prefs *wor
 		selected = ui.Local(root, settingsSelectionKey{}, func() int { return int(settingsCategoryAppearance) })
 	}
 	rightScroll := ui.Local(root, settingsRightScrollKey{}, func() ui.ScrollState { return ui.ScrollState{} })
-	// The update dialog's Settings button asks for About, where updates live.
-	if up != nil && host != nil && up.aboutHost == host {
-		up.aboutHost = nil
+	// Drain both targets this frame. A later Capture action already discarded
+	// this window's About request, so any remaining About request takes priority.
+	captureRequested := app.consumeCaptureSettingsTarget()
+	if up.gr65SettingsConsumeAbout(host) {
 		*selected = int(settingsCategoryAbout)
 		rightScroll.X, rightScroll.Y = 0, 0
-	} else if app != nil && app.consumeCaptureSettingsTarget() {
+	} else if captureRequested {
 		*selected = int(settingsCategoryCapture)
 		rightScroll.X, rightScroll.Y = 0, 0
 	}

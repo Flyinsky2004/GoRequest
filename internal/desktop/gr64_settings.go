@@ -27,9 +27,12 @@ func (a *App) openCaptureSettings() {
 	if ctrl == nil || ctrl.destroyed {
 		return
 	}
-	if a.mgr != nil && a.mgr.update != nil && a.mgr.update.aboutHost == a.win {
-		a.mgr.update.aboutHost = nil
+	if a.mgr != nil {
+		a.mgr.update.gr65SettingsConsumeAbout(a.win)
 	}
+	// Match Escape in the detail sheet: retain the selected flow, packet
+	// filter and layout preference, but don't reopen it when Settings closes.
+	ctrl.inspectModalOpen = false
 	ctrl.settingsOpen = true
 	a.showSettings = true
 }
@@ -51,15 +54,18 @@ func (a *App) renderProjectSettings(c *ui.Context, t *ui.Theme) {
 	if a == nil || a.mgr == nil {
 		return
 	}
-	if !a.showSettings {
-		a.settingsSelection = int(settingsCategoryAppearance)
-		a.gr64ExitCaptureSettings()
-		return
+	if a.showSettings {
+		ui.Modal(c, &a.showSettings, func() {
+			settingsBodyForApp(c, t, a.mgr.cfg, a.mgr.workspacePrefs(), a.mgr.update, a.win, a, &a.showSettings, func(s string) { a.status = s })
+		})
+		// Settings can also open via About, or change the detail layout.
+		// Neither action should queue a detail modal behind this sheet.
+		if a.capture != nil {
+			a.capture.inspectModalOpen = false
+		}
 	}
-	ui.Modal(c, &a.showSettings, func() {
-		settingsBodyForApp(c, t, a.mgr.cfg, a.mgr.workspacePrefs(), a.mgr.update, a.win, a, &a.showSettings, func(s string) { a.status = s })
-	})
 	if !a.showSettings {
+		a.mgr.update.gr65SettingsConsumeAbout(a.win)
 		a.settingsSelection = int(settingsCategoryAppearance)
 		a.gr64ExitCaptureSettings()
 	}

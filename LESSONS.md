@@ -461,10 +461,10 @@
 - Seen 2× (2026-12-13, 2026-12-22).
 
 **MyGo 的 HasText 会匹配子串，判断某个导航项是否存在时要匹配完整标签。**
-- 2026-12-13 GR55-U 静态核对发现，TestGR55WorkspaceSwitchAndShortcuts 初稿用 HasText 检查“文件”标签是否隐藏，抓包空态的“本地文件”也会命中。MyGo v0.7.4 的 headless.go 使用 strings.Contains，直接断言会误报侧栏仍在显示。 GR56 在 `d277b0e` 复现 U32 几何断言失败。GR55 增加工作区条后，路径已不在窗口顶部 46 DIP 内，中文 Find("请求") 还会先命中同名切页。 2026-12-29 GR65-assert 的 TestWelcomeSeparatedFromWorkspace 用 tt.HasText("Send") 判断编辑区控件是否存在，欢迎页的 "Send a Request" 动作按钮同样命中，断言在控件本不存在的窗口里直接失败；本卡改用 i18n_test.go 的 hasExactLabel 逐字比较完整标签。
-- 修复 commit：无独立提交，本卡首次提交前改为使用 i18n_test.go 的 hasExactLabel。 `fd826a8` 将路径断言限定在请求工作区，以项目按钮为定位基准。
-- Done right: 将控件标签与说明文案分开判断，检查导航项时使用完整标签或可见几何，同时检查切回后控件确实出现。中英文用例仅编译，未运行。 同名项先隔离查找范围，再断言相对位置。U32 两个语言用例均已通过。
-- Seen 3× (2026-12-13, 2026-12-13, 2026-12-29).
+- 2026-12-13 GR55-U 静态核对发现，TestGR55WorkspaceSwitchAndShortcuts 初稿用 HasText 检查“文件”标签是否隐藏，抓包空态的“本地文件”也会命中。MyGo v0.7.4 的 headless.go 使用 strings.Contains，直接断言会误报侧栏仍在显示。 GR56 在 `d277b0e` 复现 U32 几何断言失败。GR55 增加工作区条后，路径已不在窗口顶部 46 DIP 内，中文 Find("请求") 还会先命中同名切页。 2026-12-29 GR65-assert 的 TestWelcomeSeparatedFromWorkspace 用 tt.HasText("Send") 判断编辑区控件是否存在，欢迎页的 "Send a Request" 动作按钮同样命中，断言在控件本不存在的窗口里直接失败；本卡改用 i18n_test.go 的 hasExactLabel 逐字比较完整标签。 2026-12-29 GR65-settings 复核 `b3490b3` 的抓包齿轮用例发现，详情遮罩下仍能找到背后的设置文字，点击却不会打开设置。修正先关闭详情的操作顺序后，初稿仍用标题判断弹窗，英文 `InspectDefaultLabel` 和 `InspectTitle` 都是 Flow details，中文前者也包含后者。
+- 修复 commit：无独立提交，本卡首次提交前改为使用 i18n_test.go 的 hasExactLabel。 `fd826a8` 将路径断言限定在请求工作区，以项目按钮为定位基准。 GR65-settings 在本卡提交前改为判断包筛选框与弹窗状态，哈希见 result.txt。
+- Done right: 将控件标签与说明文案分开判断，检查导航项时使用完整标签或可见几何，同时检查切回后控件确实出现。中英文用例仅编译，未运行。 同名项先隔离查找范围，再断言相对位置。U32 两个语言用例均已通过。 判断弹窗先核对两种语言的控件名与遮罩层级。用 `TestGR64CaptureGearEntriesMutexDismissAndShortcutGuard` 分别检查 Esc 后点齿轮和控制器直接替换弹窗，核对 `inspectModalOpen` 与详情独有的 `InspectSearchPlaceholder`。
+- Seen 4× (2026-12-13, 2026-12-13, 2026-12-29, 2026-12-29).
 
 **助手安装按钮的可见性和操作权限要分别检查。**
 - 2026-12-13 GR55-U 返修静态核对发现，captureHelperPanel 无条件绘制安装按钮，allows 只禁用了点击。macOS 12 的 HelperLegacy 仅支持管理员预部署，初次探测时也无法确定是否支持应用内安装。原测试对所有状态都要求显示按钮。
@@ -932,4 +932,16 @@
 - 2026-12-29 GR65-ws 修复 `I-12` 后，既有 `internal/protocolrun/transport_test.go` 的 `TestLiveWebSocketFloodHitsRetainBound` 为验证 `MaxRetainMessages=5` 连续发送 100 帧（高于 `defaultFrameQueue=64`）；若读泵在 `runAwait` 消费前读到第 65 帧，会改为返回队列溢出而非 `retained message bound`，引入竞态失败风险。本轮仅编译未运行测试。
 - 修复 commit：本轮 GR65-ws 本地提交（哈希见 result.txt）。
 - Done right: 将该用例突发帧数改为 `20`（高于 `MaxRetainMessages=5` 且低于 `defaultFrameQueue=64`）并补 `ReceivedCount==5`/`BytesReceived==25` 断言，同时在 `TestGR65LiveWebSocketQueueOverflowWithoutNewFrames` 中单独覆盖 `defaultFrameQueue+2` 帧的确定性溢出路径。
+- Seen 1× (2026-12-29).
+
+**同窗的一次性设置跳转要在选定目标的同一帧清掉过期请求。**
+- 2026-12-29 GR65-settings 核对基线失败报告和 `b3490b3` 的 `settingsBodyForApp`，先请求抓包再请求关于时，关于分支跳过了 `consumeCaptureSettingsTarget`，下一帧旧标志会把页面带回抓包。控制器直接打开设置时也只靠渲染条件隐藏详情，关闭设置后仍可能重弹。
+- 修复 commit：GR65-settings 本卡提交，哈希见 result.txt。
+- Done right: 仅消费本窗口的关于请求，同时取走抓包目标。切换到设置时清除详情弹窗标志，保留流选择、筛选和布局偏好。回归覆盖两种请求顺序、连续帧、手动切换、关闭后重开和欢迎窗口隔离。
+- Seen 1× (2026-12-29).
+
+**跨帧检查取消时，夹具的清理必须晚于被测动作。**
+- 2026-12-29 GR65-settings 工作区初稿在 `w.do` 内写了 `defer req.cancel()`，回调返回时便取消了模拟检查，早于下一帧由关于跳转触发的 `gr64ExitCaptureSettings`，会混淆取消来源。静态复核时发现，未进入历史提交。
+- 修复 commit：提交前在 `TestGR64ProjectCategoriesWelcomeCompatibilityAndAboutRedirect` 改用 `t.Cleanup(req.cancel)`，随本卡交付。
+- Done right: 在跳转渲染前确认上下文仍有效，渲染后检查 context.Canceled、pending 清空和旧回执被拒绝，测试结束后再兜底清理。
 - Seen 1× (2026-12-29).

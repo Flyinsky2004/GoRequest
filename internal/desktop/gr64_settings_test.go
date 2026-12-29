@@ -41,9 +41,7 @@ func gr64ScrollSettingsRightTo(t *testing.T, tt *ui.Tester, width, height int, l
 	return ui.Rect{}
 }
 
-// gr64ProjectSettingsView renders the project workspace surface together with
-// renderProjectSettings and gr60CaptureModals so these tests exercise the
-// unified entry point both before and after integration.patch touches app.go.
+// gr64ProjectSettingsView keeps the same modal order as App.View.
 func gr64ProjectSettingsView(a *App, w *gr53CaptureTestWindow) func(*ui.Context) {
 	return func(c *ui.Context) {
 		w.do(func() {
@@ -72,7 +70,6 @@ func TestGR64ProjectCategoriesWelcomeCompatibilityAndAboutRedirect(t *testing.T)
 			clock := fixedClock()
 			m, u, _ := newUpdateTestManager(t, &fakeUpdateChecker{}, &fakeUpdateDownloader{}, clock.Now, &installed, func(string) error { return nil })
 			m.cfg.cfg.Language = string(lang)
-			m.cfg.path = ""
 			m.newWindow = func(s windowSpec) window { return newGR53CaptureTestWindow(s.Title) }
 			if err := m.openProject(writeProject(t, "GR64 Categories")); err != nil {
 				t.Fatal(err)
@@ -141,42 +138,144 @@ func TestGR64ProjectCategoriesWelcomeCompatibilityAndAboutRedirect(t *testing.T)
 				t.Fatalf("one-shot Capture target snapped back or failed to switch: texts=%v", tt.Texts())
 			}
 
-			// Update dialog Settings redirect still lands on About.
+			// The last target wins in this window. Check every frame so an
+			// unconsumed Capture request cannot take over on the next one.
 			w.do(func() {
 				a.openCaptureSettings()
 				u.openSettings()
 			})
+			for frame := 1; frame <= 3; frame++ {
+				tt.Frame()
+				if u.aboutHost != nil || a.capture.settingsOpen || a.captureSettingsActive() ||
+					!tt.HasText(aboutContactEmail) || !tt.HasText(updateMessagesFor(lang).CheckNow) || hasExactLabel(tt, cm.SettingsTitle) {
+					t.Fatalf("frame %d lost About or retained a redirect: host=%v capture=%v texts=%v",
+						frame, u.aboutHost, a.capture.settingsOpen, tt.Texts())
+				}
+			}
+			if err := tt.Click(appearanceLabel); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if !tt.HasText(a.msg().AppearanceSystem) || tt.HasText(aboutContactEmail) {
+				t.Fatal("About redirect overrode the next rail selection")
+			}
+
+			// Reverse the order at narrow width, then redirect away from an
+			// active Capture visit with a pending, simulated Helper check.
+			tt.SetSize(540, 760)
+			w.do(func() {
+				u.openSettings()
+				a.openCaptureSettings()
+			})
 			tt.Frame()
 			tt.Frame()
-			if u.aboutHost != nil || !tt.HasText(aboutContactEmail) || !tt.HasText(updateMessagesFor(lang).CheckNow) {
-				t.Fatalf("update redirect did not land on About: aboutHost=%v texts=%v", u.aboutHost, tt.Texts())
+			if u.aboutHost != nil || !a.captureSettingsActive() || !hasExactLabel(tt, cm.SettingsTitle) || tt.HasText(aboutContactEmail) {
+				t.Fatal("later Capture action did not supersede About")
+			}
+			var ctx context.Context
+			var req *captureHelperRequest
+			w.do(func() {
+				ctx, req = a.capture.helper.begin(capture.HelperInspect)
+				if req == nil {
+					t.Fatal("could not seed Helper check")
+				}
+				t.Cleanup(req.cancel)
+				a.GR53CaptureSetMode(capture.ModeTUN)
+				a.openCaptureSettings()
+				u.openSettings()
+				if ctx.Err() != nil {
+					t.Fatal("Helper was already canceled before the redirect")
+				}
+			})
+			tt.Frame()
+			w.do(func() {
+				h := &a.capture.helper
+				if !errors.Is(ctx.Err(), context.Canceled) || h.pending != nil || h.settingsActive ||
+					h.finish(req, capture.HelperMissing, nil) {
+					t.Fatal("About redirect did not end the Requests page Helper visit")
+				}
+			})
+			tt.Frame()
+			if !tt.HasText(aboutContactEmail) || a.captureSelected() || a.capture.session != nil {
+				t.Fatal("redirect changed workspace, started capture or failed to stay on About")
+			}
+			tt.Key(0, ui.KeyEscape)
+			tt.Frame()
+			if a.showSettings || a.capture.settingsOpen || u.aboutHost != nil || a.settingsSelection != int(settingsCategoryAppearance) {
+				t.Fatal("closing About left a pending redirect or selection")
+			}
+
+			// A project action must not consume the welcome window's request.
+			m.showWelcome("")
+			u.openSettings()
+			w.do(func() {
+				a.GR53CaptureSetMode(capture.ModeProxy)
+				a.openCaptureSettings()
+			})
+			tt.Frame()
+			if u.aboutHost != m.welcome.win || !a.captureSettingsActive() {
+				t.Fatal("project consumed the welcome window's About request")
+			}
+			welcome := ui.NewTester(m.welcome.view, 720, 640)
+			welcome.Frame()
+			if u.aboutHost != nil || !welcome.HasText(aboutContactEmail) ||
+				hasExactLabel(welcome, settingsCategoryTitle(lang, settingsCategoryCapture)) || hasExactLabel(welcome, cm.SettingsTitle) {
+				t.Fatalf("unexpected welcome settings: %v", welcome.Texts())
 			}
 		})
 	}
 }
 
 func TestGR64CaptureGearEntriesMutexDismissAndShortcutGuard(t *testing.T) {
-	for _, width := range []int{1240, 540} {
-		t.Run(fmt.Sprintf("w%d", width), func(t *testing.T) {
+	for _, tc := range []struct {
+		lang  language
+		width int
+	}{
+		{langEnglish, 1240}, {langEnglish, 540},
+		{langSimplifiedChinese, 1240}, {langSimplifiedChinese, 540},
+	} {
+		t.Run(fmt.Sprintf("%s/w%d", tc.lang, tc.width), func(t *testing.T) {
+			width := tc.width
 			a, _, w := openGR53CaptureTestProject(t, fmt.Sprintf("GR64 Entry %d", width))
-			a.GR53OpenCapture()
-			ctrl := a.gr53Capture(false)
+			a.mgr.cfg.cfg.Language = string(tc.lang)
 			m := a.gr53CaptureMsg()
 			sm := a.msg()
 			a.mgr.cfg.setCaptureInspectModal(true)
+			rec := capture.Record{ID: 1, Target: "api.example:80", Protocol: capture.HTTP, AppProto: capture.AppHTTP}
+			var ctrl *gr53CaptureController
 			w.do(func() {
-				ctrl.selFlow = capture.Record{
-					ID: 1, Target: "api.example:80", Protocol: capture.HTTP, AppProto: capture.AppHTTP,
-				}
-				ctrl.hasSelFlow = true
-				ctrl.inspectModalOpen = true
+				a.GR53OpenCapture()
+				ctrl = a.gr53Capture(false)
+				ctrl.snapshot.Records = []capture.Record{rec}
 			})
 
 			tt := ui.NewTester(gr64ProjectSettingsView(a, w), width, 760)
-			tt.Frame()
-			if !tt.HasText(m.InspectTitle) {
-				t.Fatalf("precondition: detail modal missing at width %d", width)
+			openDetail := func() {
+				t.Helper()
+				if err := tt.Click(rec.Target); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+				if !ctrl.inspectModalOpen || !hasExactLabel(tt, m.InspectTitle) || a.showSettings || !a.gr62nModalBlocksSend() {
+					t.Fatalf("flow click did not open a blocking detail modal: %v", tt.Texts())
+				}
 			}
+			assertClosed := func() {
+				t.Helper()
+				for frame := 1; frame <= 2; frame++ {
+					tt.Frame()
+					if a.showSettings || ctrl.settingsOpen || ctrl.helper.settingsActive || ctrl.inspectModalOpen ||
+						hasExactLabel(tt, m.InspectTitle) || hasExactLabel(tt, m.SettingsTitle) || a.gr62nModalBlocksSend() {
+						t.Fatalf("frame %d retained a modal or send guard: %v", frame, tt.Texts())
+					}
+				}
+			}
+			tt.Frame()
+			openDetail()
+			// MyGo routes the pointer to the top modal, even when Find can
+			// locate the gear behind it. Dismiss details before using the gear.
+			tt.Key(0, ui.KeyEscape)
+			assertClosed()
 
 			// Both wide and narrow capture entries use the shared Settings label,
 			// and Capture settings always show the auto-save preference just
@@ -186,7 +285,7 @@ func TestGR64CaptureGearEntriesMutexDismissAndShortcutGuard(t *testing.T) {
 			}
 			tt.Frame()
 			tt.Frame()
-			if !a.showSettings || ctrl.settingsOpen || !tt.HasText(m.SettingsTitle) {
+			if !a.captureSettingsActive() || ctrl.settingsOpen || !hasExactLabel(tt, m.SettingsTitle) {
 				t.Fatalf("unified settings did not open on Capture: show=%v flag=%v", a.showSettings, ctrl.settingsOpen)
 			}
 			if got := gr62cCountExactText(tt, m.AutoSaveLabel); got != 2 {
@@ -202,8 +301,9 @@ func TestGR64CaptureGearEntriesMutexDismissAndShortcutGuard(t *testing.T) {
 				t.Fatalf("modal auto-save toggle failed at width %d: show=%v auto=%v",
 					width, a.showSettings, a.mgr.cfg.captureAutoSaveHistory())
 			}
-			// Settings and the flow-detail modal must be mutually exclusive.
-			if tt.HasText(m.InspectTitle) {
+			// The settings layout preference also says "Flow details" in
+			// English. Only the detail panel has the packet filter input.
+			if ctrl.inspectModalOpen || hasExactLabel(tt, m.InspectSearchPlaceholder) {
 				t.Fatalf("detail modal stayed visible behind unified settings: %v", tt.Texts())
 			}
 			if !a.gr62nModalBlocksSend() {
@@ -212,18 +312,36 @@ func TestGR64CaptureGearEntriesMutexDismissAndShortcutGuard(t *testing.T) {
 
 			// Escape dismisses Settings cleanly.
 			tt.Key(0, ui.KeyEscape)
+			assertClosed()
+
+			// A controller redirect (e.g. Helper recovery) can arrive while
+			// details are open. It replaces the modal without losing its data.
+			openDetail()
+			if err := tt.Click(m.InspectSearchPlaceholder); err != nil {
+				t.Fatal(err)
+			}
+			tt.Type("PSH")
+			w.do(func() {
+				if ctrl.packetQuery != "PSH" {
+					t.Fatal("packet filter did not receive input before redirect")
+				}
+				a.openCaptureSettings()
+				if ctrl.inspectModalOpen || !a.showSettings {
+					t.Fatal("direct redirect left both modal flags set")
+				}
+			})
 			tt.Frame()
-			if a.showSettings || ctrl.settingsOpen {
-				t.Fatalf("Escape did not dismiss settings: show=%v flag=%v", a.showSettings, ctrl.settingsOpen)
+			tt.Frame()
+			if !a.captureSettingsActive() || ctrl.settingsOpen || !hasExactLabel(tt, m.SettingsTitle) ||
+				ctrl.inspectModalOpen || hasExactLabel(tt, m.InspectSearchPlaceholder) || !a.gr62nModalBlocksSend() {
+				t.Fatalf("direct redirect did not replace details with Settings: %v", tt.Texts())
 			}
 
 			// Outside click dismisses Settings cleanly.
-			w.do(func() { a.openCaptureSettings() })
-			tt.Frame()
 			tt.ClickAt(2, 2)
-			tt.Frame()
-			if a.showSettings || ctrl.settingsOpen {
-				t.Fatalf("outside click did not dismiss settings: show=%v flag=%v", a.showSettings, ctrl.settingsOpen)
+			assertClosed()
+			if !ctrl.hasSelFlow || !gr59SameFlow(ctrl.selFlow, rec) || ctrl.packetQuery != "PSH" || !a.gr60InspectModalPref() {
+				t.Fatal("direct redirect lost the flow, packet filter or modal preference")
 			}
 
 			// Done dismisses Settings cleanly, and ctrl.settingsOpen alone no
@@ -233,18 +351,49 @@ func TestGR64CaptureGearEntriesMutexDismissAndShortcutGuard(t *testing.T) {
 			if err := tt.Click(sm.Done); err != nil {
 				t.Fatalf("click Done: %v", err)
 			}
-			tt.Frame()
-			if a.showSettings || ctrl.settingsOpen {
-				t.Fatalf("Done did not dismiss settings: show=%v flag=%v", a.showSettings, ctrl.settingsOpen)
-			}
-			w.do(func() {
-				ctrl.inspectModalOpen = false
-				ctrl.settingsOpen = true
-			})
+			assertClosed()
+			w.do(func() { ctrl.settingsOpen = true })
 			if a.gr62nModalBlocksSend() {
 				t.Fatal("closed unified settings must not block send via one-shot ctrl.settingsOpen")
 			}
+			assertClosed()
 		})
+	}
+}
+
+func TestGR65SettingsBlocksSendUntilDismissed(t *testing.T) {
+	// An empty draft makes dispatch observable without starting any network I/O.
+	a, ps, _ := sendStatusApp(t, "Settings shortcut")
+	if err := a.gr62nQuickDraft(); err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(a.View, 1200, 820)
+	a.openCaptureSettings()
+	tt.Frame()
+	before := a.status
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	tt.Frame()
+	if !a.captureSettingsActive() || a.status != before || ps.activeTab().Sending {
+		t.Fatal("send shortcut escaped the Capture settings sheet")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click(a.msg().Settings); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.showSettings || a.captureSettingsActive() || !tt.HasText(a.msg().AppearanceSystem) {
+		t.Fatal("ordinary Settings entry reused the previous Capture redirect")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click(a.msg().FilterPlaceholder); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	tt.Frame()
+	if a.showSettings || a.status != a.gr62nMsg().DraftEmptyURL {
+		t.Fatal("send shortcut did not reach the empty draft after dismissal")
 	}
 }
 
