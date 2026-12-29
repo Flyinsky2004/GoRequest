@@ -1,8 +1,12 @@
 # 实现状态与运行说明
 
-状态日期：2026-11-10。本文记录**已实现的可运行代码**，与设计基线文档（`README`、`docs/*.md`）中的未来规划分开。设计文档仍描述完整目标；本文只写实际存在、已通过验证的能力。
+状态日期：2026-12-29（上一版 2026-11-10）。本文记录**已实现的可运行代码**，与设计基线文档（`README`、`docs/*.md`）中的未来规划分开。设计文档仍描述完整目标；本文只写实际存在、已通过验证的能力。
 
-## 当前状态（F01–F04 集成更新）
+## GR65 文档校正（2026-12-29，基线 0.2.1）
+
+本版只做文档校正：按 [任务账本 §51–64](parallel-work-plan.md)、实际生产入口与同名测试重写 §5，并新增 [发布验收矩阵](gr65-release-matrix.md)。基线为 `0.2.1`（`57d4348`，本卡开工时 HEAD）；该提交之后没有新的功能合入证据进入本文。本轮未运行测试或实机验收，构建级结论见矩阵末节。历史分段保留原文，不改写当时状态。
+
+## 历史状态（F01–F04 集成更新，2026-11-10 当时状态）
 
 main 已合入 `38eedad`，本批四个 CC、五条已合并分支及五个临时 worktree 已安全清理；用户两份本地改动保留。四张阶段卡的实现、原生产品入口与自动化集成验收已完成，详细边界和验证见 [F01–F04 集成报告](task-results/integration-F01-F04-2026-11-10.md)、[任务账本 §51](parallel-work-plan.md)。M01–M04 编辑修复已先行合入，并随本次全仓测试回归。
 
@@ -177,16 +181,31 @@ FIX10与BRAND01已合并：Mock复选框参数顺序与性能诊断相关编译�
 
 本轮用户明确要求先不跑测试，未执行构建/vet/测试或真实应用/网络验收；只做格式/语法解析、diff和接线静态核对，不能宣称编译通过或正式版完成。Suite完整编排、复杂Mock Schema、Mermaid渲染、SDK/Proto生成、WebSocket完整Runner调度及各交付报告列出的限制仍后续。
 
-## 5. 尚未实现（保持设计计划，未宣称完成）
+## 5. 尚未实现与未验证（2026-12-29 校正）
 
-- A02 已有 Suite 编排、依赖、数据源配置/预览及断言/提取编辑；数据内容编辑、完整结果分页与实机验收仍待补。
-- GraphQL Query/Mutation、受控 Mock/Runner 联动、Go HTTP SDK 首阶段已接入；仍缺 GraphQL Subscription/SDL Explorer/Introspection/自动化、gRPC、Mermaid 原生渲染、其他语言 SDK/Proto。WebSocket 手工会话、五语言 Snippet、派生文档离线导出均已进入后续构建/测试，不沿用 §4.6 的历史“未验证”状态；WebSocket 完整 Runner 调度和各模块完整主卡验收继续保留。
-- 文件夹拖拽排序及相关真实窗口验收待补。全局工作区、本地历史、最近项目管理已见 §4.1。
-- 真实窗口/三平台实机验收：macOS 顶部拖动、系统钥匙串录入与浏览器 OAuth 真实流程、系统证书/代理与原生文件保存对话框；凭据后端与高级网络设置已接入，见 §4/4.1/4.2。
-- 完整 Git 分支/提交历史/冲突解决 UI、真实远程凭据接入与人工验收；基础文件管理与 Git 状态/Diff/Commit 已实现。
+以下按当前源码核对。此前分段中“未接线/未支持”的描述属于当时状态，不再作为当前缺口；已实现项不重复列在缺失清单。
+
+已实现、不再列为缺失：
+
+- GraphQL Subscription、SDL Explorer 与 Introspection：`internal/desktop/graphql_subscription.go`、`internal/desktop/graphql_schema_ui.go`；订阅按 [F02 契约](contracts/F02-protocols.md) 不进入 Runner。
+- 有界 WebSocket 脚本与 Runner 接线：`internal/protocolrun`、`internal/protocolrun/runneradapter`，桌面 `internal/desktop/runner_snapshot.go` 使用该适配器。
+- Mermaid flowchart/sequence 子集：`internal/diagram`、`internal/desktop/doc_diagram.go`，范围见 [F03 契约](contracts/F03-mermaid-subset.md)。
+- TypeScript HTTP SDK：`internal/sdkgen` 的 `LanguageTypeScript`，范围见 [F04 支持矩阵](contracts/F04-sdk-support-matrix.md)。
+- Runner 结果分页与筛选：`runner.QueryResult`（`internal/runner/resultview.go`），桌面入口 `internal/desktop/runner_ui.go`。
+
+仍缺或未验证：
+
+- gRPC 四种模式：`go.mod` 与 `internal/` 均无实现或依赖，AC-12 保持计划。
+- Python SDK：生成器只支持 Go 与 TypeScript；Python 目前只有请求 Snippet。
+- Suite 数据源：支持 none/CSV/JSON 文本配置、行数与字节上限及脱敏预览；逐单元格编辑未实现（N02 保留边界）。
+- 文件夹与请求顺序：按相对路径排序，可拖入文件夹，但不能拖动排序或保存自定义顺序。
+- Git：可显示当前分支、状态/Diff、选择性提交与 Pull/Push；分支切换、提交历史浏览与冲突解决 UI 未实现。
+- 实机验收：真实窗口、输入法、系统凭据与浏览器 OAuth、系统证书/代理、原生保存对话框、三平台与 Helper 批准/撤销。
+- 抓包与打包：实机缺口见[发布验收矩阵](gr65-release-matrix.md)的签名与抓包矩阵；Windows 公开发行包只保证本机代理。
 - 字节级原始排版保真与全部实体的统一保真保存仍需完善；请求/环境的注释保留及基础鉴权 ref/继承往返已补齐。
+- 基线测试：上一轮记录 1857 通过、21 失败、1 跳过，其中 20 个可复现；本轮未复跑，不判定原因，也不宣称修复。
 
-上述限制在进入 Beta/1.0 前按 `docs/roadmap.md` 与 `docs/decisions.md` 的待决策项处理，不因本文存在而改变其计划状态。
+上述限制在进入 Beta/1.0 前按[路线图](roadmap.md)与[设计决策](decisions.md)的待决策项处理，不因本文存在而改变其计划状态。
 
 ## 6. 代码结构
 

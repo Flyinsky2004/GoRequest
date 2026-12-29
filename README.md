@@ -57,6 +57,20 @@
 - 自定义 CA、mTLS、隔离的 Cookie Jar
 - Pretty / Raw / JSON 树，Headers、Cookie、网络阶段信息与二进制保存
 
+### 抓包与流量分析
+
+- 三种接入模式：本机代理、TUN（默认只接入指定 IPv4）、网卡（被动，只观察所选网卡）
+- 直连、HTTP 上游、SOCKS5 三种出口；应用层协议嗅探、逐包检查、PCAP 导出与打开、本地抓包历史
+- HTTPS 与 QUIC 不解密；诊断与复制不包含数据包载荷
+
+平台依赖与隐私：
+
+- macOS 的 TUN 与网卡模式需要签名 Helper：macOS 13+ 由用户在系统设置批准，macOS 12 由管理员预部署；本机代理不需要 Helper
+- Windows 的 TUN 需要完整的同批配对包或受信签名包，并包含官方 Wintun DLL；用普通权限启动，按系统提示确认 UAC。网卡模式需要另行安装官方 Npcap。未经配对或受信的普通构建只能使用本机代理
+- 被动模式只覆盖 IPv4，不做 TCP 重组保证；停止或关闭窗口即释放设备与本次路由
+- 自动保存抓包记录默认关闭；PCAP 可能包含明文正文与凭据，保存在应用配置目录的 `capture-history`
+- 抓包功能不会自动联网；IP 归属库只在用户点击「下载 IP 库」时下载，下载后在本机校验
+
 ### 接口文档
 
 - Markdown 源码、原生预览与分栏
@@ -69,10 +83,17 @@
 - 本地 Mock 规则、场景与访问记录
 - 性能诊断：阶段耗时、分位数与 JSON / CSV 导出
 
+### 多协议
+
+- GraphQL：Query / Mutation / Subscription，SDL、Introspection 与 Explorer 在桌面内可用
+- WebSocket：手工会话与有界脚本计划；已保存的 WS 计划可与 GraphQL 请求一起进入 Suite / Runner
+- gRPC 四模式尚未提供；GraphQL 与 WebSocket 之外的高级协议仍按 [开发路线图](docs/roadmap.md) 列在计划中
+
 ### 互操作与 Git
 
 - OpenAPI 3.1 / 3.2 导入导出与 JSON Schema 校验
 - cURL、Postman Collection / Environment 导入导出，原生便携包与五种语言 Snippet
+- 代码生成：OpenAPI 快照生成 Go 与 TypeScript HTTP SDK（范围见 [SDK 支持矩阵](docs/contracts/F04-sdk-support-matrix.md)）；Python SDK 尚未提供，Python 目前只有请求 Snippet
 - Git 状态、Diff、选择性提交、Pull / Push；外部修改刷新与冲突保护
 - 脱敏的本地请求历史与恢复
 
@@ -89,7 +110,7 @@
 | macOS 12+ | Apple Silicon / Intel | 含 `GoRequest.app` 的 `.dmg` |
 | Windows | x64 / ARM64 | `.exe` 安装器、`.zip` 便携版 |
 
-macOS 使用 ad-hoc 签名，Windows 未配置代码签名，首次打开时系统可能提示来源验证。实际可用版本与附件以 Releases 页面为准；如果尚无可用附件，可以按下面的方式从源码运行。目前不提供 Linux 发行包。
+macOS 默认使用 ad-hoc 签名；受信构建需在构建机提供 Apple 签名身份，详见 [macOS 打包说明](docs/gr55-macos-packaging.md)。Windows 没有商业代码签名证书，发行工作流为每次构建生成临时 Ed25519 密钥对，只对桌面与 Helper 两个 EXE 做配对签名，安装器因此没有 Authenticode 签名，首次打开会提示未知发布者；配对签名只证明两者同批，不能证明发布者身份，请核对下载来源。实际可用版本与附件以 Releases 页面为准；如果尚无可用附件，可以按下面的方式从源码运行。目前不提供 Linux 发行包。
 
 <details>
 <summary>从源码体验</summary>

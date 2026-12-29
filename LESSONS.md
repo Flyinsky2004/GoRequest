@@ -71,10 +71,10 @@
 - Seen 1× (2026-11-10).
 
 **契约、报告和产品故事板中的实现描述，必须逐条对照真实代码核对，不能按设计意图或常见布局书写。**
-- F03 首版 `docs/contracts/F03-mermaid-subset.md` §7 写了并不存在的 `mermaid-error`/`mermaid-rendered` 诊断 kind 和 `doc_code.go` 改动，实际实现复用 `core.DiagMermaid` 且改动的是另外 7 个文件；照此交付会让集成人按错误文件接线。引入于本卡实现期间的工作区，未单独提交。 2026-11-11 Flova 产品故事板首稿将请求/响应臆写为左右分栏；审核 `internal/desktop/workspace.go` 后确认实际为上下分栏，已在媒体制作前发现。该错误位于在线策划稿，无引入 commit。
+- F03 首版 `docs/contracts/F03-mermaid-subset.md` §7 写了并不存在的 `mermaid-error`/`mermaid-rendered` 诊断 kind 和 `doc_code.go` 改动，实际实现复用 `core.DiagMermaid` 且改动的是另外 7 个文件；照此交付会让集成人按错误文件接线。引入于本卡实现期间的工作区，未单独提交。 2026-11-11 Flova 产品故事板首稿将请求/响应臆写为左右分栏；审核 `internal/desktop/workspace.go` 后确认实际为上下分栏，已在媒体制作前发现。该错误位于在线策划稿，无引入 commit。 2026-12-29 GR65-docs 初稿凭设计印象写发布说明：README 把 Windows TUN 前置概括为“受信签名版本”，未反映 GR60 每次构建生成临时 Ed25519 密钥对只签桌面与 Helper 的配对路径；macOS Helper 批准也未区分 13+ 用户批准与 12 管理员预部署。对照 `docs/gr55-macos-packaging.md`、`docs/gr53-acceptance.md` §10 与 `internal/winpair/pair.go` 后改正，未进入提交（哈希见 result.txt）。
 - 修复 commit：`8cf6a911`（本卡首个提交，契约 §7 已改为 `DiagMermaid` + 真实 7 个文件）。 2026-11-11 布局描述已在同一 Flova 项目的故事板第 2 版中修正，无产品代码修复 commit。
 - Done right: 写完契约后用 `git diff --name-only` 与 `grep` 逐项核对 kind 常量、文件路径和行号换算代码，并在报告里列出 patch 的 7 个文件与行号语义（围栏起始行 + 图内行号）。 软件宣传先核对实际布局，缺少截图时标注待执行代理采集，再读回在线文档复核，不能把策划模型的描述当作界面事实。
-- Seen 2× (2026-11-10, 2026-11-11).
+- Seen 3× (2026-11-10, 2026-11-11, 2026-12-29).
 
 **围栏内代码的诊断行号必须换算到文档坐标，且不能假设闭合围栏一定存在。**
 - F03 在 docgen 与 core 诊断里直接使用图内行号会指向错误行；同时项目解析器的 fenced block 可能止于最后一行内容，闭合围栏可省略，按“最后一行一定是围栏”处理会吃掉真实源码行。引入于本卡实现期间的工作区，未单独提交。
