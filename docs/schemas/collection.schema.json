@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gorequest:format:v1:collection",
+  "title": "GoRequest collection v1",
+  "description": "解码后的 .gorequest/collections/**/collection.yaml 结构（JSON Schema 2020-12）。字段对应 internal/core/model.go 的 Collection 与 internal/core/identity_auth.go 的 CollectionIdentity；文件夹级 auth 继承项目与请求之间的层级。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id"],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "唯一支持的格式版本；更高版本产生 error 级 Issue，不执行也不降级保存。"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "文件夹的稳定 ID。加载器不因缺失而报错，但按格式要求必填；跨文件引用与本地标识依赖它。"
+    },
+    "name": {
+      "type": "string",
+      "description": "文件夹显示名称；新建文件夹总会写入。"
+    },
+    "variables": {
+      "$ref": "#/$defs/stringMap"
+    },
+    "extensions": {
+      "$ref": "#/$defs/extensions"
+    },
+    "auth": {
+      "$ref": "#/$defs/authRef"
+    }
+  },
+  "$defs": {
+    "stringMap": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "文件夹级普通变量，由内到外合并；值必须是字符串。"
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "应用不解释的扩展区，是唯一允许自由字段的位置；保存时原样保留。"
+    },
+    "authRef": {
+      "description": "文件夹级鉴权：标量 none 清除继承，{ref} 引用复用方案，映射内联方案；缺省表示继承项目默认。",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": ["", "none"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref"],
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "description": "对应 .gorequest/auth/<ref>.auth.yaml 的 id；存在性运行时检查。"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/authScheme"
+        }
+      ]
+    },
+    "authScheme": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "enum": [0, 1],
+          "description": "省略或 0 按 1 处理；其他值报错。"
+        },
+        "id": {
+          "type": "string",
+          "description": "方案 ID；内联时可省略。"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["", "none", "bearer", "basic", "apikey", "oauth2", "oidc"],
+          "description": "规范小写值；运行时先小写归一，未知类型使项目校验失败。"
+        },
+        "token": {
+          "type": "string",
+          "description": "Bearer 令牌模板；应使用 {{secret.name}} 引用。"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "Basic 密码模板；应使用 {{secret.name}} 引用。"
+        },
+        "name": {
+          "type": "string",
+          "description": "API Key 名称；type 为 apikey 时必填（运行时校验）。"
+        },
+        "in": {
+          "type": "string",
+          "enum": ["", "header", "query", "cookie"],
+          "description": "API Key 注入位置。"
+        },
+        "value": {
+          "type": "string",
+          "description": "API Key 值模板。"
+        },
+        "oauth": {
+          "$ref": "#/$defs/oauth"
+        }
+      },
+      "description": "内联鉴权方案。审计白名单不允许 extensions；扩展字段只能出现在独立 .auth.yaml 顶层。"
+    },
+    "oauth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "grantType": {
+          "type": "string",
+          "enum": ["", "authorization_code", "client_credentials", "device_code", "clientcredentials", "device", "auth_code", "pkce", "urn:ietf:params:oauth:grant-type:device_code"],
+          "description": "运行时小写归一；其他值使项目校验失败。"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "discoveryUrl": {
+          "type": "string"
+        },
+        "authorizationUrl": {
+          "type": "string"
+        },
+        "tokenUrl": {
+          "type": "string"
+        },
+        "deviceAuthorizationUrl": {
+          "type": "string"
+        },
+        "revocationUrl": {
+          "type": "string"
+        },
+        "jwksUri": {
+          "type": "string"
+        },
+        "clientId": {
+          "type": "string"
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "客户端密钥模板；应使用 {{secret.name}} 引用，字面量会得到 warning。"
+        },
+        "clientAuthMethod": {
+          "type": "string",
+          "enum": ["", "basic", "post", "client_secret_basic", "client_secret_post", "none", "public"]
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "audience": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "redirectUri": {
+          "type": "string"
+        },
+        "useToken": {
+          "type": "string",
+          "enum": ["", "access_token", "id_token"],
+          "description": "注入业务请求的令牌；运行时对 id_token 大小写不敏感。"
+        },
+        "headerPrefix": {
+          "type": "string"
+        },
+        "extraParams": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "OAuth 2.0 / OIDC 配置，用于 auth.type 为 oauth2 或 oidc 的方案；授权类型、客户端认证方式和必填组合在运行时校验。"
+    }
+  }
+}

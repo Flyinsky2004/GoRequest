@@ -1,0 +1,1112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gorequest:format:v1:request",
+  "title": "GoRequest request v1",
+  "description": "解码后的 .gorequest/collections/**/*.request.yaml 结构（JSON Schema 2020-12）。字段对应 internal/core/model.go 的 Request/HTTPDef/WSDef/GraphQLDef/Body/KV 与 internal/core/oauth.go 的 OAuthConfig；未知字段、重复键、合并键与更高 schemaVersion 被拒绝。断言 DSL 由 internal/runner 在准备运行时解析。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "http"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "唯一支持的格式版本（core.SupportedSchemaVersion）；validateRequest 要求请求文件恰好为 1。"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "请求稳定 ID，全项目唯一；更名或移动保留 ID，复制分配新 ID。"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "请求显示名称；加载校验要求非空。"
+    },
+    "protocol": {
+      "type": "string",
+      "enum": [
+        "",
+        "http",
+        "websocket",
+        "graphql"
+      ],
+      "description": "省略等价于 http；大小写敏感，其他值使项目校验失败。graphql 与 websocket 各自有专属块。"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "variables": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "http": {
+      "$ref": "#/$defs/http"
+    },
+    "ws": {
+      "$ref": "#/$defs/ws"
+    },
+    "graphql": {
+      "$ref": "#/$defs/graphql"
+    },
+    "auth": {
+      "$ref": "#/$defs/authRef"
+    },
+    "timeout": {
+      "$ref": "#/$defs/duration"
+    },
+    "assert": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/assertion"
+      }
+    },
+    "documentation": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "关联的 Markdown 文档相对路径（.gorequest/docs 下）；读取越界由 Store 拒绝。"
+    },
+    "extensions": {
+      "$ref": "#/$defs/extensions"
+    }
+  },
+  "$defs": {
+    "duration": {
+      "type": "string",
+      "pattern": "^[+-]?((\\d+(\\.\\d*)?|\\.\\d+)(ns|us|µs|μs|ms|s|m|h))+$|^[+-]?0$",
+      "description": "Go time.ParseDuration 语法（如 10s、1.5h、2h45m、500ms）；是否为正数只能在运行时检查。"
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "应用不解释的扩展区，是唯一允许自由字段的位置；保存时原样保留。"
+    },
+    "http": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "method": {
+          "type": "string",
+          "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]*$",
+          "description": "RFC 9110 token；省略时 http 按 GET、graphql 按 POST 执行，websocket 只接受 WS 或空。"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "请求地址，可含 {{var}} 模板；加载校验要求非空白。"
+        },
+        "query": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/kv"
+          }
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/kv"
+          }
+        },
+        "body": {
+          "$ref": "#/$defs/body"
+        }
+      },
+      "description": "HTTP 目标与 Body；websocket/graphql 复用同一目标结构。"
+    },
+    "kv": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "名称；启用的 header 行必须非空（加载时校验），query/cookie 由运行时使用。"
+        },
+        "value": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "省略等价于 true（core.KV.IsEnabled）。"
+        }
+      },
+      "description": "有序、可重复、可禁用的 name/value 行；顺序与重复由数组保留。"
+    },
+    "ws": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subprotocols": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "compression": {
+          "type": "boolean"
+        }
+      },
+      "description": "仅 protocol: websocket 的专属选项；连接与事件从不序列化。"
+    },
+    "graphql": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document"
+      ],
+      "properties": {
+        "document": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "GraphQL 源码原文（不改写）；上限 256 KiB，语法与操作选择在运行时校验。"
+        },
+        "operationName": {
+          "type": "string"
+        },
+        "variables": {
+          "type": "string",
+          "description": "JSON 对象文本（保留数字字面量）；上限 256 KiB，必须是对象。graphql 请求不得同时声明 http.body。"
+        }
+      },
+      "description": "仅 protocol: graphql 的文档块。"
+    },
+    "authRef": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "",
+            "none"
+          ],
+          "description": "none 清除继承的鉴权。"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ref"
+          ],
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "description": "复用方案 id；存在性在运行时检查。"
+            }
+          },
+          "description": "引用 .gorequest/auth/<ref>.auth.yaml；不得同时写其他字段。"
+        },
+        {
+          "$ref": "#/$defs/authScheme"
+        }
+      ],
+      "description": "请求级鉴权：none、{ref} 或内联方案；缺省表示继承。"
+    },
+    "authScheme": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "enum": [
+            0,
+            1
+          ],
+          "description": "省略或 0 按 1 处理；其他值报错（core.validateAuthScheme）。"
+        },
+        "id": {
+          "type": "string",
+          "description": "方案 ID；内联时可省略。"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "",
+            "none",
+            "bearer",
+            "basic",
+            "apikey",
+            "oauth2",
+            "oidc"
+          ],
+          "description": "鉴权类型；运行时小写归一后校验。"
+        },
+        "token": {
+          "type": "string",
+          "description": "Bearer 令牌模板；应使用 {{secret.name}} 引用。"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "Basic 密码模板；应使用 {{secret.name}} 引用。"
+        },
+        "name": {
+          "type": "string",
+          "description": "API Key 名称；type 为 apikey 时必填。"
+        },
+        "in": {
+          "type": "string",
+          "enum": [
+            "",
+            "header",
+            "query",
+            "cookie"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "description": "API Key 值模板。"
+        },
+        "oauth": {
+          "$ref": "#/$defs/oauth"
+        }
+      },
+      "description": "内联鉴权方案；审计白名单不允许 extensions，扩展只能出现在独立 .auth.yaml 顶层。"
+    },
+    "oauth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "grantType": {
+          "type": "string",
+          "enum": [
+            "",
+            "authorization_code",
+            "client_credentials",
+            "device_code",
+            "clientcredentials",
+            "device",
+            "auth_code",
+            "pkce",
+            "urn:ietf:params:oauth:grant-type:device_code"
+          ],
+          "description": "运行时小写归一；其他值使项目校验失败（core.OAuthConfig.NormalizedGrantType）。"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "discoveryUrl": {
+          "type": "string"
+        },
+        "authorizationUrl": {
+          "type": "string"
+        },
+        "tokenUrl": {
+          "type": "string"
+        },
+        "deviceAuthorizationUrl": {
+          "type": "string"
+        },
+        "revocationUrl": {
+          "type": "string"
+        },
+        "jwksUri": {
+          "type": "string"
+        },
+        "clientId": {
+          "type": "string"
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "客户端密钥模板；应使用 {{secret.name}} 引用，字面量会得到 warning。"
+        },
+        "clientAuthMethod": {
+          "type": "string",
+          "enum": [
+            "",
+            "basic",
+            "post",
+            "client_secret_basic",
+            "client_secret_post",
+            "none",
+            "public"
+          ]
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "audience": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "redirectUri": {
+          "type": "string"
+        },
+        "useToken": {
+          "type": "string",
+          "enum": [
+            "",
+            "access_token",
+            "id_token"
+          ],
+          "description": "注入业务请求的令牌；运行时对 id_token 大小写不敏感。"
+        },
+        "headerPrefix": {
+          "type": "string"
+        },
+        "extraParams": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "OAuth 2.0 / OIDC 配置，用于 auth.type 为 oauth2 或 oidc 的方案；授权类型、客户端认证方式与必填组合在运行时校验。"
+    },
+    "body": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "description": "无 Body；不得同时设置 value 或 file（运行时校验）。"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "json"
+            },
+            "value": {},
+            "file": {
+              "$ref": "#/$defs/fileRef"
+            }
+          },
+          "allOf": [
+            {
+              "not": {
+                "required": [
+                  "value",
+                  "file"
+                ]
+              }
+            },
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "value"
+                  ]
+                },
+                {
+                  "required": [
+                    "file"
+                  ]
+                }
+              ]
+            }
+          ],
+          "description": "JSON Body：value 保留原有结构，或引用项目内文件；二者必居其一。"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "text"
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ],
+              "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+            },
+            "file": {
+              "$ref": "#/$defs/fileRef"
+            }
+          },
+          "allOf": [
+            {
+              "not": {
+                "required": [
+                  "value",
+                  "file"
+                ]
+              }
+            },
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "value"
+                  ]
+                },
+                {
+                  "required": [
+                    "file"
+                  ]
+                }
+              ]
+            }
+          ],
+          "description": "纯文本 Body。"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "xml"
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ],
+              "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+            },
+            "file": {
+              "$ref": "#/$defs/fileRef"
+            }
+          },
+          "allOf": [
+            {
+              "not": {
+                "required": [
+                  "value",
+                  "file"
+                ]
+              }
+            },
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "value"
+                  ]
+                },
+                {
+                  "required": [
+                    "file"
+                  ]
+                }
+              ]
+            }
+          ],
+          "description": "XML Body。"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "urlencoded",
+                "x-www-form-urlencoded",
+                "application/x-www-form-urlencoded"
+              ]
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/formItem"
+              }
+            },
+            "file": {
+              "$ref": "#/$defs/fileRef"
+            }
+          },
+          "allOf": [
+            {
+              "not": {
+                "required": [
+                  "value",
+                  "file"
+                ]
+              }
+            }
+          ],
+          "description": "application/x-www-form-urlencoded；value 与 file 互斥，二者都可省略。"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "form-data",
+                "multipart",
+                "multipart/form-data"
+              ]
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/formPart"
+              }
+            }
+          },
+          "description": "multipart/form-data；文件引用放在各分段上，禁止 body.file。"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "binary",
+                "octet-stream",
+                "application/octet-stream"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/binaryValue"
+            },
+            "file": {
+              "$ref": "#/$defs/fileRef"
+            }
+          },
+          "allOf": [
+            {
+              "not": {
+                "required": [
+                  "file",
+                  "value"
+                ]
+              }
+            },
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "file"
+                  ]
+                },
+                {
+                  "required": [
+                    "value"
+                  ],
+                  "properties": {
+                    "value": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "file"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "localFile"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "二进制 Body；必须有 file 或 localFile 来源。"
+        }
+      ],
+      "description": "Body 联合：type 决定结构；未知 type 在本版本被校验拒绝。"
+    },
+    "fileRef": {
+      "type": "string",
+      "minLength": 1,
+      "description": "项目内相对路径（以 .gorequest/ 为基准，统一 '/'）或 local:<slot> 本机映射槽；绝对路径、反斜杠、.. 穿越与符号链接逃逸由运行时 ValidateProjectRelPath/Store 拒绝。"
+    },
+    "formItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "encoded": {
+          "type": "boolean",
+          "description": "true 表示 name/value 已百分号编码，发送时不再二次转义。"
+        }
+      },
+      "description": "urlencoded 表单项；键名由 internal/core/body.go 的 decodeFormFieldsNode 定义，未知键被拒绝。"
+    },
+    "formPart": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "",
+            "text",
+            "file"
+          ],
+          "description": "省略时按是否带 file/localFile 推断；运行时先小写归一。"
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        },
+        "file": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        },
+        "localFile": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        },
+        "fileName": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        },
+        "contentType": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "file",
+              "localFile"
+            ]
+          }
+        }
+      ],
+      "description": "multipart 分段；键名由 internal/core/body.go 的 decodeMultipartPartsNode 定义，file 与 localFile 互斥，text 段不得带文件、file 段必须有文件（运行时校验）。"
+    },
+    "binaryValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        },
+        "localFile": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        },
+        "contentType": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "description": "YAML 标量；加载器按原始标量文本读取，规范写法为字符串。"
+        }
+      },
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "file",
+              "localFile"
+            ]
+          }
+        },
+        {
+          "anyOf": [
+            {
+              "required": [
+                "file"
+              ]
+            },
+            {
+              "required": [
+                "localFile"
+              ]
+            }
+          ]
+        }
+      ],
+      "description": "binary body 的文件来源映射；必须且只能给出 file 或 localFile。"
+    },
+    "assertion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "status": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/statusExpectation"
+            }
+          ]
+        },
+        "header": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "jsonpath": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "body": {
+          "$ref": "#/$defs/matchers"
+        },
+        "durationMs": {
+          "$ref": "#/$defs/numberExpectation"
+        },
+        "size": {
+          "$ref": "#/$defs/numberExpectation"
+        },
+        "schema": {
+          "$ref": "#/$defs/schemaExpectation"
+        },
+        "exists": {
+          "type": "boolean",
+          "description": "是否存在；exists: false 不能与其他 matcher 组合。"
+        },
+        "equals": {
+          "$ref": "#/$defs/literal"
+        },
+        "notEquals": {
+          "$ref": "#/$defs/literal"
+        },
+        "in": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/literal"
+          }
+        },
+        "contains": {
+          "type": "string"
+        },
+        "notContains": {
+          "type": "string"
+        },
+        "regex": {
+          "type": "string",
+          "description": "Go regexp 语法；编译失败在运行时报告。"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "object",
+            "array",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "status"
+              ]
+            },
+            {
+              "required": [
+                "header"
+              ]
+            },
+            {
+              "required": [
+                "jsonpath"
+              ]
+            },
+            {
+              "required": [
+                "body"
+              ]
+            },
+            {
+              "required": [
+                "durationMs"
+              ]
+            },
+            {
+              "required": [
+                "size"
+              ]
+            },
+            {
+              "required": [
+                "schema"
+              ]
+            }
+          ]
+        }
+      ],
+      "description": "请求断言的一项；恰好一个 target（status/header/jsonpath/body/durationMs/size/schema）。该 DSL 由 internal/runner 在准备运行时解析，打开项目不会执行断言。"
+    },
+    "statusExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "equals": {
+          "type": "integer"
+        },
+        "in": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer"
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "equals"
+          ]
+        },
+        {
+          "required": [
+            "in"
+          ]
+        }
+      ],
+      "description": "状态码集合；至少要给 equals 或 in。"
+    },
+    "numberExpectation": {
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "equals": {
+              "type": "number"
+            },
+            "lt": {
+              "type": "number"
+            },
+            "lte": {
+              "type": "number"
+            },
+            "gt": {
+              "type": "number"
+            },
+            "gte": {
+              "type": "number"
+            }
+          }
+        }
+      ],
+      "description": "durationMs/size 的比较值：数字或 {equals|lt|lte|gt|gte}。"
+    },
+    "schemaExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ref"
+      ],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "operation": {
+          "type": "string"
+        }
+      },
+      "description": "响应 Schema 断言：ref 指向 OpenAPI 文档与操作；解析与校验在运行时进行。"
+    },
+    "matchers": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "exists": {
+          "type": "boolean",
+          "description": "是否存在；exists: false 不能与其他 matcher 组合。"
+        },
+        "equals": {
+          "$ref": "#/$defs/literal"
+        },
+        "notEquals": {
+          "$ref": "#/$defs/literal"
+        },
+        "in": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/literal"
+          }
+        },
+        "contains": {
+          "type": "string"
+        },
+        "notContains": {
+          "type": "string"
+        },
+        "regex": {
+          "type": "string",
+          "description": "Go regexp 语法；编译失败在运行时报告。"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "object",
+            "array",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "exists": {
+                "const": false
+              }
+            },
+            "required": [
+              "exists"
+            ]
+          },
+          "then": {
+            "maxProperties": 1
+          }
+        }
+      ],
+      "description": "header/jsonpath 的 matcher，或 body 断言内的 matcher；至少一个。"
+    },
+    "literal": {
+      "type": [
+        "string",
+        "number",
+        "boolean",
+        "null"
+      ],
+      "description": "断言字面量；对象与数组不是合法 matcher 值。"
+    }
+  }
+}

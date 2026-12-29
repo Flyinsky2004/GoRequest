@@ -1,6 +1,6 @@
 # 存储格式与项目数据
 
-状态：文本存储和数据隔离方向已确定；以下路径布局、YAML 字段、引用语法及默认值均为 **v1 设计草案**，不是现有可执行标准。示例仅嵌入文档，本次不建立活动 `.gorequest/` 项目或运行任何请求。
+状态：文本存储和数据隔离方向已确定；路径布局、字段与引用语法仍属 v1 草案。自 2026-12-29 起，`project.yaml`、`environments/<id>.yaml`、`collection.yaml`、`auth/<id>.auth.yaml` 与 `*.request.yaml` 的字段 Schema 已发布在 [docs/schemas/](schemas/README.md)（JSON Schema 2020-12）；它只描述解码后的结构与静态约束，不替代加载器对引用、路径、大小与语义的检查。示例仅嵌入文档，本次不建立活动 `.gorequest/` 项目或运行任何请求。
 
 实现现状（2026-11-08 同步）：变量/Secret 解析与凭据后端已落地——`{{secret.<name>}}` 保留命名空间（不回退到同名普通变量，缺失或后端不可用即报错）、`SecretProvider` 分层解析（内存覆盖 → 选中后端 → 环境变量）、项目级系统凭据存储与用户显式选择的本地文件后端均已实现，见 ADR-010 及 `internal/core`、`internal/platform`。其余路径布局、完整字段表与默认值仍以本文草案为准，未全部冻结。
 
@@ -79,7 +79,7 @@ my-service/
 - 请求的 Header/Query 用有序数组，允许重复键及禁用项；对象字段顺序保持稳定，不因打开保存而重排整个文件。
 - 有意编排用显式 `order`，目录列表展示可按名称排序；不把文件系统遍历顺序当测试顺序。
 - 未识别且影响执行的字段报错；扩展放入命名的 `extensions` 区。高于支持版本时不执行、不保存降级；不能静默删字段。
-- 计划发布公开格式 Schema；本次没有创建或声称已提供完整 JSON Schema。
+- 公开字段 Schema 已发布在 [docs/schemas/](schemas/README.md)（JSON Schema 2020-12，覆盖 project、environment、collection、auth 与 request）。它描述解码后的结构与静态约束；跨文件引用、路径安全、资源上限与语义规则仍由加载器与运行时检查。
 
 ## 4. 项目、环境与鉴权示例
 
@@ -169,11 +169,10 @@ auth:
   ref: bearer
 timeout: 10s
 assert:
-  - type: status
-    equals: 200
+  - status: 200
 ```
 
-其他 Body 类型计划为 `xml/text/form-data/urlencoded/binary`，内容可用独立文件引用；互斥字段、二进制映射和 multipart 精确定义待格式评审。JSON `value` 中的字符串模板由 JSON 编码器转义，不将文本替换直接拼成 JSON；期望数字/布尔等类型时需显式类型绑定，语法待定。
+Body 类型当前支持 `none/json/text/xml/urlencoded/form-data/binary`（含 `x-www-form-urlencoded`、`multipart`、`octet-stream` 等别名）。`json` 保存任意内联结构或 `file` 引用；`text`/`xml` 取标量；`urlencoded` 与 `form-data` 用有序数组，文件引用放在字段或分段上；`binary` 必须给出 `file` 或 `localFile` 来源。同一 Body 不得同时写 `value` 与 `file`。逐字段定义与互斥关系见 [请求 Schema](schemas/request.schema.json)，媒体类型与路径安全由运行时校验。JSON `value` 中的字符串模板由 JSON 编码器转义，不将文本替换直接拼成 JSON；期望数字/布尔等类型时需显式类型绑定，语法待定。
 
 ## 6. 测试套件 YAML 示例
 
@@ -273,3 +272,23 @@ steps:
 保存前比对读取摘要，不覆盖读取后发生的外部修改；采用同目录临时文件及原子替换。无内存修改时可刷新；有修改时保留双方并让用户选择合并。检测 Git 冲突标记时禁止执行该对象。
 
 迁移必须预览变更、校验引用、保留恢复副本并明确确认。应用默认不迁移，格式不兼容时返回配置错误。备份、事务日志放本机状态区；可恢复机制不得把带密钥的临时文件留进项目。
+
+## 9. 格式 Schema 与离线校验
+
+五类结构化文件的字段 Schema 位于 [docs/schemas/](schemas/README.md)，均为 JSON Schema 2020-12。每个文件只引用自身的 `#/$defs`，因此可以完全离线校验，不会抓取远程元 Schema。实体与文件对应：`project.yaml` → [project.schema.json](schemas/project.schema.json)，`environments/<id>.yaml` → [environment.schema.json](schemas/environment.schema.json)，`collections/**/collection.yaml` → [collection.schema.json](schemas/collection.schema.json)，`auth/<id>.auth.yaml` → [auth.schema.json](schemas/auth.schema.json)，`*.request.yaml` → [request.schema.json](schemas/request.schema.json)。
+
+Schema 描述 YAML 解码后的 JSON 结构：字段集合、`schemaVersion: 1`、类型与枚举、`extensions` 之外的未知字段、Body 与 AuthRef 的形态互斥，以及 `value`/`file` 这类字段级冲突。以下内容 Schema 有意不表达，必须在加载或运行时检查：
+
+- 跨文件引用与存在性：`auth.ref` 与 `defaults.auth` 指向的方案在加载时检查；`body.file` 与 multipart 分段引用的路径安全在加载时检查、文件存在性在发送前由 `openBodyFileRef` 检查；`assert.schema.ref` 在运行前解析；`documentation` 数组加载时不检查存在性，仅 OpenAPI 导出时尝试读取已有文档。
+- 路径安全：绝对路径、Windows 盘符、反斜杠、`..` 穿越与符号链接逃逸。
+- 资源上限：单个 YAML 4 MiB、文档 16 MiB、扫描 10000 个文件、嵌套 64 层、50000 节点、64 个别名、展开 100000 节点。
+- 语义：`timeout` 必须为正；websocket 的 `method` 只能是 `WS`；graphql 只能是 GET/POST 且 GET 仅限 query；`apikey` 必须有 `name`；OAuth 的授权类型、客户端认证方式与 `useToken` 归一化后必须在支持集合内；断言使用受限 JSONPath 子集，每条恰好一个 target。
+
+`go test ./internal/doccheck` 中的 GR65 用例只检查 Schema 文件本身可解析，以及 Schema 与 `internal/core` 的字段、枚举、版本常量之间没有漂移；它不对任何真实项目做 Schema 校验，仓库也未捆绑第三方校验器。离线用法：先用 `python3 -m json.tool` 检查语法，再把 YAML 按 YAML 1.2 转成 JSON，交给支持 2020-12 的本地校验器。注意普通 YAML 转换器可能静默接受重复键，而本产品的严格解析器会拒绝。
+
+## 10. 备份、外部冲突、新版本与损坏恢复
+
+- **备份**：应用不自动保留历史版本，也不用隐藏副本替代用户数据。需要留档时由用户在应用外完成：把 `.gorequest/` 提交到 Git，或复制整个目录。保存采用同目录临时文件加原子替换，写入中断不会留下半个正式文件。
+- **外部冲突**：每次保存前比对读取时记录的摘要。磁盘内容已变化或文件已被删除时返回冲突，不覆盖任何一方；冲突记录同时保留基线、磁盘现状与内存编辑，供逐项比较后合并。检测到 Git 合并冲突标记的文件不会被保存或执行。
+- **拒绝新版本**：`schemaVersion` 高于 1 时加载直接返回配置错误（refusing execution or downgrade），既不执行也不降级重写。请升级应用，或先移除/改回该文件。
+- **损坏恢复**：应用不自动修复结构损坏。按错误信息给出的路径与行号定位文件：重复键、不支持的 `<<` 合并键、非 UTF-8、NUL 字节与未知字段都需手工修正，或用 Git 恢复该文件上一版本后重新打开。打开项目只做解析与校验，不执行请求、脚本或仓库钩子；无法确定改动内容时，先把原文件复制到项目外再试。

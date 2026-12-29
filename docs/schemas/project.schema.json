@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gorequest:format:v1:project",
+  "title": "GoRequest project.yaml v1",
+  "description": "解码后的 .gorequest/project.yaml 结构（JSON Schema 2020-12）。字段对应 internal/core/model.go 的 ProjectFile/Defaults；加载器拒绝未知字段、重复键、合并键、Git 冲突标记与更高 schemaVersion。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "唯一支持的格式版本（core.SupportedSchemaVersion）；更高版本在加载时被拒绝，不执行也不降级保存。"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "稳定项目 ID；跨文件引用与本地凭据隔离都依赖它。新建项目总会写入，历史文件缺失时加载器可能容忍但会失去稳定身份。"
+    },
+    "name": {
+      "type": "string",
+      "description": "项目显示名称；新建项目总会写入。"
+    },
+    "variables": {
+      "$ref": "#/$defs/stringMap"
+    },
+    "defaults": {
+      "$ref": "#/$defs/defaults"
+    },
+    "extensions": {
+      "$ref": "#/$defs/extensions"
+    }
+  },
+  "$defs": {
+    "stringMap": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "普通变量映射；值必须是字符串，{{...}} 模板在运行时解析。"
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "应用不解释的扩展区，是唯一允许自由字段的位置；保存时原样保留。"
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout": {
+          "$ref": "#/$defs/duration"
+        },
+        "auth": {
+          "type": "string",
+          "description": "默认鉴权方案 id（对应 .gorequest/auth/<id>.auth.yaml）或 none；引用是否存在只在加载项目时检查，JSON Schema 无法跨文件校验。"
+        }
+      },
+      "description": "项目级请求默认值。"
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^[+-]?((\\d+(\\.\\d*)?|\\.\\d+)(ns|us|µs|μs|ms|s|m|h))+$|^[+-]?0$",
+      "description": "Go time.ParseDuration 语法（如 10s、1.5h、2h45m、500ms）；是否为正数只能在运行时检查。"
+    }
+  }
+}

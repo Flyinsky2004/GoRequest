@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gorequest:format:v1:environment",
+  "title": "GoRequest environment v1",
+  "description": "解码后的 .gorequest/environments/<id>.yaml 结构（JSON Schema 2020-12）。字段对应 internal/core/model.go 的 Environment；未知字段、重复键、合并键与更高 schemaVersion 在加载或扫描时被拒绝。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion"],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "唯一支持的格式版本；更高版本产生 error 级 Issue，不执行也不降级保存。"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "环境 ID；省略时加载器取文件名（不含扩展名）。显式值用于环境选择与变量层级。"
+    },
+    "variables": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[^{}]*\\S[^{}]*$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "普通变量，值必须是字符串；键不能为空、全空白或含花括号（保存时校验）。{{...}} 模板在运行时解析。"
+    },
+    "secrets": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "secret 名称声明；只存名称，值来自本机凭据后端或显式环境变量覆盖，不进入项目文件。"
+    },
+    "extensions": {
+      "$ref": "#/$defs/extensions"
+    }
+  },
+  "$defs": {
+    "extensions": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "应用不解释的扩展区，是唯一允许自由字段的位置；保存时原样保留。"
+    }
+  }
+}
