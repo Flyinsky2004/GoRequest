@@ -170,7 +170,11 @@ func (a *App) filterBox(c *ui.Context, p uikit.Palette, m *messages) {
 			Background(p.Sidebar).AlignItems(ui.Center).Padding(0, 8).Gap(6)
 		r.Children(func() {
 			ui.Icon(c, uikit.IconSearch).FontSize(14).TextColor(p.Muted)
-			in := ui.TextInput(c, &a.filterQuery).Grow(1).Placeholder(m.FilterPlaceholder)
+			// The placeholder is painted, not an accessible name. Label keeps
+			// the filter reachable by name for assistive flows and stable UI
+			// tests, which locate it exactly as the user sees it.
+			in := ui.TextInput(c, &a.filterQuery).Grow(1).
+				Placeholder(m.FilterPlaceholder).Label(m.FilterPlaceholder)
 			if a.filterFocus {
 				in.Focus()
 				a.filterFocus = false

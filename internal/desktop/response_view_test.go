@@ -247,11 +247,13 @@ func TestResponseJSONTreeUIExpandCollapseSearchAndCopy(t *testing.T) {
 	}
 }
 
-// TestResponseFormatSwitchRightAlignedAfterActions pins U01's placement: the
-// Pretty/Raw/Tree switch is the tool row's last control, after find/copy/save,
-// and right-aligned to the response pane. The row wraps instead of overflowing
-// at the compact acceptance width. Geometry comes from the real layout engine
-// via ui.NewTester; no screenshots.
+// TestResponseFormatSwitchRightAlignedAfterActions pins the response tool row:
+// find, copy/save, then one terminal group flush with the pane's right edge.
+// The group holds the expand/restore toggle first and the Pretty/Raw/Tree
+// switch last, so the format switch stays the row's final control; the two
+// keep the group's spacing and never overlap. The row wraps instead of
+// overflowing at the compact acceptance width. Geometry comes from the real
+// layout engine via ui.NewTester; no screenshots.
 func TestResponseFormatSwitchRightAlignedAfterActions(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -301,25 +303,51 @@ func TestResponseFormatSwitchRightAlignedAfterActions(t *testing.T) {
 			if !ok {
 				t.Fatalf("Find control missing; texts=%v", tt.Texts())
 			}
+			expand, ok := tt.Find(gr62rMessagesEn.ExpandResponse)
+			if !ok {
+				t.Fatalf("Expand response toggle missing; texts=%v", tt.Texts())
+			}
+			pretty, ok := tt.Find(messagesEn.Pretty)
+			if !ok {
+				t.Fatalf("Pretty format switch missing; texts=%v", tt.Texts())
+			}
 
-			// Reading order: find, then copy/save, then the body format switch.
+			// Reading order before the group: find, then copy/save. Inside the
+			// terminal group the expand/restore toggle leads; the body-format
+			// switch follows, and its last segment still closes the row.
 			if copyBtn.X < find.X+find.W-1 {
 				t.Fatalf("Copy is not after Find: find=%+v copy=%+v", find, copyBtn)
 			}
 			if save.X < copyBtn.X+copyBtn.W-1 {
 				t.Fatalf("Save is not after Copy: copy=%+v save=%+v", copyBtn, save)
 			}
-			if tree.X < save.X+save.W-1 {
-				t.Fatalf("Tree switch is not after Save: save=%+v tree=%+v", save, tree)
+			if pretty.X < expand.X+expand.W-1 {
+				t.Fatalf("format switch is not after the Expand toggle: expand=%+v pretty=%+v", expand, pretty)
+			}
+			if tree.X < pretty.X {
+				t.Fatalf("format switch order changed: pretty=%+v tree=%+v", pretty, tree)
 			}
 
-			// Right-aligned to the pane's inner edge (the row's 10 DIP padding
-			// plus the segmented track/segment padding sit to the text's right).
+			// The toggle and the switch share one line. Their gap is the
+			// group's 8 DIP gap plus the track's 1 DIP border, 2 DIP padding
+			// and the first segment's 12 DIP padding, so it stays near 23 and
+			// the two never overlap.
+			if tree.Y >= expand.Y+expand.H || expand.Y >= tree.Y+tree.H {
+				t.Fatalf("terminal group children are not on one line: expand=%+v tree=%+v", expand, tree)
+			}
+			if gap := pretty.X - (expand.X + expand.W); gap < 8 || gap > 32 {
+				t.Fatalf("terminal group spacing = %g, want between 8 and 32: expand=%+v pretty=%+v", gap, expand, pretty)
+			}
+
+			// The terminal group is right-aligned to the pane's inner edge (the
+			// row's 10 DIP padding plus the segmented track/segment padding sit
+			// to the format switch text's right), so its closing control ends
+			// the row.
 			if gap := paneRight - (tree.X + tree.W); gap < 0 || gap > 40 {
-				t.Fatalf("Tree switch is not right-aligned: gap=%g pane=%+v tree=%+v", gap, respRect, tree)
+				t.Fatalf("terminal group is not right-aligned: gap=%g pane=%+v tree=%+v", gap, respRect, tree)
 			}
 			// No overflow at either width: every tool control stays in the pane.
-			for name, r := range map[string]ui.Rect{"find": find, "copy": copyBtn, "save": save, "tree": tree} {
+			for name, r := range map[string]ui.Rect{"find": find, "copy": copyBtn, "save": save, "expand": expand, "tree": tree} {
 				if r.X < respRect.X-1 || r.X+r.W > paneRight+1 {
 					t.Fatalf("%s overflows the response pane: %+v pane=%+v", name, r, respRect)
 				}

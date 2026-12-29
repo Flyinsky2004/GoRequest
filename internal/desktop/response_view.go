@@ -175,9 +175,11 @@ func isCanceledErr(msg string) bool { return strings.Contains(msg, "canceled") }
 // position is the status group (status-code capsule, protocol, duration and
 // size as rolling tabular figures, plus wire vs decompressed size and
 // redirect/TLS badges), followed by the Body/Headers/Cookies/Network view
-// switch and find/copy/save. The Pretty/Raw/Tree body-format switch ends the
-// row, right-aligned after those controls. The Cookies view carries the
-// project Cookie Jar entry and the Network view carries the Network/TLS
+// switch and find/copy/save. The row ends with one right-aligned terminal
+// action group holding the expand/restore toggle and, when the body format
+// applies, the Pretty/Raw/Tree switch in that order, so the format switch
+// stays the last control at the pane's right edge. The Cookies view carries
+// the project Cookie Jar entry and the Network view carries the Network/TLS
 // settings entry, so there is no second settings row. Below it: a send
 // progress line and skeleton while a request is in flight, an inline error
 // with a Retry pill, and the body as a read-only code view, interactive JSON
@@ -205,13 +207,14 @@ func (a *App) gr62rResponseView(c *ui.Context, t *ui.Theme, tab *Tab, frame gr62
 		// One wrapping tool row. The status group is its first child, so the
 		// status capsule, protocol, duration and size keep the leading position
 		// on the first line at every width; the view switch, find and copy/save
-		// follow in reading order. The body-format switch ends the row and is
-		// right-aligned: an automatic left margin takes the line's free space,
-		// so it sits at the right edge after find/copy/save and, when the
-		// wrapping row moves it to its own line at a narrow width, right-aligns
-		// there too instead of overflowing. There is no second settings row: the
-		// Cookie Jar lives in the Cookies view and the Network/TLS settings live
-		// inside the Network view, so neither can push the status off its anchor.
+		// follow in reading order. The row ends with one terminal group — the
+		// expand/restore toggle, then the body-format switch — whose automatic
+		// left margin takes the line's free space, so the group sits at the
+		// right edge and, when the wrapping row moves it to its own line at a
+		// narrow width, right-aligns there too instead of overflowing. There is
+		// no second settings row: the Cookie Jar lives in the Cookies view and
+		// the Network/TLS settings live inside the Network view, so neither can
+		// push the status off its anchor.
 		ui.Row(c).FillWidth().Wrap().Gap(8).Padding(6, 10).AlignItems(ui.Center).
 			BorderWidth(1, 0, 0, 0).BorderColor(p.Hairline).Children(func() {
 			// Status elements are direct children (not one non-wrapping group)
@@ -226,7 +229,8 @@ func (a *App) gr62rResponseView(c *ui.Context, t *ui.Theme, tab *Tab, frame gr62
 					a.trySend(tab)
 				}
 			}
-			if tab.Resp != nil && !tab.Sending && tab.RespErr == "" && frame.issue == nil {
+			showRespTools := tab.Resp != nil && !tab.Sending && tab.RespErr == "" && frame.issue == nil
+			if showRespTools {
 				uikit.NativeSegmented(c, &tab.RespSection, m.BodySection, m.HeadersSection,
 					cookieSectionLabel(nm, jar.Count()), nm.NetworkSection)
 				if tab.RespSection == 0 && !tab.Resp.IsBinary {
@@ -245,23 +249,26 @@ func (a *App) gr62rResponseView(c *ui.Context, t *ui.Theme, tab *Tab, frame gr62
 						a.saveResponse(tab)
 					}
 				})
-				if tab.RespSection == 0 && !tab.Resp.IsBinary && tab.Resp.Stream == nil {
-					ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Margin(0, 0, 0, ui.Auto).Children(func() {
-						if responseBodyIsJSON(tab.Resp) && tab.Resp.BodySize <= largeResponseThreshold {
-							uikit.NativeSegmented(c, &tab.RespRawIdx, m.Pretty, m.Raw, nm.TreeMode)
-						} else {
-							if tab.RespRawIdx > 1 {
-								tab.RespRawIdx = 0
-							}
-							uikit.NativeSegmented(c, &tab.RespRawIdx, m.Pretty, m.Raw)
-						}
-					})
-				}
 			}
-			// GR62-R: the transient expand/restore toggle lives with the
-			// response controls; at narrow widths the wrapping row keeps it on
-			// screen without pushing the primary actions away.
-			a.gr62rRenderExpandToggle(c, p, tab)
+			// GR62-R: the expand/restore toggle and the body-format switch form
+			// one terminal group. Its automatic left margin takes the line's free
+			// space, so the group hugs the pane's right edge; the toggle leads,
+			// keeping the format switch the row's last control. The toggle renders
+			// in every state (an expanded pane survives an error or an empty
+			// response); the format switch only where a body format applies.
+			ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Margin(0, 0, 0, ui.Auto).Children(func() {
+				a.gr62rRenderExpandToggle(c, p, tab)
+				if showRespTools && tab.RespSection == 0 && !tab.Resp.IsBinary && tab.Resp.Stream == nil {
+					if responseBodyIsJSON(tab.Resp) && tab.Resp.BodySize <= largeResponseThreshold {
+						uikit.NativeSegmented(c, &tab.RespRawIdx, m.Pretty, m.Raw, nm.TreeMode)
+					} else {
+						if tab.RespRawIdx > 1 {
+							tab.RespRawIdx = 0
+						}
+						uikit.NativeSegmented(c, &tab.RespRawIdx, m.Pretty, m.Raw)
+					}
+				}
+			})
 		})
 
 		// GR62-R: name the send behind the retained response, and tag it as the

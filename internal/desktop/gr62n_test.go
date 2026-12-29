@@ -420,8 +420,12 @@ func TestGR62NSendActiveGuardsDialogsAndNonHTTP(t *testing.T) {
 }
 
 // TestGR62NProjectMenuGroupsKeepEveryEntry checks that the grouped project menu
-// keeps every previous entry (and the new group headings) directly visible, and
-// that an entry inside a group still works.
+// keeps every previous entry (and the new group headings) and that none of them
+// is cut off by the panel's height: the full menu is taller than the room below
+// the trigger, so the drawn panel scrolls its rows. The test drives the real
+// wheel over the panel and requires every label, in menu order, to reach a
+// visible and clickable rectangle; HasText alone also matches rows clipped out
+// of view. The scrolled performance entry must still open its dialog.
 func TestGR62NProjectMenuGroupsKeepEveryEntry(t *testing.T) {
 	a, ps := openTestProject(t, "MenuGroups")
 	m := a.msg()
@@ -446,11 +450,30 @@ func TestGR62NProjectMenuGroupsKeepEveryEntry(t *testing.T) {
 		gm.MenuAuth, ident.ManageSchemes, ident.ManageFolderAuth, ident.ManageCredentials, ident.ManageDiagnostics,
 		m.CopyProjectPath, m.CloseProject,
 	}
-	for _, label := range want {
-		if !tt.HasText(label) {
-			t.Fatalf("grouped project menu is missing %q; texts=%v", label, tt.Texts())
-		}
+	trigger, ok := tt.Find(ps.name())
+	if !ok {
+		t.Fatalf("project menu trigger missing; texts=%v", tt.Texts())
 	}
+	scrollX, scrollY := trigger.X+24, trigger.Y+trigger.H+20
+	reveal := func(label string) ui.Rect {
+		t.Helper()
+		for i := 0; i < 60; i++ {
+			if r, ok := tt.Find(label); ok && r.W > 0 && r.H > 20 {
+				return r
+			}
+			tt.Scroll(scrollX, scrollY, 0, 60)
+		}
+		t.Fatalf("grouped project menu entry %q never scrolled into view", label)
+		return ui.Rect{}
+	}
+	for _, label := range want {
+		reveal(label)
+	}
+
+	// Return to the top, then bring the tools entry back into view and click
+	// it: a scrolled entry is a real control, and the click must land on it.
+	tt.Scroll(scrollX, scrollY, 0, -1e6)
+	reveal(a.perfMsg().MenuLabel)
 	if err := tt.Click(a.perfMsg().MenuLabel); err != nil {
 		t.Fatalf("choose %q: %v", a.perfMsg().MenuLabel, err)
 	}

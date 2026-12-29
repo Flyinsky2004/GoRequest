@@ -255,13 +255,21 @@ func TestGR62NQuickDraftShortcutFromSidebar(t *testing.T) {
 		t.Fatalf("focus the sidebar filter: %v", err)
 	}
 	tt.Frame()
+	if !tt.Focused(a.msg().FilterPlaceholder) {
+		t.Fatal("the sidebar filter did not take the focus")
+	}
 	tt.Key(ui.Cmd, ui.KeyT)
+	// The window shortcut runs after its frame was built, so this frame renders
+	// the new draft and lets its URL row consume the one-shot focus request.
 	tt.Frame()
 	if len(ps.tabs) != 1 || !gr62nIsQuickDraft(ps.activeTab()) {
 		t.Fatalf("⌘T from the sidebar did not create a quick draft")
 	}
-	if !ps.activeTab().focusURL {
-		t.Fatal("the quick draft does not ask the next frame to focus its URL")
+	if ps.activeTab().focusURL {
+		t.Fatal("the draft still holds a focus request after its URL input rendered")
+	}
+	if !tt.Focused("request URL") {
+		t.Fatalf("the quick draft did not focus its URL input; texts=%v", tt.Texts())
 	}
 }
 
