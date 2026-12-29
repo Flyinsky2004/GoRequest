@@ -408,4 +408,3 @@ extensions:
 		t.Fatalf("expected ActiveCancel to be invoked on CancelFlow click")
 	}
 }
-

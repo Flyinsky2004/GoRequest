@@ -975,3 +975,9 @@
 - 修复 commit：无产品改动。先核对代理终止、分支已合入和工作树范围，逐个比对残留文件与 `5c40d1f` 对象，确认指针后只移除匹配的副本及空目录。
 - Done right: 清理前后分别核对 `git worktree list`、实际路径与 `git branch --list`。遇到未知文件或哈希不符就保留，先查清差异。
 - Seen 1× (2026-12-29).
+
+**读取文件尾部时，工具输出收尾的 `]` 不是文件内容，必须用字节工具核对。**
+- 2026-12-30 复核 stash@{1} 时，`git diff stash@{1} main -- internal/desktop/oauth_test.go` 末行显示 `+]`，据此一度怀疑 stash 里是多出一个方括号；实际 `git cat-file -s` 显示工作区与 main 的 blob 等长（12157），`od -An -c` 尾部为 `}\n}\n\n`，唯一差异是文件末尾多一个空行。Read 会把行数之外的最后一行显示为 `]`，`wc -l` 报 977 行的 LESSONS.md 被读到 978 行 `]` 也是同一现象。
+- 修复 commit：同批提交，随 `internal/desktop/oauth_test.go` 末尾空行修正一起落地。
+- Done right: 判断尾部差异时用 `wc -l`、`git cat-file -s`、`od -An -c | tail` 三重核对真实字节；Read 的末行标记与 `git show`/`git diff` 的收尾显示都不作为字节证据，macOS 上没有 `cat -A`。
+- Seen 1× (2026-12-30).

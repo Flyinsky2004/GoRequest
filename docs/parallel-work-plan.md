@@ -888,7 +888,7 @@ U10须检查CheckboxBase真实绘制API，复用已有16DIP本地绘制模式（
 
 ### 31.4 main与清理完成
 
-main已从 `7bc923d` 快进至 `5fd17ca`（10条no-ff合并与集成接线/回归提交）。最终清理复核发现U08工作树有报告中提及的两处任务外格式化改动：`internal/desktop/file_sync_i18n.go`、`internal/desktop/oauth_test.go`；未混入main，已保存本地 `stash@{0}`（创建时标识），stash提交 `96bb3fd8be54abba6fb68ee331ed209452339554`，名称 `preserve unrelated U08 formatting before agent cleanup 2026-11-08`。初检干净不能代替删除前复核，保留证据以本节为准。
+main已从 `7bc923d` 快进至 `5fd17ca`（10条no-ff合并与集成接线/回归提交）。最终清理复核发现U08工作树有报告中提及的两处任务外格式化改动：`internal/desktop/file_sync_i18n.go`、`internal/desktop/oauth_test.go`；未混入main，已保存本地 `stash@{0}`（创建时标识），stash提交 `96bb3fd8be54abba6fb68ee331ed209452339554`，名称 `preserve unrelated U08 formatting before agent cleanup 2026-11-08`。初检干净不能代替删除前复核，保留证据以本节为准。该 stash 于 2026-12-30 复核：i18n 对齐已被 `c12b7cf` 取代，`oauth_test.go` 末尾空行本次落地，见 §66。
 
 已精确关闭t49/t4b/t4c/t4d/t4f/t4g/t4h/t4j/t4m/t4n对应10个tab，全部返回ok:true；逐个确认finished后hc rm清除会话记录。删除前重新确认每条来源提交为main祖先、工作树干净，均不带force删除10个来源worktree/分支及本轮临时集成worktree/分支。最终只剩main与主worktree。
 
@@ -2076,3 +2076,15 @@ go test -p 2 -exec=/usr/bin/true -run '^$' ./...
 16 路已逐路变基、快进合入本地 `main`。原提交和合入提交见 §6 与[集成报告](task-results/GR65.md)。6 个 Codex 会话遇到限额，第一次恢复后 settings 提交，第二次恢复后其余 5 路提交。调度时扩展 stream 的文件范围，允许新增携带序号的帧回调并兼容原回调。集成提交 `b1f9396` 补齐 WebSocket 帧序号、Suite 订阅选择与 gRPC 弹窗快捷键保护。
 
 **构建级通过，测试未跑**。逐路合入后复核构建、vet、格式与测试包编译，集成后另做 macOS 和 Windows 各 amd64、arm64 构建。§3 保持未勾选。已关闭本批 Herdr 空间，清理 39 个终端、16 个实现和 3 个校准工作树及对应分支。未推送或发布。
+
+## 66. 残留 stash 复核与清理（2026-12-30）
+
+主会话核对两个长期本地 stash，结论均为**未合入 main**，性质不同，分别处理。
+
+**stash@{0} `0855bc7`（2026-12-12，GR53 pre-plan scratch）**：base 为 `1f1489c`。含 6 个未跟踪原型文件 `internal/capture/{session,proxy,tun,tun_darwin,tun_linux,tun_other}.go`（666 行）及 `go.mod`/`go.sum` 的 `golang.zx2c4.com/wireguard` 依赖。代码未进 main：main 无 `proxy.go`/`tun.go`，`Start` 已签名化为 `Start(parent context.Context, cfg Config)`（`internal/capture/session.go:165`），`wireguard` 在 go.mod/go.sum 出现 0 次；对应能力由 `e2eb7e4`（代理入口）、`f13e7e6`（会话与有界记录）、`84224ba`（macOS utun）、`d25e4e4`（Windows Wintun）正式实现。原型中 `tun_linux.go` 的 `unix.BindToDevice` 路径在 main **没有对应实现**：`internal/capture` 当前无 linux build tag 文件，Linux 抓包若重新排期需从这里取参考。已导出留档至 `.omc/artifacts/stash-gr53-scratch-20261212/`（6 个原文件、`tracked-go-mod.patch`、`README.txt` 记录 stash/base 提交），该目录被 `.gitignore` 第 15 行 `.omc` 覆盖，不入 Git。
+
+**stash@{1} `96bb3fd`（2026-11-08，U08 任务外格式化）**：base 为 `061203f`，对应 §31.4 记录的两处。`file_sync_i18n.go` 为纯 gofmt 字段对齐，已被 `c12b7cf`（`AcceptDeleteReviewBtn`/`DeletedHint`）取代，应用回去只会冲突；`oauth_test.go` 的差异是文件末尾多一个空行（12157 字节，尾部 `}\n}\n\n`），与 main 等长，仅此一处。本次用 `gofmt -w` 删去空行，blob 变为 `3d6f1bc`，与 stash 内该文件一致。`internal/desktop` 现 `gofmt -l` 干净。
+
+验证：`go vet ./internal/desktop` 无输出；`go test ./internal/desktop -run TestOAuth -count=1` 通过（`ok 0.734s`）。未跑全仓测试，本批只动一个空行与两处文档。
+
+**已删除**：`git stash drop` 首轮被 auto 模式分类器判定为不可逆本地删除而拒绝；用户明确授权「执行」后，先删 `stash@{1}`（`96bb3fd`）再删 `stash@{0}`（`0855bc7`），均返回 `Dropped`。`git stash list` 现为 0 条，工作区干净，`.omc/artifacts/stash-gr53-scratch-20261212/`（48K、6 个原文件）完好。两个 stash 提交自此不可达，内容分别由本提交（末尾空行修正）与 `.omc/artifacts/` 留档覆盖。
