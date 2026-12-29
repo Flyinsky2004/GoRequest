@@ -7,6 +7,7 @@ package desktop
 // never share a draft.
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -28,7 +29,12 @@ type suiteEditorState struct {
 	suites        []string
 	suitesSkipped int
 
-	selectedRow string
+	selectedRow   string
+	renameRow     string
+	dataRow       int
+	showSensitive bool
+	showSuiteList bool
+	editSession   uint64
 
 	maxRowsText  string
 	maxBytesText string
@@ -91,6 +97,9 @@ func (s *suiteEditorState) reset() {
 	s.suites = nil
 	s.suitesSkipped = 0
 	s.selectedRow = ""
+	s.renameRow = ""
+	s.showSensitive = false
+	s.showSuiteList = false
 	s.maxRowsText = ""
 	s.maxBytesText = ""
 	s.preview = nil
@@ -210,6 +219,7 @@ func (a *App) loadSuiteEditorNow(rel string) {
 		return
 	}
 	s.draft = d
+	s.renameRow, s.showSensitive, s.showSuiteList = "", false, false
 	s.originalSig = d.Signature()
 	s.selectedRow = ""
 	if len(d.Steps) > 0 {
@@ -245,6 +255,7 @@ func (a *App) newSuiteEditorNow() {
 	}
 	d := suiteedit.NewDraft(a.uniqueSuiteID(), "")
 	s.draft = d
+	s.renameRow, s.showSensitive, s.showSuiteList = "", false, false
 	s.originalSig = d.Signature()
 	s.selectedRow = ""
 	s.maxRowsText = ""
@@ -544,7 +555,7 @@ func (a *App) PreviewSuiteDataset() {
 	}
 	pv, err := suiteedit.PreviewDataset(a.ps.project, s.draft, 0, 0)
 	if err != nil {
-		s.previewErr = err.Error()
+		s.previewErr = a.suiteEditorMsg().DataError
 		return
 	}
 	s.preview = pv
@@ -560,6 +571,10 @@ func (a *App) SaveSuiteEditor() {
 	m := a.suiteEditorMsg()
 	s.err = ""
 	s.notice = ""
+	if s.draft.PendingID != "" || s.draft.DataEdit != nil && s.draft.DataEdit.Dirty() {
+		s.err = m.FinishEdit
+		return
+	}
 	if err := s.syncDatasetNumbers(); err != nil {
 		s.err = err.Error()
 		return
@@ -572,6 +587,10 @@ func (a *App) SaveSuiteEditor() {
 	if err != nil {
 		if core.IsConflict(err) {
 			s.err = m.SaveConflict + " " + err.Error()
+		} else if err == suiteedit.ErrSharedReference {
+			s.err = m.SharedReference
+		} else if errors.Is(err, suiteedit.ErrDatasetEdit) {
+			s.err = m.DataError
 		} else {
 			s.err = err.Error()
 		}

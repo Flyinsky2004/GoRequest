@@ -2,7 +2,7 @@ package suiteedit
 
 // Surgical YAML patching for saved suites. The original file is decoded to a
 // yaml.Node tree; only the fields the editor actually changed are touched, and
-// existing step nodes are reused by stable step id so comments, key order and
+// existing step nodes are reused by original step id so comments, key order and
 // untouched assert/extract/retry/before/after/variables survive. The result is
 // re-parsed and re-validated by the runner before it is written.
 
@@ -44,6 +44,9 @@ func PatchSuite(source []byte, d *Draft) ([]byte, error) {
 	}
 	if root.Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("suite file is not a mapping")
+	}
+	if err := d.patchReferences(root); err != nil {
+		return nil, err
 	}
 	if err := patchHeader(root, orig, d); err != nil {
 		return nil, err
@@ -168,7 +171,10 @@ func patchSteps(root *yaml.Node, orig *runner.Suite, d *Draft) error {
 			content = append(content, node)
 			continue
 		}
-		id := strings.TrimSpace(st.ID)
+		id := st.savedID
+		if id == "" {
+			id = strings.TrimSpace(st.ID)
+		}
 		idx, ok := byID[id]
 		if !ok {
 			return fmt.Errorf("step %q is not in the saved suite; reload before saving", id)
@@ -191,8 +197,11 @@ func patchStepNode(node *yaml.Node, st *StepDraft, orig *runner.SuiteStep) error
 	if node == nil || node.Kind != yaml.MappingNode {
 		return fmt.Errorf("step %q is not a mapping; reload the file", orig.ID)
 	}
-	if strings.TrimSpace(st.ID) != orig.ID {
-		return fmt.Errorf("step id %q cannot be renamed in this phase", orig.ID)
+	if st.ID != orig.ID {
+		if st.savedID != orig.ID || st.approvedID != st.ID {
+			return errUnsafeRename
+		}
+		setString(node, "id", st.ID)
 	}
 	name := strings.TrimSpace(st.Name)
 	if name != orig.Name {
@@ -207,13 +216,28 @@ func patchStepNode(node *yaml.Node, st *StepDraft, orig *runner.SuiteStep) error
 		setString(node, "request", request)
 	}
 	if !slices.Equal(st.Needs, orig.Needs) {
-		if len(st.Needs) == 0 {
-			mappingRemove(node, "needs")
-		} else {
-			mappingSet(node, "needs", seqStrings(st.Needs))
-		}
+		patchNeeds(node, st.Needs)
 	}
 	return nil
+}
+
+func patchNeeds(node *yaml.Node, needs []string) {
+	if len(needs) == 0 {
+		mappingRemove(node, "needs")
+		return
+	}
+	seq := mappingValue(node, "needs")
+	if seq == nil || seq.Kind != yaml.SequenceNode || len(seq.Content) != len(needs) ||
+		slices.ContainsFunc(seq.Content, func(n *yaml.Node) bool { return n.Kind != yaml.ScalarNode || n.Anchor != "" }) {
+		mappingSet(node, "needs", seqStrings(needs))
+		return
+	}
+	// Keep the list style and per-item comments during an ID migration.
+	for i, dep := range needs {
+		if seq.Content[i].Value != dep {
+			seq.Content[i].Value, seq.Content[i].Tag = dep, "!!str"
+		}
+	}
 }
 
 func newStepNode(st *StepDraft) (*yaml.Node, error) {

@@ -9,11 +9,14 @@ type suiteEditorMessages struct {
 	ReadonlyIDHint                                                                     string
 	StepsSection, AddStep, NoSteps, StepIDLabel, StepNameLabel, RequestLabel           string
 	SelectRequest, NoRequests, NeedsLabel, NeedsHint, MoveUp, MoveDown, DeleteStep     string
-	PreservedLabel, PreservedHint, SelectStepHint, ReadonlyStepID, StepCount           string
+	PreservedLabel, PreservedHint, SelectStepHint, StepCount                           string
 	SuitePreservedLabel, SuitePreservedHint, OpenAssertionEditorHint                   string
 	DatasetSection, DatasetNone, DatasetCSV, DatasetJSON, DatasetDisabledHint          string
 	DatasetFileLabel, DatasetMaxRowsLabel, DatasetMaxBytesLabel, DatasetDelimiterLabel string
 	PreviewButton, PreviewFailed, PreviewHint, PreviewRowsLabel, PreviewTruncated      string
+	Rename, RenameHint, ApplyID, ProposedID, BadID, UnsafeRename, SharedReference      string
+	EditData, SaveData, DataSaved, DataError, DataHint, FinishEdit, EditField          string
+	PrevRow, NextRow, DataRow, Reveal, Hide, Back                                      string
 	PreviewLimits, PreviewSensitive                                                    string
 	Save, Cancel, Close, Discard, KeepEditing, DiscardTitle, DiscardBody               string
 	Saved, SaveConflict, NothingToSave, InvalidDraft, RequestUnavailable               string
@@ -48,12 +51,31 @@ var suiteEditorEN = suiteEditorMessages{
 	MoveDown:                "Down",
 	DeleteStep:              "Delete",
 	PreservedLabel:          "assert %d · extract %d · before %d · after %d · retry %v",
-	PreservedHint:           "Assertions, extractions, actions and retry are preserved verbatim; edit them in the assertion/extraction editor.",
+	PreservedHint:           "Renaming updates supported step references. Other assertion, extraction, action and retry settings are preserved.",
 	SelectStepHint:          "Select a step to edit its request and dependencies.",
-	ReadonlyStepID:          "A saved step id is read-only in this phase (renaming would break needs and {{steps.id.*}} references).",
+	Rename:                  "Rename step",
+	RenameHint:              "Apply updates dependencies and supported references in this draft. Save the suite to write the change.",
+	ApplyID:                 "Apply ID",
+	ProposedID:              "New step ID",
+	BadID:                   "Choose a unique ID (up to 256 characters) starting with a letter or underscore. Use A–Z, a–z, 0–9, _ or -.",
+	UnsafeRename:            "Cannot safely rename this step. Check dependencies, outputs, templates and YAML aliases.",
+	SharedReference:         "Check shared requests, variables, auth and plans for references or external changes. No shared files were edited.",
+	EditData:                "Edit data",
+	SaveData:                "Save data file",
+	DataSaved:               "Data file saved separately.",
+	DataError:               "Cannot open or save data. Check the project path, size, format and field types.",
+	DataHint:                "Edit existing values in a .csv or .json file (up to 256 KiB and 1,000 rows). Saving updates this file for all suites.",
+	FinishEdit:              "Apply or cancel the step rename, or save or cancel the data edit first.",
+	EditField:               "Edit field %s",
+	PrevRow:                 "Previous",
+	NextRow:                 "Next",
+	DataRow:                 "Row %d of %d",
+	Reveal:                  "Show sensitive fields",
+	Hide:                    "Hide sensitive fields",
+	Back:                    "Back",
 	StepCount:               "%d step(s)",
 	SuitePreservedLabel:     "variables %d · suite before %d · suite after %d",
-	SuitePreservedHint:      "Suite variables and before/after actions are preserved verbatim.",
+	SuitePreservedHint:      "Variables and actions retain their settings when step references change.",
 	OpenAssertionEditorHint: "Opens the existing Runner editor for this step's request. The suite draft stays in memory and resumes when you reopen this editor; that editor never writes this draft.",
 	DatasetSection:          "Dataset",
 	DatasetNone:             "none",
@@ -114,12 +136,31 @@ var suiteEditorZH = suiteEditorMessages{
 	MoveDown:                "下移",
 	DeleteStep:              "删除",
 	PreservedLabel:          "断言 %d · 提取 %d · 前置 %d · 后置 %d · 重试 %v",
-	PreservedHint:           "断言、提取、动作与重试原样保留；请在断言/提取编辑器中修改。",
+	PreservedHint:           "更名会更新支持的步骤引用，保留其他断言、提取、动作与重试设置。",
 	SelectStepHint:          "选择一个步骤以编辑其请求和依赖。",
-	ReadonlyStepID:          "本阶段已保存步骤的 ID 只读（重命名会破坏 needs 与 {{steps.id.*}} 引用）。",
+	Rename:                  "重命名步骤",
+	RenameHint:              "应用后会同步更新草稿中的依赖和支持的引用。保存 Suite 后才会写入文件。",
+	ApplyID:                 "应用 ID",
+	ProposedID:              "新步骤 ID",
+	BadID:                   "请使用不超过 256 个字符的唯一 ID，以英文字母或下划线开头，只能包含英文字母、数字、下划线和连字符。",
+	UnsafeRename:            "无法安全更名。请检查依赖、提取输出、模板和 YAML 别名。",
+	SharedReference:         "请检查共享请求、变量、鉴权和计划中的引用或外部改动。未修改共享文件。",
+	EditData:                "编辑数据",
+	SaveData:                "保存数据文件",
+	DataSaved:               "数据文件已单独保存。",
+	DataError:               "无法打开或保存数据，请检查项目内路径、大小、格式和字段类型。",
+	DataHint:                "可修改 .csv 或 .json 文件中的现有值，最多 256 KiB、1000 行。保存会影响共用此文件的所有 Suite。",
+	FinishEdit:              "请先应用或取消步骤更名，或单独保存或取消数据编辑。",
+	EditField:               "编辑字段 %s",
+	PrevRow:                 "上一行",
+	NextRow:                 "下一行",
+	DataRow:                 "第 %d 行，共 %d 行",
+	Reveal:                  "显示敏感字段",
+	Hide:                    "隐藏敏感字段",
+	Back:                    "返回",
 	StepCount:               "%d 个步骤",
 	SuitePreservedLabel:     "变量 %d · Suite 前置 %d · Suite 后置 %d",
-	SuitePreservedHint:      "Suite 变量与前后置动作原样保留。",
+	SuitePreservedHint:      "更新步骤引用时保留其他变量与动作设置。",
 	OpenAssertionEditorHint: "打开现有 Runner 编辑器编辑该步骤的请求；本 Suite 草稿保留在内存，重新打开本编辑器即可继续，该编辑器不会写入本草稿。",
 	DatasetSection:          "数据源",
 	DatasetNone:             "无",

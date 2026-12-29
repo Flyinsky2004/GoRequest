@@ -27,7 +27,7 @@ func (a *App) SuiteEditorModals(c *ui.Context, t *ui.Theme) {
 	m := a.suiteEditorMsg()
 	p := uikit.PaletteFor(t)
 	winW, winH := c.Size()
-	panelW := max(float32(420), min(float32(1180), float32(winW)-40))
+	panelW := max(float32(320), min(float32(1180), float32(winW)-40))
 	panelH := max(float32(320), min(float32(820), float32(winH)-56))
 	ui.Modal(c, &s.open, func() {
 		ui.Column(c).Width(panelW).Height(panelH).Gap(10).Padding(16).Background(p.BG).Radius(12).BorderWidth(1).BorderColor(p.Hairline).Children(func() {
@@ -40,9 +40,26 @@ func (a *App) SuiteEditorModals(c *ui.Context, t *ui.Theme) {
 			})
 			if s.confirmDiscard {
 				a.suiteEditorDiscardConfirm(c, t, m, p)
+			} else if s.draft != nil && (s.renameRow != "" || s.draft.DataEdit != nil) {
+				a.gr65SuitePanel(c, t, m, p, s)
 			} else {
+				compact := panelW < 780
+				if compact {
+					label := m.SavedSuites
+					if s.showSuiteList {
+						label = m.Back
+					}
+					if uikit.ActionCursor(ui.Button(c, label)).Clicked() {
+						s.showSuiteList = !s.showSuiteList
+					}
+				}
 				ui.Row(c).Grow(1).FillWidth().FillHeight().Gap(12).MinHeight(0).Children(func() {
-					a.suiteEditorList(c, t, m, p)
+					if !compact || s.showSuiteList {
+						a.suiteEditorList(c, t, m, p)
+						if compact {
+							return
+						}
+					}
 					ui.Scroll(c).Grow(1).FillWidth().FillHeight().MinHeight(0).Children(func() {
 						ui.Column(c).FillWidth().Gap(10).Children(func() {
 							if s.draft == nil {
@@ -209,7 +226,7 @@ func (a *App) suiteEditorSteps(c *ui.Context, t *ui.Theme, m suiteEditorMessages
 			if stepLabel == "" {
 				stepLabel = "—"
 			}
-			if uikit.ActionCursor(ui.Button(c, stepLabel)).Clicked() {
+			if uikit.ActionCursor(ui.Button(c, stepLabel).MaxWidth(142).Clip().Tooltip(stepLabel)).Clicked() {
 				a.SelectSuiteStep(st.RowID)
 			}
 			reqLabel := a.suiteStepRequestLabel(m, st)
@@ -217,11 +234,11 @@ func (a *App) suiteEditorSteps(c *ui.Context, t *ui.Theme, m suiteEditorMessages
 			if strings.TrimSpace(st.RequestRef) == "" {
 				reqColor = t.Warning
 			}
-			ui.Text(c, reqLabel).FontSize(11).TextColor(reqColor).Grow(1).SingleLine().Tooltip(reqLabel)
-			if uikit.ActionCursor(ui.Button(c, m.MoveUp)).Disabled(i == 0).Clicked() {
+			ui.Text(c, reqLabel).FontSize(11).TextColor(reqColor).Grow(1).MinWidth(0).SingleLine().Tooltip(reqLabel)
+			if uikit.ActionCursor(ui.Button(c, m.MoveUp).Disabled(i == 0)).Clicked() {
 				a.MoveSuiteStep(st.RowID, -1)
 			}
-			if uikit.ActionCursor(ui.Button(c, m.MoveDown)).Disabled(i == len(d.Steps)-1).Clicked() {
+			if uikit.ActionCursor(ui.Button(c, m.MoveDown).Disabled(i == len(d.Steps)-1)).Clicked() {
 				a.MoveSuiteStep(st.RowID, 1)
 			}
 			if uikit.ActionCursor(ui.Button(c, m.DeleteStep)).Clicked() {
@@ -248,14 +265,16 @@ func (a *App) suiteEditorStepForm(c *ui.Context, t *ui.Theme, m suiteEditorMessa
 		ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
 			ui.Text(c, m.StepIDLabel).FontSize(11).TextColor(p.Muted).Width(80)
 			if st.IsNew {
-				ui.TextInput(c, &st.ID).Width(220).Placeholder("step1").Changed()
+				ui.TextInput(c, &st.ID).Grow(1).Placeholder("step1").Changed()
 			} else {
-				ui.Text(c, st.ID).FontSize(12).TextColor(p.Text)
+				ui.Text(c, st.ID).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Tooltip(st.ID)
+				if uikit.ActionCursor(ui.Button(c, m.Rename)).Clicked() {
+					s.renameRow = st.RowID
+					s.editSession++
+					s.err, s.notice = "", ""
+				}
 			}
 		})
-		if !st.IsNew {
-			ui.Text(c, m.ReadonlyStepID).FontSize(10).TextColor(p.Muted).SingleLine().Tooltip(m.ReadonlyStepID)
-		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
 			ui.Text(c, m.StepNameLabel).FontSize(11).TextColor(p.Muted).Width(80)
 			ui.TextInput(c, &st.Name).Grow(1).Placeholder(m.StepNameLabel).Changed()
@@ -282,7 +301,7 @@ func (a *App) suiteEditorStepForm(c *ui.Context, t *ui.Theme, m suiteEditorMessa
 						a.SetSuiteStepRequest(st.RowID, opt.Entry.Request.ID)
 					}
 				}
-			})
+			}).Grow(1).MinWidth(0).Clip()
 		})
 		ui.Text(c, m.NeedsLabel).FontSize(11).TextColor(p.Muted)
 		needCount := 0
@@ -350,8 +369,10 @@ func (a *App) suiteEditorDataset(c *ui.Context, t *ui.Theme, m suiteEditorMessag
 				s.err = ""
 			}
 		}
-		ui.Text(c, m.DatasetMaxBytesLabel).FontSize(11).TextColor(p.Muted).Width(90)
-		if ui.TextInput(c, &s.maxBytesText).Width(160).Placeholder("8388608").Changed() {
+	})
+	ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
+		ui.Text(c, m.DatasetMaxBytesLabel).FontSize(11).TextColor(p.Muted).Width(120)
+		if ui.TextInput(c, &s.maxBytesText).Width(140).Placeholder("8388608").Changed() {
 			if err := s.syncDatasetNumbers(); err != nil {
 				s.err = err.Error()
 			} else {
@@ -372,8 +393,12 @@ func (a *App) suiteEditorDataset(c *ui.Context, t *ui.Theme, m suiteEditorMessag
 		if uikit.ActionCursor(ui.Button(c, m.PreviewButton)).Clicked() {
 			a.PreviewSuiteDataset()
 		}
-		ui.Text(c, m.PreviewHint).FontSize(10).TextColor(p.Muted).Grow(1).SingleLine().Tooltip(m.PreviewHint)
+		if uikit.ActionCursor(ui.Button(c, m.EditData)).Clicked() {
+			a.gr65SuiteOpenData(s)
+		}
+		ui.Text(c, m.PreviewHint).FontSize(10).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Tooltip(m.PreviewHint)
 	})
+	ui.Text(c, m.DataHint).FontSize(11).TextColor(p.Muted).FillWidth()
 	if s.previewErr != "" {
 		ui.Text(c, m.PreviewFailed+": "+s.previewErr).FontSize(11).TextColor(t.Danger).FillWidth().Tooltip(s.previewErr)
 	}

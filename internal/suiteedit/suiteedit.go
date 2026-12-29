@@ -43,14 +43,18 @@ type Draft struct {
 	Dataset       DatasetDraft
 	Steps         []*StepDraft
 
-	nextRow int
+	// PendingID and DataEdit participate in quit protection but never in YAML.
+	PendingID string
+	DataEdit  *DatasetEdit
+	nextRow   int
 }
 
 // StepDraft is one editable step. RowID is a stable UI identity that never
-// changes on reorder; ID is the serialized step id and is read-only for steps
-// loaded from disk in this phase. Assert/Extract/Retry/Before/After are
-// preserved verbatim and only shown as read-only summaries.
+// changes on reorder. Change a saved ID through Draft.RenameStep so references
+// move with the original YAML node.
 type StepDraft struct {
+	savedID    string
+	approvedID string
 	RowID      string
 	ID         string
 	Name       string
@@ -162,6 +166,8 @@ func draftFromSuite(s *runner.Suite) *Draft {
 	for i := range s.Steps {
 		st := &s.Steps[i]
 		step := &StepDraft{
+			savedID:    st.ID,
+			approvedID: st.ID,
 			RowID:      fmt.Sprintf("row-%d", i+1),
 			ID:         st.ID,
 			Name:       st.Name,
@@ -223,7 +229,7 @@ func (d *Draft) StepIndex(rowID string) int {
 		return -1
 	}
 	for i, st := range d.Steps {
-		if st.RowID == rowID {
+		if st != nil && st.RowID == rowID {
 			return i
 		}
 	}
@@ -280,7 +286,14 @@ func (d *Draft) Signature() string {
 	if err != nil {
 		return ""
 	}
-	return string(b)
+	sig := string(b)
+	if d.PendingID != "" {
+		sig += "\x00rename:" + core.Digest([]byte(d.PendingID))
+	}
+	if d.DataEdit != nil && d.DataEdit.Dirty() {
+		sig += "\x00data:" + d.DataEdit.fingerprint()
+	}
+	return sig
 }
 
 // Validate runs the runner's own structure validation plus the checks the
@@ -289,6 +302,9 @@ func (d *Draft) Signature() string {
 func (d *Draft) Validate(project *core.Project) error {
 	if d == nil {
 		return fmt.Errorf("nil suite draft")
+	}
+	if d.PendingID != "" || d.DataEdit != nil && d.DataEdit.Dirty() {
+		return fmt.Errorf("finish editing the step id or dataset first")
 	}
 	suite := d.BuildSuite()
 	if err := suite.ValidateStructure(); err != nil {
@@ -300,9 +316,13 @@ func (d *Draft) Validate(project *core.Project) error {
 			return fmt.Errorf("step %q: %w", st.ID, err)
 		}
 	}
+	if err := d.checkRenameSources(project); err != nil {
+		return err
+	}
 	if suite.Dataset != nil {
 		if err := runner.ValidateDataset(project, suite.Dataset); err != nil {
-			return err
+			// Conversion errors can contain the raw cell, including a secret.
+			return fmt.Errorf("dataset %q: %w", suite.Dataset.File, ErrDatasetEdit)
 		}
 	}
 	if d.IsNew {
@@ -350,6 +370,7 @@ func Save(project *core.Project, d *Draft) (rel, digest string, err error) {
 		d.Source = append([]byte(nil), data...)
 		d.Baseline = core.Digest(data)
 		d.IsNew = false
+		d.markStepsSaved()
 		return rel, d.Baseline, nil
 	}
 	if d.RelPath == "" {
@@ -371,6 +392,7 @@ func Save(project *core.Project, d *Draft) (rel, digest string, err error) {
 	}
 	d.Source = append([]byte(nil), patched...)
 	d.Baseline = core.Digest(patched)
+	d.markStepsSaved()
 	return d.RelPath, d.Baseline, nil
 }
 
@@ -567,6 +589,11 @@ func (d *Draft) CanDeleteStep(project *core.Project, rowID string) error {
 			if referencesStep(s, id) {
 				return fmt.Errorf("request %q used by step %q references {{steps.%s.*}}; remove that reference first", entry.RelPath, other.ID, id)
 			}
+		}
+	}
+	for _, value := range d.Variables {
+		if referencesStep(value, id) {
+			return fmt.Errorf("suite variable references {{steps.%s.*}}; remove that reference first", id)
 		}
 	}
 	for _, s := range actionTemplateStrings(d.After) {
